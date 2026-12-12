@@ -121,6 +121,7 @@ details>summary::-webkit-details-marker{display:none}
 .hrow{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:13px}
 .hrow button{margin:0;padding:3px 10px}
 ol.howto{margin:6px 0 6px 18px;padding:0;font-size:13px;line-height:1.5}ol.howto li{margin:3px 0}ol.howto code,p.hint code{font:12px var(--mono);background:var(--tile);padding:0 4px;border-radius:4px}
+button.mini{margin:0 0 0 6px;padding:2px 10px;font-size:12px}
 .evsum{font-size:13px;margin-bottom:10px}.evsum b{font-family:var(--mono)}.evsum b.cr{color:var(--bad)}.evsum b.cy{color:var(--warn)}.evsum b.cg{color:var(--ok)}
 .evf{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.evf select{width:auto;max-width:260px}.evf input{width:200px;flex:1;min-width:140px}
 .evl{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:12px}
@@ -783,17 +784,18 @@ async function refresh(){
   else if(xj.done&&xkWasRunning){msg($('xkm'),xj.ok?'ok':'err',xj.message||'');}
   xkWasRunning=!!xj.running||xkWasRunning&&!xj.done;
   document.querySelectorAll('[data-ch=xkeen] .acts button').forEach(b=>{if(xj.running)b.disabled=true});
-  if(!xk.installed){$('xk-t').innerHTML=tile('Не установлен','XKeen','bad')+tile(xk.pinned||xk.latest||'—','Будет установлена','',xk.pinned?'одобрена для парка':'')+tile(xk.corePinned||xk.coreLatest||'—','Ядро xray')+tile('—','Локальный порт');$('xk').innerHTML=row('Установка','штатная: xkeen -i auto, ядро xray, без задач cron (сторожа ставятся отдельно)');$('b-xks').hidden=true;}
+  if(!xk.installed){$('xk-t').innerHTML=tile('Не установлен','XKeen','bad')+tile(xk.pinned||xk.latest||'—','Будет установлена')+tile(xk.corePinned||xk.coreLatest||'—','Ядро xray')+tile('—','Локальный порт');$('xk').innerHTML=row('Установка','штатная: xkeen -i auto, ядро xray, без задач cron (сторожа ставятся отдельно)');$('b-xks').hidden=true;}
   if(xk.installed){
     const o=xk.outbound;
     $('xk-t').innerHTML=tile(xk.running?'Работает':'Не запущено','Ядро',xk.running?'ok':'bad',(xk.core||'')+' '+(xk.coreVersion||''))+
       tile(xk.version||'—','XKeen')+
       tile(o?o.tag:'—','Выход','',o?[o.address,o.network].filter(Boolean).join(' · '):'')+
       tile(xk.socks||'—','Локальный порт',xk.socks?'':'warn','SOCKS5');
-    const avail=(cur,lat,pin)=>{let t=[];if(lat&&nv(lat)!==nv(cur))t.push('доступна '+esc(lat));if(pin)t.push((nv(pin)===nv(cur)?'одобрена эта':'одобрена для парка '+esc(pin)));return t.join(' · ')||(lat?'последняя':'версии ещё не проверены')};
+    // обновление — та версия, которую поставит кнопка (для ядра — только из зеркала подписки)
+    const upd=(cur,tgt,btn,checked)=>tgt&&nv(tgt)!==nv(cur)?'<span class="warn">доступно обновление '+esc(nv(tgt))+'</span> <button class="mini" data-x="'+btn+'">Обновить</button>':'<span class="hint" style="margin:0">'+(checked?'обновлений нет':'версии ещё не проверены')+'</span>';
     let v='';
-    v+=row('XKeen',esc(xk.version||'—')+' · <span class="hint" style="margin:0">'+avail(xk.version,xk.latest,xk.pinned)+'</span>');
-    v+=row('Ядро xray',esc(xk.coreVersion||'—')+' · <span class="hint" style="margin:0">'+avail(xk.coreVersion,xk.coreLatest,xk.corePinned)+'</span>');
+    v+=row('XKeen',esc(xk.version||'—')+' · '+upd(xk.version,xk.pinned||xk.latest,'b-xku',xk.pinned||xk.latest));
+    v+=row('Ядро xray',esc(xk.coreVersion||'—')+' · '+upd(xk.coreVersion,xk.corePinned,'b-xkc',xk.corePinned||xk.coreLatest));
     if(o){v+=row('Исходящий',esc(o.tag)+(o.protocol?' · '+esc(o.protocol):''));v+=row('Адрес CDN',esc(o.address||'—'));v+=row('Транспорт',esc(o.network||'—'));v+=row('Домен',esc(o.sni||o.host||'—'));}
     $('xk').innerHTML=v; $('b-xks').hidden=!(xk.running&&xk.socks);
   }
@@ -889,7 +891,8 @@ function xkOp(action,question){
 }
 $('b-xki').onclick=()=>xkOp('install','Установить XKeen штатным способом (xkeen -i auto)? Скачаются XKeen и ядро xray, настроятся правила роутера. Это займёт несколько минут.');
 $('b-xku').onclick=()=>xkOp('update','Обновить XKeen? Сначала сохраню копию для отката. На время перезапуска (до 1–1,5 мин на слабых роутерах) интернет у устройств через XKeen пропадёт.');
-$('b-xkc').onclick=e=>xkOp('core','Обновить ядро xray до '+e.currentTarget.dataset.v+' (одобрена для парка)? Сначала проверю, что новое ядро принимает ваш конфиг; старое сохраню в /opt/var/backup-mig. Если XKeen с новым не заработает — верну старое сам. На время перезапуска (до 1–1,5 мин на слабых роутерах) канал XKeen пропадёт.');
+$('xk').addEventListener('click',e=>{const b=e.target.closest('button[data-x]');if(b)$(b.dataset.x).click()});
+$('b-xkc').onclick=e=>xkOp('core','Обновить ядро xray до '+e.currentTarget.dataset.v+'? Сначала проверю, что новое ядро принимает ваш конфиг; старое сохраню в /opt/var/backup-mig. Если XKeen с новым не заработает — верну старое сам. На время перезапуска (до 1–1,5 мин на слабых роутерах) канал XKeen пропадёт.');
 $('b-xkstart').onclick=()=>xkOp('start');
 $('b-xkstop').onclick=()=>xkOp('stop','Остановить XKeen? Устройства, которые ходят через XKeen, останутся без этого канала. Сторож xkeen-watchdog запустит XKeen снова в течение 10 минут.');
 $('b-xkre').onclick=()=>xkOp('restart','Перезапустить XKeen? На время перезапуска (до 1–1,5 мин на слабых роутерах) канал XKeen пропадёт.');
