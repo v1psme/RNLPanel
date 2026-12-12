@@ -1,9 +1,9 @@
 #!/bin/sh
 # Установка RNKeenPanel (бывш. masterdns-ui) на роутер Keenetic/Netcraze с Entware.
-#   curl -4fsSL https://github.com/v1psme/RNKeenPanel/releases/latest/download/install.sh | sh
+#   curl -4fsSL https://github.com/v1psme/RNLPanel/releases/latest/download/install.sh | sh
 #   ... | sh -s uninstall     — удалить панель (MasterDNS и его настройки остаются)
 set -e
-REPO="${REPO:-v1psme/RNKeenPanel}"
+REPO="${REPO:-v1psme/RNLPanel}"
 BIN=/opt/sbin/masterdns-ui
 INIT=/opt/etc/init.d/S98masterdns-ui
 PORT=2223

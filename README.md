@@ -1,6 +1,6 @@
 # RedNetLine Panel
 
-> Репозиторий **RNKeenPanel** (бывший **masterdns-ui**). Старые адреса `github.com/v1psme/masterdns-ui` перенаправляются сюда, установленные панели обновляются как раньше. На роутере процесс и файлы по-прежнему называются `masterdns-ui`.
+> Репозиторий **RNLPanel** (раньше **RNKeenPanel** и **masterdns-ui**). Старые адреса `github.com/v1psme/RNKeenPanel` и `github.com/v1psme/masterdns-ui` перенаправляются сюда, установленные панели обновляются как раньше. На роутере процесс и файлы по-прежнему называются `masterdns-ui`.
 
 Веб-панель резервных каналов для роутеров **Keenetic / Netcraze** с Entware. Один бинарник на Go без зависимостей (~7 МБ на диске, ~10 МБ памяти), порт **2223**, открывается только из домашней сети.
 
@@ -46,7 +46,7 @@
 На роутере (SSH в Entware):
 
 ```sh
-curl -4fsSL https://github.com/v1psme/RNKeenPanel/releases/latest/download/install.sh | sh
+curl -4fsSL https://github.com/v1psme/RNLPanel/releases/latest/download/install.sh | sh
 ```
 
 Откройте `http://<IP роутера>:2223` (по умолчанию без пароля, только из домашней сети):
@@ -56,7 +56,7 @@ curl -4fsSL https://github.com/v1psme/RNKeenPanel/releases/latest/download/insta
 3. Запустите каналы — подключения в Keenetic появятся сами.
 4. **«Политики»** — расставьте каналы по порядку и добавьте устройства.
 
-Удаление панели: `curl -4fsSL https://github.com/v1psme/RNKeenPanel/releases/latest/download/install.sh | sh -s uninstall`
+Удаление панели: `curl -4fsSL https://github.com/v1psme/RNLPanel/releases/latest/download/install.sh | sh -s uninstall`
 
 ## Файлы на роутере
 
@@ -74,7 +74,7 @@ curl -4fsSL https://github.com/v1psme/RNKeenPanel/releases/latest/download/insta
 ## Сборка
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.5.0 -X main.repo=v1psme/RNKeenPanel" .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.5.0 -X main.repo=v1psme/RNLPanel" .
 # MIPS (KN-1212 и т.п.): GOARCH=mipsle GOMIPS=softfloat
 go test ./...            # MIHOMO_BIN=/путь/к/mihomo — ещё и проверка конфига настоящим Mihomo
 ```
