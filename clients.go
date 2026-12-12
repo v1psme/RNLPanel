@@ -284,7 +284,7 @@ func clientsStatus() resp {
 func showOnlyVersions(r string) (latest, pinned string) {
 	if _, m, err := mirrorManifest(); err == nil {
 		for _, t := range m {
-			if strings.EqualFold(t.Repo, r) {
+			if sameRepo(t.Repo, r) {
 				if len(t.Pinned) > 0 {
 					pinned = t.Pinned[len(t.Pinned)-1]
 				}
