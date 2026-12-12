@@ -162,7 +162,7 @@ func sameRepo(a, b string) bool { return canonRepo(a) == canonRepo(b) }
 
 // toolIs — запись зеркала относится к репозиторию r (по имени, прежним именам из манифеста или repoAliases).
 func (t mirrorTool) toolIs(r string) bool {
-	if t.toolIs(r) {
+	if sameRepo(t.Repo, r) {
 		return true
 	}
 	for _, a := range t.Aliases {
