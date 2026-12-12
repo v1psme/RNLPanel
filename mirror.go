@@ -95,7 +95,7 @@ func mirrorRelease(r string, need []string) *release {
 		return nil
 	}
 	for name, t := range m {
-		if !strings.EqualFold(t.Repo, r) || t.Latest == "" {
+		if !sameRepo(t.Repo, r) || t.Latest == "" {
 			continue
 		}
 		rel := &release{Tag: t.Latest, Source: "зеркало"}
@@ -141,3 +141,20 @@ func latestRelease(r string, need ...string) (*release, error) {
 	}
 	return ghLatestRelease(r)
 }
+
+// repoAliases — прежние имена репозиториев (GitHub перенаправляет их на новые).
+var repoAliases = map[string]string{
+	"v1psme/rnkeenpanel":  "v1psme/rnlpanel",
+	"v1psme/masterdns-ui": "v1psme/rnlpanel",
+}
+
+func canonRepo(r string) string {
+	r = strings.ToLower(strings.TrimSpace(r))
+	if a, ok := repoAliases[r]; ok {
+		return a
+	}
+	return r
+}
+
+// sameRepo — один и тот же репозиторий с учётом переименований.
+func sameRepo(a, b string) bool { return canonRepo(a) == canonRepo(b) }

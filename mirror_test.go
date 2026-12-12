@@ -70,3 +70,9 @@ func TestMirrorPreferredWhenPaired(t *testing.T) {
 		t.Error("unpaired must not use mirror")
 	}
 }
+
+func TestSameRepo(t *testing.T) {
+	if !sameRepo("v1psme/RNKeenPanel", "v1psme/RNLPanel") || !sameRepo("v1psme/masterdns-ui", "V1PSME/rnlpanel") || sameRepo("v1psme/RNLPanel", "XTLS/Xray-core") {
+		t.Fatal("sameRepo")
+	}
+}

@@ -293,7 +293,7 @@ func mirrorReleaseTag(r, tag string, need ...string) *release {
 		return nil
 	}
 	for name, t := range m {
-		if !strings.EqualFold(t.Repo, r) {
+		if !sameRepo(t.Repo, r) {
 			continue
 		}
 		rel := &release{Tag: tag, Source: "зеркало"}
