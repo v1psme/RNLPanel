@@ -272,3 +272,16 @@ func TestManualLinks(t *testing.T) {
 }
 
 func base64URL(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+
+func TestSubLabel(t *testing.T) {
+	for _, c := range [][3]string{
+		{"Семейная", "cmx39hpe300cgps07uf2x3ee6", "Семейная"},
+		{"  ", "cmx39hpe300cgps07uf2x3ee6", "подписка …2x3ee6"},
+		{"", "abc", "подписка …abc"},
+		{"", "", ""},
+	} {
+		if got := subLabel(c[0], c[1]); got != c[2] {
+			t.Errorf("subLabel(%q,%q)=%q want %q", c[0], c[1], got, c[2])
+		}
+	}
+}

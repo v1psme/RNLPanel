@@ -48,6 +48,7 @@ type Device struct {
 	Token            string          `json:"token,omitempty"`
 	SubscriptionID   string          `json:"subscriptionId,omitempty"`
 	DeviceName       string          `json:"deviceName,omitempty"`
+	SubscriptionName string          `json:"subscriptionName,omitempty"`
 	PairedAt         string          `json:"pairedAt,omitempty"`
 	Poll             int             `json:"pollSeconds,omitempty"`
 	ETag             string          `json:"etag,omitempty"`
@@ -65,6 +66,9 @@ type SiteConfig struct {
 		ID        string `json:"id"`
 		Active    bool   `json:"active"`
 		ExpiresAt string `json:"expiresAt"`
+		Name      string `json:"name"`  // название подписки, как в личном кабинете (необязательно)
+		Plan      string `json:"plan"`  // тариф (необязательно)
+		Owner     string `json:"owner"` // владелец, замаскированный сайтом (необязательно)
 	} `json:"subscription"`
 	MasterDNS *struct {
 		Enabled bool    `json:"enabled"`
@@ -376,14 +380,14 @@ func pairWith(path, field, value string) (string, error) {
 		return "", err
 	}
 	var j struct {
-		Token, SubscriptionID, DeviceName string
-		PollSeconds                       int
+		Token, SubscriptionID, DeviceName, SubscriptionName string
+		PollSeconds                                         int
 	}
 	if json.Unmarshal(b, &j) != nil || j.Token == "" {
 		return "", errors.New("сайт вернул неожиданный ответ")
 	}
 	devMu.Lock()
-	dev.Token, dev.SubscriptionID, dev.DeviceName = j.Token, j.SubscriptionID, j.DeviceName
+	dev.Token, dev.SubscriptionID, dev.DeviceName, dev.SubscriptionName = j.Token, j.SubscriptionID, j.DeviceName, j.SubscriptionName
 	dev.Poll, dev.ETag, dev.Unpaired = j.PollSeconds, "", ""
 	dev.PairedAt = time.Now().Format("02.01.2006 15:04")
 	dev.Manual = nil // после привязки настройки берутся с сайта
@@ -418,6 +422,7 @@ func unpairDevice() string {
 	}
 	devMu.Lock()
 	dev.Token, dev.SubscriptionID, dev.DeviceName, dev.PairedAt, dev.ETag, dev.Unpaired = "", "", "", "", "", ""
+	dev.SubscriptionName = ""
 	saveDevice()
 	devState.cfg, devState.lastErr, devState.subNote, devState.mdnsNote = nil, "", "", ""
 	devMu.Unlock()
@@ -660,11 +665,16 @@ func deviceStatus() resp {
 		"subNote":    devState.subNote,
 		"masterdns":  resp{"manual": dev.Manual["masterdns"], "note": devState.mdnsNote},
 	}
+	if dev.Token != "" {
+		st["subscriptionLabel"] = subLabel(dev.SubscriptionName, dev.SubscriptionID)
+	}
 	c := devState.cfg
 	if c == nil || dev.Token == "" {
 		return st
 	}
-	st["subscription"] = resp{"id": c.Subscription.ID, "active": c.Subscription.Active, "expiresAt": c.Subscription.ExpiresAt}
+	cs := c.Subscription
+	st["subscription"] = resp{"id": cs.ID, "active": cs.Active, "expiresAt": cs.ExpiresAt, "name": cs.Name, "plan": cs.Plan, "owner": cs.Owner}
+	st["subscriptionLabel"] = subLabel(firstNonEmpty(cs.Name, dev.SubscriptionName), firstNonEmpty(cs.ID, dev.SubscriptionID))
 	if f := c.FreeTurn; f != nil {
 		var locs []resp
 		for _, l := range f.Locations {
@@ -735,4 +745,19 @@ func handleDevice(w http.ResponseWriter, r *http.Request) {
 	default:
 		jsonOut(w, 400, resp{"error": "неизвестное действие"})
 	}
+}
+
+// subLabel — как назвать привязанную подписку: название с сайта, иначе хвост её номера
+// (номер подписки — не ключ доступа; ключ из ссылки-приглашения не хранится и не показывается).
+func subLabel(name, id string) string {
+	if name = strings.TrimSpace(name); name != "" {
+		return name
+	}
+	if len(id) > 6 {
+		id = id[len(id)-6:]
+	}
+	if id == "" {
+		return ""
+	}
+	return "подписка …" + id
 }

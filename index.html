@@ -525,11 +525,14 @@ async function refresh(){
   /* Подписка */
   const sb=d.subscription;
   $('dv-t').innerHTML=tile(d.paired?'Привязан':'Не привязан','Роутер',d.paired?'ok':'warn',d.deviceName||'')+
-    tile(sb?(sb.active?'Активна':'Неактивна'):'—','Подписка',sb?(sb.active?'ok':'bad'):'',sb&&sb.expiresAt?'до '+new Date(sb.expiresAt).toLocaleDateString('ru-RU'):'')+
+    tile(sb?(sb.active?'Активна':'Неактивна'):'—',d.subscriptionLabel?esc(d.subscriptionLabel):'Подписка',sb?(sb.active?'ok':'bad'):'',sb&&sb.expiresAt?'до '+new Date(sb.expiresAt).toLocaleDateString('ru-RU'):'')+
     tile(d.paired?(d.masterdns&&d.masterdns.manual?'Вручную':'С сайта'):'Вручную','MasterDNS',d.paired&&d.masterdns&&d.masterdns.manual?'warn':'')+
     tile(d.lastPoll||'—','Проверено',d.lastError?'bad':'',d.lastError?'ошибка':'');
   let v='';
   if(d.paired){
+    v+=row('Подписка', '<b>'+esc(d.subscriptionLabel||'—')+'</b>'+(sb&&sb.plan?' · тариф '+esc(sb.plan):'')+(sb&&sb.expiresAt?' · до '+new Date(sb.expiresAt).toLocaleDateString('ru-RU'):''));
+    if(sb&&sb.owner)v+=row('Владелец', esc(sb.owner));
+    if(d.deviceName)v+=row('Роутер в кабинете', esc(d.deviceName));
     if(d.pairedAt)v+=row('Привязан', esc(d.pairedAt));
     if(d.subNote)v+=row('Подписка', '<span class="warn">'+esc(d.subNote)+'</span>');
     v+=row('MasterDNS', d.masterdns&&d.masterdns.manual?'<span class="warn">настроен вручную — с сайта не обновляется</span>':esc(d.masterdns&&d.masterdns.note||'с сайта'));
