@@ -1,5 +1,5 @@
 #!/bin/sh
-# Установка RNKeenPanel (бывш. masterdns-ui) на роутер Keenetic/Netcraze с Entware.
+# Установка RedNetLine Panel (репозиторий v1psme/RNLPanel, бывш. RNKeenPanel / masterdns-ui) на роутер Keenetic/Netcraze с Entware.
 #   curl -4fsSL https://github.com/v1psme/RNLPanel/releases/latest/download/install.sh | sh
 #   ... | sh -s uninstall     — удалить панель (MasterDNS и его настройки остаются)
 set -e
@@ -25,6 +25,20 @@ case "$ARCH" in
     armv7*)   A=arm ;;
     *) case "$(uname -m)" in aarch64) A=arm64 ;; armv7*) A=arm ;; *) echo "Неизвестная архитектура: ${ARCH:-$(uname -m)}"; exit 1 ;; esac ;;
 esac
+
+# Без DNS на роутере curl скажет только «Could not resolve host» — проверяем заранее и объясняем.
+rc=0; curl -4 -s -o /dev/null --max-time 20 https://github.com || rc=$?
+if [ "$rc" = 6 ]; then
+    echo "Роутер не может найти адрес github.com — на нём не работает DNS."
+    echo "Проверьте в веб-интерфейсе Keenetic: «Интернет» → подключение к провайдеру → DNS-серверы"
+    echo "(или «Сетевые правила» → «Интернет-фильтр» / DNS-прокси). Быстрая временная правка:"
+    echo "  echo 'nameserver 8.8.8.8' >> /etc/resolv.conf"
+    echo "и запустите установку ещё раз."
+    exit 1
+elif [ "$rc" != 0 ] && [ "$rc" != 22 ]; then
+    echo "Нет доступа к github.com (curl, код $rc). Проверьте интернет на роутере и повторите."
+    exit 1
+fi
 
 URL=https://github.com/$REPO/releases/latest/download
 TMP=/opt/tmp/masterdns-ui.$$; mkdir -p /opt/tmp
