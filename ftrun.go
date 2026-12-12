@@ -8,12 +8,12 @@ package main
 
 import (
 	"encoding/base64"
-	"io"
-	"net/http"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
