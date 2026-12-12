@@ -366,7 +366,7 @@ func freeProxyName(list []ndmProxy) string {
 var descBadRe = regexp.MustCompile(`[^\p{L}\p{N} ._:()#+-]`)
 
 func mhDesc(label string) string {
-	d := strings.TrimSpace(descBadRe.ReplaceAllString(label, ""))
+	d := strings.Join(strings.Fields(descBadRe.ReplaceAllString(label, "")), " ")
 	if r := []rune(d); len(r) > 40 {
 		d = string(r[:40])
 	}
@@ -1119,6 +1119,17 @@ func mhStatus() resp {
 				traffic[c.Metadata.InboundName] = [2]int64{t[0] + c.Download, t[1] + c.Upload}
 			}
 			st["connections"] = len(j.Connections)
+		}
+	}
+	// серверы из провайдеров в /proxies не попадают — тип и задержку берём у провайдеров
+	for _, pv := range providers {
+		for _, p := range pv.Proxies {
+			if proxies == nil {
+				proxies = map[string]mhProxyInfo{}
+			}
+			if _, ok := proxies[p.Name]; !ok {
+				proxies[p.Name] = p
+			}
 		}
 	}
 	var out []resp
