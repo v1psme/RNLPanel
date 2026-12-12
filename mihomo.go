@@ -449,6 +449,7 @@ func mhEnsureProxy(it *MhItem) error {
 	ndm("system configuration save")
 	mhClearWdMark(name) // номер мог достаться от старого соединения, выключенного сторожем
 	it.Proxy, it.ProxyErr = name, ""
+	go autoAddToPolicy(name)
 	log.Printf("mihomo: %s created for %s (:%d)", name, it.ID, it.Port)
 	return nil
 }

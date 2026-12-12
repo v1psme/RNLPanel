@@ -106,6 +106,12 @@ details>summary::-webkit-details-marker{display:none}
 .rtab .h{font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--mut)}
 .rtab .n{font-family:var(--mono);text-align:right}
 .mbar{height:6px;border-radius:3px;background:var(--tile);overflow:hidden}.mbar i{display:block;height:100%;background:var(--acc)}
+.prow{display:grid;grid-template-columns:28px 1fr auto;gap:8px;align-items:center;padding:7px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px;background:var(--card)}
+.prow .n{font:700 12px var(--mono);color:var(--mut);text-align:center}
+.prow .a button{margin:0;padding:3px 8px}
+.prow.first{border-color:var(--acc);background:var(--sel)}
+.hrow{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:13px}
+.hrow button{margin:0;padding:3px 10px}
 .evsum{font-size:13px;margin-bottom:10px}.evsum b{font-family:var(--mono)}.evsum b.cr{color:var(--bad)}.evsum b.cy{color:var(--warn)}.evsum b.cg{color:var(--ok)}
 .evf{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.evf select{width:auto;max-width:260px}.evf input{width:200px;flex:1;min-width:140px}
 .evl{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:12px}
@@ -163,6 +169,7 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
     <nav>
       <a data-v="ch" class="on">Каналы</a>
       <a data-v="mh">Mihomo</a>
+      <a data-v="pol">Политики</a>
       <a data-v="wd">Сторожа</a>
       <a data-v="set">Настройки</a>
     </nav>
@@ -437,6 +444,19 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
     </dialog>
   </div>
 
+  <div data-view="pol" hidden>
+    <h1>Политики</h1>
+    <div class="sub">Приоритеты подключений Keenetic: каналы по порядку (первый рабочий — основной, остальные — запасные) и устройства, которые ими пользуются. Политику XKeen ведёт его сторож — она только для просмотра.</div>
+    <div class="split">
+      <div>
+        <div class="lbl">Политики роутера</div>
+        <div id="poll"></div>
+        <button class="o" id="b-polnew" style="width:100%">+ Создать политику</button>
+      </div>
+      <div class="card" id="polc"><div class="empty">Загружаю…</div></div>
+    </div>
+  </div>
+
   <div data-view="wd" hidden>
     <h1>Сторожа</h1>
     <div class="sub">Скрипты, которые по расписанию (cron) проверяют каналы и чинят их. Панель только показывает их состояние</div>
@@ -524,12 +544,12 @@ const meth={'0':'нет','1':'XOR','2':'ChaCha20','3':'AES-128-GCM','4':'AES-192
 async function setOpt(el,o){try{const j=await api('/api/settings',o);msg(el,'ok',j.message)}catch(e){msg(el,'err',e.message)}refresh()}
 
 /* ---------- вкладки и выбор ---------- */
-let view=['ch','mh','wd','set'].includes(localStorage.getItem('rn-view'))?localStorage.getItem('rn-view'):'ch', ch=localStorage.getItem('rn-ch')||'masterdns', wdSel=localStorage.getItem('rn-wd')||'';
+let view=['ch','mh','pol','wd','set'].includes(localStorage.getItem('rn-view'))?localStorage.getItem('rn-view'):'ch', ch=localStorage.getItem('rn-ch')||'masterdns', wdSel=localStorage.getItem('rn-wd')||'';
 function setView(v){view=v;localStorage.setItem('rn-view',v);
   document.querySelectorAll('details.log').forEach(d=>d._stick=true);
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
   document.querySelectorAll('[data-view]').forEach(d=>d.hidden=d.dataset.view!==v);
-  loadLogs(); if(v==='mh')mhLoad(); if(v==='set')rsLoad();
+  loadLogs(); if(v==='mh')mhLoad(); if(v==='set')rsLoad(); if(v==='pol')polLoad();
 }
 document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>setView(a.dataset.v));
 function setCh(c){ch=c;localStorage.setItem('rn-ch',c);
@@ -905,6 +925,49 @@ $('reqlogin').onchange=e=>{const on=e.target.checked;
   setOpt($('sm'),{requireLogin:on})};
 setView(view); setCh(ch);
 api('/api/status').then(()=>show(true)).catch(()=>show(false));
+/* ---------- политики ---------- */
+let pol={},polSel=localStorage.getItem('rn-pol')||'',polDraft=null,polDirty=false;
+async function polLoad(keepDraft){try{pol=await api('/api/policies');if(!keepDraft){polDraft=null;polDirty=false}polRender()}catch(e){$('polc').innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
+const ifDesc=n=>{const x=(pol.ifaces||[]).find(i=>i.name===n)||{};return x};
+const hostLabel=h=>esc(h.name||h.hostname||h.ip||h.mac);
+function polRender(){
+  const ps=pol.policies||[];
+  if(!ps.find(p=>p.name===polSel))polSel=(ps.find(p=>!p.protected)||ps[0]||{}).name||'';
+  $('poll').innerHTML=ps.map(p=>'<div class="item'+(p.name===polSel?' on':'')+'" data-k="'+esc(p.name)+'"><div class="t">'+dot(p.permits.length?'g':'')+esc(p.desc||p.name)+'<span class="tag n">'+esc(p.name)+'</span></div><div class="s">'+(p.protected?'XKeen · только просмотр · ':'')+'каналов '+p.permits.length+' · устройств '+p.hosts+(pol.autoPolicy===p.name?' · авто':'')+'</div></div>').join('')||'<div class="empty">Политик нет</div>';
+  document.querySelectorAll('#poll .item').forEach(e=>e.onclick=()=>{if(polDirty&&!confirm('Порядок каналов не сохранён. Перейти без сохранения?'))return;polSel=e.dataset.k;localStorage.setItem('rn-pol',polSel);polDraft=null;polDirty=false;polRender()});
+  const p=ps.find(x=>x.name===polSel);if(!p){$('polc').innerHTML='<div class="empty">Создайте политику</div>';return}
+  if(!polDraft)polDraft=p.permits.slice();
+  const ro=p.protected,hosts=(pol.hosts||[]);
+  let h='<div class="ph"><h2>'+esc(p.desc||p.name)+' <span class="tag n">'+esc(p.name)+'</span>'+(ro?'<span class="tag x">XKeen</span>':'')+'</h2>'+(ro?'':'<div class="acts"><button class="d" id="b-poldel">Удалить политику</button></div>')+'</div>';
+  if(!ro)h+='<div class="mtool"><input id="pol-desc" value="'+esc(p.desc||'')+'" style="max-width:300px"><button id="b-polren">Переименовать</button></div>';
+  h+='<h3>Каналы по порядку</h3>';
+  h+=polDraft.length?polDraft.map((n,i)=>{const d=ifDesc(n);return '<div class="prow'+(i===0?' first':'')+'"><div class="n">'+(i+1)+'</div><div><b>'+esc(n)+'</b> <span class="hint" style="display:inline">'+esc(d.desc||'')+'</span>'+(d.panel?' <span class="tag v">'+esc(d.panel)+'</span>':'')+(i===0?' <span class="hint" style="display:inline">— основной</span>':'')+'</div>'+(ro?'<div></div>':'<div class="a"><button data-m="up" data-i="'+i+'"'+(i===0?' disabled':'')+'>↑</button><button data-m="down" data-i="'+i+'"'+(i===polDraft.length-1?' disabled':'')+'>↓</button><button class="d" data-m="rm" data-i="'+i+'">✕</button></div>')+'</div>'}).join(''):'<div class="hint">Каналов нет — у устройств этой политики не будет выхода в интернет. Добавьте хотя бы один канал.</div>';
+  if(!ro){const avail=(pol.ifaces||[]).filter(i=>!polDraft.includes(i.name));
+    h+='<div class="mtool"><select id="pol-add"><option value="">+ добавить канал…</option>'+avail.map(i=>'<option value="'+esc(i.name)+'">'+esc(i.name)+(i.desc?' — '+esc(i.desc):'')+(i.panel?' ['+esc(i.panel)+']':'')+'</option>').join('')+'</select>'+
+      '<button class="p" id="b-polsave"'+(polDirty?'':' disabled')+'>Сохранить порядок</button>'+(polDirty?'<button class="o" id="b-polundo">Отменить</button>':'')+'</div>';
+    h+='<label class="chk" style="margin-top:12px"><span class="sw"><input type="checkbox" id="pol-auto"'+(pol.autoPolicy===p.name?' checked':'')+'><i></i></span><span>Добавлять сюда новые каналы панели<br><span class="hint" style="margin:0">WireGuard qwdtt и FreeTurn, Proxy Mihomo — в конец списка, как только панель их создаст.</span></span></label>';}
+  const inP=hosts.filter(x=>x.policy===p.name),other=hosts.filter(x=>x.policy!==p.name&&x.policy!=='xkeen');
+  h+='<h3>Устройства ('+inP.length+')</h3>';
+  h+=inP.length?inP.map(x=>'<div class="hrow"><div>'+dot(x.active?'g':'')+hostLabel(x)+' <span class="hint" style="display:inline">'+esc(x.ip||'')+' · '+esc(x.mac)+'</span></div><div>'+(ro?'':'<button data-h="'+esc(x.mac)+'" data-p="">Убрать</button>')+'</div></div>').join(''):'<div class="hint">Устройств нет.</div>';
+  if(!ro)h+='<div class="mtool"><select id="pol-host"><option value="">+ добавить устройство…</option>'+other.sort((a,b)=>(b.active-a.active)).map(x=>'<option value="'+esc(x.mac)+'">'+hostLabel(x)+' — '+esc(x.ip||x.mac)+(x.policy?' (сейчас '+esc(((pol.policies||[]).find(q=>q.name===x.policy)||{}).desc||x.policy)+')':'')+(x.active?'':' · не в сети')+'</option>').join('')+'</select></div>';
+  h+='<div id="polm" class="msg"></div>';
+  $('polc').innerHTML=h;
+  const c=$('polc');
+  c.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{const i=+b.dataset.i;if(b.dataset.m==='up')[polDraft[i-1],polDraft[i]]=[polDraft[i],polDraft[i-1]];else if(b.dataset.m==='down')[polDraft[i+1],polDraft[i]]=[polDraft[i],polDraft[i+1]];else polDraft.splice(i,1);polDirty=true;polRender()});
+  if(ro)return;
+  $('pol-add').onchange=e=>{if(e.target.value){polDraft.push(e.target.value);polDirty=true;polRender()}};
+  if($('b-polundo'))$('b-polundo').onclick=()=>{polDraft=null;polDirty=false;polRender()};
+  const pact=(body,wait)=>act($('polm'),async()=>{const j=await api('/api/policies',body);return j},wait).then(()=>polLoad());
+  $('b-polsave').onclick=()=>{if(!polDraft.length&&!confirm('Без каналов у устройств этой политики не будет выхода в интернет. Сохранить?'))return;pact({action:'set',name:p.name,permits:polDraft},'Сохраняю порядок…')};
+  $('b-polren').onclick=()=>pact({action:'rename',name:p.name,desc:$('pol-desc').value},'Сохраняю…');
+  $('b-poldel').onclick=()=>{if(confirm('Удалить политику «'+(p.desc||p.name)+'»? Её устройства ('+inP.length+') перейдут в политику по умолчанию.'))pact({action:'delete',name:p.name},'Удаляю…')};
+  $('pol-auto').onchange=e=>pact({action:'auto',policy:e.target.checked?p.name:''},'Сохраняю…');
+  $('pol-host').onchange=e=>{const mac=e.target.value;if(!mac)return;const x=hosts.find(y=>y.mac===mac)||{};if(confirm('Перевести «'+(x.name||x.hostname||x.ip||mac)+'» в политику «'+(p.desc||p.name)+'»?'))pact({action:'host',mac,policy:p.name},'Перевожу устройство…');else e.target.value=''};
+  c.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{if(confirm('Убрать устройство из политики? Оно перейдёт в политику по умолчанию.'))pact({action:'host',mac:b.dataset.h,policy:''},'Перевожу…')});
+}
+$('b-polnew').onclick=async()=>{const d=prompt('Название новой политики (например, «Резерв» или «Телевизоры»):');if(!d)return;
+  try{const j=await api('/api/policies',{action:'create',desc:d});const m=(j.message||'').match(/\((Policy\d+)\)/);if(m){polSel=m[1];localStorage.setItem('rn-pol',polSel)}await polLoad();const pm=$('polm');if(pm)msg(pm,'ok',j.message)}catch(e){alert(e.message)}};
+
 /* ---------- ресурсы ---------- */
 const dur=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+' дн '+h+' ч':h?h+' ч '+m+' мин':m?m+' мин':s+' с'};
 async function rsLoad(){if(view!=='set')return;try{rsRender(await api('/api/resources'))}catch(e){}}

@@ -599,6 +599,29 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 200, out)
 		}
 
+	case "/api/policies":
+		if r.Method == http.MethodGet {
+			st, err := policiesStatus()
+			if err != nil {
+				jsonOut(w, 500, resp{"error": err.Error()})
+				return
+			}
+			jsonOut(w, 200, st)
+			return
+		}
+		var in polInput
+		if readJSON(r, &in) != nil {
+			jsonOut(w, 400, resp{"error": "неверный запрос"})
+			return
+		}
+		msg, err := policyAction(in)
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		log.Printf("policy %s %s from %s", in.Action, in.Name, clientIP(r))
+		jsonOut(w, 200, resp{"ok": true, "message": msg})
+
 	case "/api/resources":
 		jsonOut(w, 200, resourcesStatus())
 

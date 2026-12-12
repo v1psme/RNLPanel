@@ -318,6 +318,7 @@ func qwApplyConf(wait bool) {
 		qwMu.Unlock()
 		if err == nil && got != iface {
 			mhClearWdMark(got)
+			autoAddToPolicy(got)
 			log.Printf("qwdtt: WireGuard %s ready", got)
 		}
 		return
