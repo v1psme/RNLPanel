@@ -106,8 +106,12 @@ details>summary::-webkit-details-marker{display:none}
 .rtab .h{font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--mut)}
 .rtab .n{font-family:var(--mono);text-align:right}
 .mbar{height:6px;border-radius:3px;background:var(--tile);overflow:hidden}.mbar i{display:block;height:100%;background:var(--acc)}
-.prow{display:grid;grid-template-columns:28px 1fr auto;gap:8px;align-items:center;padding:7px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px;background:var(--card)}
-.prow .n{font:700 12px var(--mono);color:var(--mut);text-align:center}
+.prow{display:grid;grid-template-columns:40px 1fr auto;gap:8px;align-items:center;padding:7px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px;background:var(--card)}
+.prow .n{font:700 12px var(--mono);color:var(--mut);text-align:center;white-space:nowrap}
+.prow[draggable]{cursor:grab}.prow[draggable]:active{cursor:grabbing}
+.prow .grip{color:var(--mut);margin-right:3px;font-size:13px}
+.prow.drag{opacity:.4}
+.prow.over-t{box-shadow:inset 0 3px 0 var(--acc)}.prow.over-b{box-shadow:inset 0 -3px 0 var(--acc)}
 .prow .a button{margin:0;padding:3px 8px}
 .prow.first{border-color:var(--acc);background:var(--sel)}
 .hrow{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:13px}
@@ -941,7 +945,7 @@ function polRender(){
   let h='<div class="ph"><h2>'+esc(p.desc||p.name)+' <span class="tag n">'+esc(p.name)+'</span>'+(ro?'<span class="tag x">XKeen</span>':'')+'</h2>'+(ro?'':'<div class="acts"><button class="d" id="b-poldel">Удалить политику</button></div>')+'</div>';
   if(!ro)h+='<div class="mtool"><input id="pol-desc" value="'+esc(p.desc||'')+'" style="max-width:300px"><button id="b-polren">Переименовать</button></div>';
   h+='<h3>Каналы по порядку</h3>';
-  h+=polDraft.length?polDraft.map((n,i)=>{const d=ifDesc(n);return '<div class="prow'+(i===0?' first':'')+'"><div class="n">'+(i+1)+'</div><div><b>'+esc(n)+'</b> <span class="hint" style="display:inline">'+esc(d.desc||'')+'</span>'+(d.panel?' <span class="tag v">'+esc(d.panel)+'</span>':'')+(i===0?' <span class="hint" style="display:inline">— основной</span>':'')+'</div>'+(ro?'<div></div>':'<div class="a"><button data-m="up" data-i="'+i+'"'+(i===0?' disabled':'')+'>↑</button><button data-m="down" data-i="'+i+'"'+(i===polDraft.length-1?' disabled':'')+'>↓</button><button class="d" data-m="rm" data-i="'+i+'">✕</button></div>')+'</div>'}).join(''):'<div class="hint">Каналов нет — у устройств этой политики не будет выхода в интернет. Добавьте хотя бы один канал.</div>';
+  h+=polDraft.length?polDraft.map((n,i)=>{const d=ifDesc(n);return '<div class="prow'+(i===0?' first':'')+'"'+(ro?'':' draggable="true" data-di="'+i+'"')+'><div class="n">'+(ro?'':'<span class="grip">⠿</span>')+(i+1)+'</div><div><b>'+esc(n)+'</b> <span class="hint" style="display:inline">'+esc(d.desc||'')+'</span>'+(d.panel?' <span class="tag v">'+esc(d.panel)+'</span>':'')+(i===0?' <span class="hint" style="display:inline">— основной</span>':'')+'</div>'+(ro?'<div></div>':'<div class="a"><button data-m="up" data-i="'+i+'"'+(i===0?' disabled':'')+'>↑</button><button data-m="down" data-i="'+i+'"'+(i===polDraft.length-1?' disabled':'')+'>↓</button><button class="d" data-m="rm" data-i="'+i+'">✕</button></div>')+'</div>'}).join(''):'<div class="hint">Каналов нет — у устройств этой политики не будет выхода в интернет. Добавьте хотя бы один канал.</div>';
   if(!ro){const avail=(pol.ifaces||[]).filter(i=>!polDraft.includes(i.name));
     h+='<div class="mtool"><select id="pol-add"><option value="">+ добавить канал…</option>'+avail.map(i=>'<option value="'+esc(i.name)+'">'+esc(i.name)+(i.desc?' — '+esc(i.desc):'')+(i.panel?' ['+esc(i.panel)+']':'')+'</option>').join('')+'</select>'+
       '<button class="p" id="b-polsave"'+(polDirty?'':' disabled')+'>Сохранить порядок</button>'+(polDirty?'<button class="o" id="b-polundo">Отменить</button>':'')+'</div>';
@@ -953,6 +957,16 @@ function polRender(){
   h+='<div id="polm" class="msg"></div>';
   $('polc').innerHTML=h;
   const c=$('polc');
+  // перетаскивание мышкой (и пальцем — через pointer-события) для смены порядка
+  let dragFrom=null;
+  c.querySelectorAll('.prow[draggable]').forEach(r=>{
+    r.ondragstart=e=>{dragFrom=+r.dataset.di;r.classList.add('drag');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',r.dataset.di)};
+    r.ondragend=()=>{r.classList.remove('drag');c.querySelectorAll('.prow').forEach(x=>x.classList.remove('over-t','over-b'))};
+    r.ondragover=e=>{e.preventDefault();const b=r.getBoundingClientRect(),top=e.clientY<b.top+b.height/2;r.classList.toggle('over-t',top);r.classList.toggle('over-b',!top)};
+    r.ondragleave=()=>r.classList.remove('over-t','over-b');
+    r.ondrop=e=>{e.preventDefault();const b=r.getBoundingClientRect();let to=+r.dataset.di+(e.clientY<b.top+b.height/2?0:1);const from=dragFrom;if(from==null)return;
+      const [x]=polDraft.splice(from,1);if(to>from)to--;polDraft.splice(to,0,x);if(to!==from)polDirty=true;dragFrom=null;polRender()};
+  });
   c.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{const i=+b.dataset.i;if(b.dataset.m==='up')[polDraft[i-1],polDraft[i]]=[polDraft[i],polDraft[i-1]];else if(b.dataset.m==='down')[polDraft[i+1],polDraft[i]]=[polDraft[i],polDraft[i+1]];else polDraft.splice(i,1);polDirty=true;polRender()});
   if(ro)return;
   $('pol-add').onchange=e=>{if(e.target.value){polDraft.push(e.target.value);polDirty=true;polRender()}};
