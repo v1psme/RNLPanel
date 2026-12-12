@@ -280,6 +280,9 @@ func ftStart(loc string) (string, error) {
 	if ftSpec.installed() == "" {
 		return "", errors.New("клиент FreeTurn не установлен — «Установить»")
 	}
+	if err := lowMemory(); err != nil {
+		return "", err
+	}
 	ftMu.Lock()
 	ftLoad()
 	if loc != "" {
@@ -312,6 +315,7 @@ func ftStart(loc string) (string, error) {
 		return "", err
 	}
 	os.WriteFile(ftDir()+"/enabled", []byte("1\n"), 0600)
+	syncDir(ftDir())
 	ftSave()
 	if newIface {
 		mhClearWdMark(iface)
@@ -329,6 +333,7 @@ func ftStop() (string, error) {
 	ftLoad()
 	ft.Enabled = false
 	os.Remove(ftDir() + "/enabled")
+	syncDir(ftDir())
 	ftSave()
 	iface := ft.Iface
 	ftMu.Unlock()

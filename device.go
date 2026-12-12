@@ -152,11 +152,35 @@ func writeSecret(path string, b []byte) error {
 	}
 	os.Chmod(d, 0700)
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync() // на флешке без fsync запись может не пережить внезапную перезагрузку
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	os.Chmod(tmp, 0600)
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	syncDir(d)
+	return nil
+}
+
+// syncDir — зафиксировать на диске изменения каталога (переименование, удаление файла).
+func syncDir(d string) {
+	if f, err := os.Open(d); err == nil {
+		f.Sync()
+		f.Close()
+	}
 }
 
 // saveDevice — вызывать под devMu.

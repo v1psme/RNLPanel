@@ -33,10 +33,55 @@ var wdWake = make(chan struct{}, 1)
 // ndm — команда ndmc (переменная, чтобы тесты могли подменить Keenetic).
 var ndm = ndmExec
 
+// Защита Keenetic от панели: не больше одного ndmc одновременно, а после зависшего или не запустившегося
+// ndmc — пауза (15 с, удваивается до 5 мин), в которую чтения (show …) сразу отклоняются. На слабом роутере
+// с малым запасом памяти накопившиеся ndmc роняли его (47.1: нагрузка 32, минута без сети).
+var (
+	ndmSem      = make(chan struct{}, 1)
+	ndmBackMu   sync.Mutex
+	ndmFails    int
+	ndmBackTill time.Time
+	errNdmBusy  = errors.New("Keenetic перегружен — панель повторит позже")
+)
+
+func ndmBusy() bool {
+	ndmBackMu.Lock()
+	defer ndmBackMu.Unlock()
+	return time.Now().Before(ndmBackTill)
+}
+
+func ndmResult(stalled bool) {
+	ndmBackMu.Lock()
+	defer ndmBackMu.Unlock()
+	if !stalled {
+		ndmFails = 0
+		return
+	}
+	ndmFails++
+	d := 15 * time.Second << min(ndmFails-1, 5)
+	if d > 5*time.Minute {
+		d = 5 * time.Minute
+	}
+	ndmBackTill = time.Now().Add(d)
+	log.Printf("ndm: Keenetic не отвечает (%d раз подряд) — пауза %v", ndmFails, d)
+}
+
 func ndmExec(cmd string) (string, error) {
+	show := strings.HasPrefix(cmd, "show ")
+	if show && ndmBusy() {
+		return "", errNdmBusy
+	}
+	select {
+	case ndmSem <- struct{}{}:
+	case <-time.After(25 * time.Second):
+		return "", errNdmBusy
+	}
+	defer func() { <-ndmSem }()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "ndmc", "-c", cmd).CombinedOutput()
+	var ee *exec.ExitError
+	ndmResult(ctx.Err() != nil || (err != nil && !errors.As(err, &ee))) // таймаут или ndmc не запустился
 	s := strings.ReplaceAll(string(out), "\x1b[K", "")
 	if err == nil && !strings.HasPrefix(cmd, "show ") && regexp.MustCompile(`(?i)\berror\b`).MatchString(s) {
 		err = errors.New(strings.TrimSpace(s))

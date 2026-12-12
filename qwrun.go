@@ -216,6 +216,9 @@ func qwStart(node string, workers int) (string, error) {
 	if qwSpec.installed() == "" {
 		return "", errors.New("клиент qwdtt не установлен — «Установить qwdtt»")
 	}
+	if err := lowMemory(); err != nil {
+		return "", err
+	}
 	q, code, err := qwSource(node)
 	if err != nil {
 		return "", err
@@ -236,6 +239,7 @@ func qwStart(node string, workers int) (string, error) {
 		return "", err
 	}
 	os.WriteFile(qwDir()+"/enabled", []byte("1\n"), 0600)
+	syncDir(qwDir())
 	qwSave()
 	iface := qw.Iface
 	qwMu.Unlock()
@@ -256,6 +260,7 @@ func qwStop() (string, error) {
 	qwLoad()
 	qw.Enabled = false
 	os.Remove(qwDir() + "/enabled")
+	syncDir(qwDir())
 	qwSave()
 	iface := qw.Iface
 	qwMu.Unlock()
@@ -279,13 +284,20 @@ func qwRemove() (string, error) {
 }
 
 // qwApplyConf — если клиент выдал новый wg-turn.conf, создать/обновить WireGuard. wait — подождать его появления.
-var qwApplyMu sync.Mutex
+var (
+	qwApplyMu    sync.Mutex
+	qwApplyFails int
+	qwApplyNext  time.Time // после неудачи фоновая проверка ждёт: 30 с, 1, 2, 4 … до 10 мин
+)
 
 func qwApplyConf(wait bool) {
 	if !qwApplyMu.TryLock() { // уже применяется (запуск и фоновая проверка не должны идти параллельно)
 		return
 	}
 	defer qwApplyMu.Unlock()
+	if !wait && time.Now().Before(qwApplyNext) {
+		return
+	}
 	p := qwDir() + "/run/wg-turn.conf"
 	tries := 1
 	if wait {
@@ -317,8 +329,15 @@ func qwApplyConf(wait bool) {
 		qwMu.Lock()
 		if err != nil {
 			qw.Err = err.Error()
+			qwApplyFails++
+			d := 30 * time.Second << min(qwApplyFails-1, 5)
+			if d > 10*time.Minute {
+				d = 10 * time.Minute
+			}
+			qwApplyNext = time.Now().Add(d)
 		} else {
 			qw.Iface, qw.ConfSum, qw.Err = got, h, ""
+			qwApplyFails, qwApplyNext = 0, time.Time{}
 		}
 		qwSave()
 		qwMu.Unlock()
@@ -560,4 +579,13 @@ func runShort(d time.Duration, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = 2 * time.Second
 	return "", cmd.Run()
+}
+
+// lowMemory — отказ запускать канал, когда у роутера почти нет свободной памяти (клиент на Go + WireGuard
+// добавят ещё 15–25 МБ, а Keenetic при нехватке перестаёт отвечать).
+func lowMemory() error {
+	if m := memAvailableMB(); m > 0 && m < 30 {
+		return fmt.Errorf("у роутера свободно только %d МБ памяти — запуск может его перегрузить. Перезагрузите роутер или остановите лишнее и повторите", m)
+	}
+	return nil
 }
