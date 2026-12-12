@@ -316,6 +316,33 @@ func pairDevice(code string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return pairWith("/api/device/pair", "code", c)
+}
+
+// normKey — ссылка подписки (https://…/invite/<subId>, с «/» или параметрами в конце) или сам subId.
+func normKey(k string) (string, error) {
+	k = strings.TrimSpace(k)
+	if i := strings.Index(k, "/invite/"); i >= 0 {
+		k = k[i+len("/invite/"):]
+		k = strings.SplitN(strings.SplitN(k, "?", 2)[0], "#", 2)[0]
+		k = strings.TrimRight(k, "/")
+	}
+	if len(k) < 8 || len(k) > 128 || strings.Trim(k, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != "" {
+		return "", errors.New("это не ссылка подписки: нужна ссылка вида https://…/invite/… из личного кабинета или бота")
+	}
+	return k, nil
+}
+
+// pairDeviceKey — привязка по ссылке подписки (её же ключу). Сама ссылка не сохраняется и не пишется в журнал.
+func pairDeviceKey(key string) (string, error) {
+	k, err := normKey(key)
+	if err != nil {
+		return "", err
+	}
+	return pairWith("/api/device/pair-key", "key", k)
+}
+
+func pairWith(path, field, value string) (string, error) {
 	devMu.Lock()
 	id := dev.ID
 	devMu.Unlock()
@@ -323,8 +350,8 @@ func pairDevice(code string) (string, error) {
 	if name == "" {
 		name = "Keenetic"
 	}
-	_, b, _, err := siteCall("POST", "/api/device/pair", "", "", map[string]string{
-		"code": c, "deviceId": id, "name": name, "model": ndmField("show version", "hw_id"),
+	_, b, _, err := siteCall("POST", path, "", "", map[string]string{
+		field: value, "deviceId": id, "name": name, "model": ndmField("show version", "hw_id"),
 		"serial": ndmField("show defaults", "serial"), "panelVersion": version, "arch": runtime.GOARCH,
 	})
 	if err != nil {
@@ -333,13 +360,15 @@ func pairDevice(code string) (string, error) {
 			switch se.Code {
 			case "invalid_code":
 				return "", errors.New("код не подошёл: неверный, уже использован или прошло 10 минут — получите новый в личном кабинете")
+			case "invalid_key":
+				return "", errors.New("ссылка подписки не подошла — скопируйте её заново из личного кабинета или бота")
 			case "device_limit":
 				return "", errors.New("к подписке привязано максимальное число роутеров — отвяжите лишний в личном кабинете")
 			case "subscription_inactive":
 				return "", errors.New("подписка неактивна")
 			}
 			if se.Status == 429 {
-				return "", errors.New("слишком много неверных кодов, попробуйте через 10 минут")
+				return "", errors.New("слишком много неверных попыток, попробуйте через 10 минут")
 			}
 		}
 		return "", err
@@ -352,6 +381,7 @@ func pairDevice(code string) (string, error) {
 		return "", errors.New("сайт вернул неожиданный ответ")
 	}
 	devMu.Lock()
+	oldTok := dev.Token
 	dev.Token, dev.SubscriptionID, dev.DeviceName = j.Token, j.SubscriptionID, j.DeviceName
 	dev.Poll, dev.ETag, dev.Unpaired = j.PollSeconds, "", ""
 	dev.PairedAt = time.Now().Format("02.01.2006 15:04")
@@ -362,6 +392,9 @@ func pairDevice(code string) (string, error) {
 		return "", err
 	}
 	log.Printf("paired to subscription %s as %q", j.SubscriptionID, j.DeviceName)
+	if oldTok != "" && oldTok != j.Token { // смена подписки: освободить место роутера в старой
+		siteCall("DELETE", "/api/device/self", oldTok, "", nil)
+	}
 	msg := "Роутер привязан к подписке."
 	if m, err := pollConfig(); err != nil {
 		msg += " Настройки пока не получены: " + err.Error()
@@ -659,7 +692,7 @@ func deviceStatus() resp {
 }
 
 func handleDevice(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Action, Code string }
+	var in struct{ Action, Code, Key string }
 	if readJSON(r, &in) != nil {
 		jsonOut(w, 400, resp{"error": "неверный запрос"})
 		return
@@ -667,6 +700,13 @@ func handleDevice(w http.ResponseWriter, r *http.Request) {
 	switch in.Action {
 	case "pair":
 		msg, err := pairDevice(in.Code)
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		jsonOut(w, 200, resp{"ok": true, "message": msg})
+	case "pairkey":
+		msg, err := pairDeviceKey(in.Key)
 		if err != nil {
 			jsonOut(w, 400, resp{"error": err.Error()})
 			return

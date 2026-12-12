@@ -113,7 +113,6 @@ details>summary::-webkit-details-marker{display:none}
     <nav>
       <a data-v="ch" class="on">Каналы</a>
       <a data-v="wd">Сторожа</a>
-      <a data-v="sub">Подписка</a>
       <a data-v="set">Настройки</a>
     </nav>
     <button class="ic" id="theme" title="Тема"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg></button>
@@ -175,7 +174,7 @@ details>summary::-webkit-details-marker{display:none}
           <details class="sec">
             <summary>Ссылка MasterDNS вручную</summary>
             <textarea id="link" class="pw" placeholder="masterdns://v1/..." autocomplete="off" spellcheck="false" style="margin-top:12px"></textarea>
-            <p class="hint">Запасной путь, если роутер не привязан к подписке. Ссылка из личного кабинета целиком: домен, шифрование и ключ. Сохранённый ключ здесь не показывается. У привязанного роутера ручная ссылка отключает обновление MasterDNS с сайта — вернуть можно на вкладке «Подписка».</p>
+            <p class="hint">Запасной путь, если роутер не привязан к подписке. Ссылка из личного кабинета целиком: домен, шифрование и ключ. Сохранённый ключ здесь не показывается. У привязанного роутера ручная ссылка отключает обновление MasterDNS с сайта — вернуть можно в «Настройках» → «Подписка».</p>
             <button class="p" id="b-link">Сохранить и подключить</button>
             <div id="lkm" class="msg"></div>
           </details>
@@ -210,6 +209,15 @@ details>summary::-webkit-details-marker{display:none}
           <div class="grid" id="ft-g"></div>
           <p class="hint">Клиент берётся из релизов автора (hackdiaz-dev/free-turn-proxy) или с зеркала подписки, с проверкой контрольной суммы. Версия должна подходить к серверу, поэтому автообновления у клиента нет. Подключение через Keenetic появится в следующей версии панели.</p>
           <div id="ftm" class="msg"></div>
+          <details class="sec" id="ft-man">
+            <summary>Ссылки FreeTurn вручную</summary>
+            <div class="grid" id="ft-mg" style="margin-top:12px"></div>
+            <textarea id="ft-links" class="pw" placeholder="freeturn://…  (по одной ссылке на локацию, каждая с новой строки)" autocomplete="off" spellcheck="false" style="margin-top:10px"></textarea>
+            <p class="hint">Ссылки из личного кабинета, по одной на локацию. В них ключи WireGuard — здесь они не показываются. У привязанного роутера ручные ссылки отключают обновление FreeTurn с сайта.</p>
+            <button class="p" id="b-ftman">Сохранить</button>
+            <button class="o" id="b-ftsite" hidden>Брать с сайта</button>
+            <div id="ftmm" class="msg"></div>
+          </details>
           <details class="log" data-src="freeturn"><summary><span class="h">Журнал</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>
         </div>
 
@@ -222,6 +230,15 @@ details>summary::-webkit-details-marker{display:none}
           <div class="grid" id="qw-g"></div>
           <p class="hint">Наша сборка клиента из исходников SpaceNeuroX/proxy-turn-vk-android (GPL-3.0), выкладывается в релизах панели. Подключение через Keenetic появится в следующей версии панели.</p>
           <div id="qwm" class="msg"></div>
+          <details class="sec" id="qw-man">
+            <summary>Ссылка qwdtt вручную</summary>
+            <div class="grid" id="qw-mg" style="margin-top:12px"></div>
+            <textarea id="qw-link" class="pw" placeholder="qwdtt://config?…" autocomplete="off" spellcheck="false" style="margin-top:10px"></textarea>
+            <p class="hint">Ссылка из личного кабинета. В ней пароль — здесь он не показывается. У привязанного роутера ручная ссылка отключает обновление qwdtt с сайта.</p>
+            <button class="p" id="b-qwman">Сохранить</button>
+            <button class="o" id="b-qwsite" hidden>Брать с сайта</button>
+            <div id="qwmm" class="msg"></div>
+          </details>
           <details class="log" data-src="qwdtt"><summary><span class="h">Журнал</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>
         </div>
 
@@ -262,31 +279,25 @@ details>summary::-webkit-details-marker{display:none}
     </div>
   </div>
 
-  <!-- ================= Подписка ================= -->
-  <div data-view="sub" hidden>
-    <h1>Подписка</h1>
-    <div class="sub">Привязка роутера к подписке: настройки каналов и обновления приходят с сайта</div>
-    <div class="card" style="max-width:860px">
-      <div class="tiles" id="dv-t"></div>
-      <h3>Подробности</h3>
-      <div class="grid" id="dv"></div>
-      <div id="dv-pair">
-        <h3>Привязать роутер</h3>
-        <input id="pcode" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="12" style="max-width:220px;text-transform:uppercase">
-        <p class="hint">Личный кабинет → подписка → «Роутер с RNKeenPanel» → «Привязать роутер». Код действует 10 минут.</p>
-        <button class="p" id="b-pair">Привязать</button>
-      </div>
-      <button class="p" id="b-dref" hidden>Обновить с сайта</button>
-      <button class="o" id="b-dsite" hidden>Брать MasterDNS с сайта</button>
-      <button class="d" id="b-dun" hidden>Отвязать</button>
-      <div id="dm" class="msg"></div>
-    </div>
-  </div>
-
   <!-- ================= Настройки ================= -->
   <div data-view="set" hidden>
     <h1>Настройки</h1>
-    <div class="sub">Компоненты, обновления и вход в панель</div>
+    <div class="sub">Подписка, компоненты, обновления и вход в панель</div>
+    <div class="card" style="max-width:860px">
+      <div class="ph"><h2>Подписка</h2></div>
+      <div class="tiles" id="dv-t"></div>
+      <div class="grid" id="dv" style="margin-top:14px"></div>
+      <button class="p" id="b-dref" hidden>Обновить с сайта</button>
+      <button class="o" id="b-dsite" hidden>Брать MasterDNS с сайта</button>
+      <button class="d" id="b-dun" hidden>Отвязать</button>
+      <div id="dv-pair">
+        <h3 id="dv-ph">Подключить подписку</h3>
+        <input id="pcode" placeholder="https://…/invite/…  или  ABCD-1234" autocomplete="off" spellcheck="false" style="max-width:520px">
+        <p class="hint">Вставьте <b>ссылку подписки</b> из личного кабинета или бота (https://…/invite/…) — или одноразовый <b>код привязки</b> (личный кабинет → подписка → «Роутер с RNKeenPanel» → «Привязать роутер», действует 10 минут). Панель сама получит все настройки и будет их обновлять. Без подписки настройки вводятся вручную в карточке каждого канала.</p>
+        <button class="p" id="b-pair">Подключить</button>
+      </div>
+      <div id="dm" class="msg"></div>
+    </div>
     <div class="card" style="max-width:860px">
       <div class="ph"><h2>Компоненты</h2>
         <div class="acts"><button class="o" id="b-chk">Проверить обновления</button></div>
@@ -335,7 +346,7 @@ const meth={'0':'нет','1':'XOR','2':'ChaCha20','3':'AES-128-GCM','4':'AES-192
 async function setOpt(el,o){try{const j=await api('/api/settings',o);msg(el,'ok',j.message)}catch(e){msg(el,'err',e.message)}refresh()}
 
 /* ---------- вкладки и выбор ---------- */
-let view=localStorage.getItem('rn-view')||'ch', ch=localStorage.getItem('rn-ch')||'masterdns', wdSel=localStorage.getItem('rn-wd')||'';
+let view=['ch','wd','set'].includes(localStorage.getItem('rn-view'))?localStorage.getItem('rn-view'):'ch', ch=localStorage.getItem('rn-ch')||'masterdns', wdSel=localStorage.getItem('rn-wd')||'';
 function setView(v){view=v;localStorage.setItem('rn-view',v);
   document.querySelectorAll('details.log').forEach(d=>d._stick=true);
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
@@ -442,14 +453,22 @@ async function refresh(){
   $('ft-t').innerHTML=clientTiles(cl.freeturn,f);
   $('qw-t').innerHTML=clientTiles(cl.qwdtt,q);
   let fg='';
-  if(!d.paired)fg=row('Сайт','роутер не привязан — вкладка «Подписка»');
+  if(!d.paired)fg=row('Сайт','роутер не привязан — «Настройки» → «Подписка»');
   else if(f){fg+=row('Локации',(f.locations||[]).map(l=>dot(l.online?'g':'r')+esc(l.name||l.code)).join(' &nbsp; ')||'—');fg+=row('Ссылки VK',(f.vkLinks||0)+' · WorkSpace: '+(f.workspaceLinks||0));}
   $('ft-g').innerHTML=fg||row('Сайт','нет данных');
   let qg='';
-  if(!d.paired)qg=row('Сайт','роутер не привязан — вкладка «Подписка»');
+  if(!d.paired)qg=row('Сайт','роутер не привязан — «Настройки» → «Подписка»');
   else if(q){qg+=row('Нода',q.lockedNode?esc(q.lockedNode):'не закреплена');qg+=row('Ноды',(q.nodes||[]).map(n=>dot(n.blocked?'r':'g')+esc(n.name||n.code)).join(' &nbsp; ')||'—');}
   $('qw-g').innerHTML=qg||row('Сайт','нет данных');
   clientBtns('b-ft','b-ftr','FreeTurn',cl.freeturn); clientBtns('b-qw','b-qwr','qwdtt',cl.qwdtt);
+
+  /* ручные ссылки */
+  const mn=s.manual||{};
+  $('ft-mg').innerHTML=(mn.freeturn||[]).map(l=>row(esc(l.name),esc(l.peer)+' · '+esc(l.provider||'')+(l.vkLinks?' · ссылок VK: '+l.vkLinks:''))).join('')||row('Введено','ничего');
+  $('qw-mg').innerHTML=mn.qwdtt?row(esc(mn.qwdtt.name||'qwdtt'),esc(mn.qwdtt.peer)+(mn.qwdtt.workers?' · потоков '+esc(mn.qwdtt.workers):'')+(mn.qwdtt.vkLinks?' · ссылок VK: '+mn.qwdtt.vkLinks:'')):row('Введено','ничего');
+  $('b-ftsite').hidden=!(mn.freeturn||mn.manualFreeturn); $('b-qwsite').hidden=!(mn.qwdtt||mn.manualQwdtt);
+  if(mn.manualFreeturn)$('ft-g').innerHTML+=row('Источник','<span class="warn">ссылки введены вручную — с сайта не обновляются</span>');
+  if(mn.manualQwdtt)$('qw-g').innerHTML+=row('Источник','<span class="warn">ссылка введена вручную — с сайта не обновляется</span>');
 
   /* XKeen */
   const nv=x=>String(x||'').replace(/^v/,'');
@@ -521,7 +540,7 @@ async function refresh(){
     v+=row('Роутер', d.unpaired?'<span class="warn">'+esc(d.unpaired)+'</span>':'не привязан — настройки вводятся вручную');
   }
   $('dv').innerHTML=v;
-  $('dv-pair').hidden=!!d.paired; $('b-dref').hidden=!d.paired; $('b-dun').hidden=!d.paired;
+  $('dv-ph').textContent=d.paired?'Подключить другую подписку':'Подключить подписку'; $('b-dref').hidden=!d.paired; $('b-dun').hidden=!d.paired;
   $('b-dsite').hidden=!(d.paired&&d.masterdns&&d.masterdns.manual);
 
   /* Настройки */
@@ -615,10 +634,18 @@ $('b-qw').onclick=()=>install('qwdtt',$('qwm'));
 $('b-ftr').onclick=()=>{if(confirm('Удалить клиент FreeTurn с роутера?'))install('freeturn-remove',$('ftm'))};
 $('b-qwr').onclick=()=>{if(confirm('Удалить клиент qwdtt с роутера?'))install('qwdtt-remove',$('qwm'))};
 $('b-chk').onclick=()=>act($('um'),async()=>{const u=await api('/api/updates',{force:true});const s=await api('/api/status'),c=s.clients||{};return{ok:!u.error,message:u.error||'Проверено: MasterDNS '+(u.masterdns||'?')+(u.panel?', панель '+u.panel:'')+', FreeTurn '+((c.freeturn||{}).latest||'?')+', qwdtt '+((c.qwdtt||{}).latest||'нет сборки')}},'Проверяю обновления…');
-$('b-pair').onclick=()=>act($('dm'),async()=>{const c=$('pcode').value.trim();if(!c)throw new Error('введите код');const j=await api('/api/device',{action:'pair',code:c});$('pcode').value='';return j},'Привязываю и получаю настройки… (до минуты)');
+$('b-pair').onclick=()=>{const c=$('pcode').value.trim();
+  if(!c){msg($('dm'),'err','Вставьте ссылку подписки или код привязки');return}
+  if(last.device&&last.device.paired&&!confirm('Роутер уже привязан к подписке. Подключить другую? Настройки каналов будут взяты с новой подписки.'))return;
+  const isCode=/^[A-Za-z0-9]{4}[-\s]?[A-Za-z0-9]{4}$/.test(c);
+  act($('dm'),async()=>{const j=await api('/api/device',isCode?{action:'pair',code:c}:{action:'pairkey',key:c});$('pcode').value='';return j},'Подключаю подписку и получаю настройки… (до минуты)')};
 $('b-dref').onclick=()=>act($('dm'),()=>api('/api/device',{action:'refresh'}),'Запрашиваю сайт…');
 $('b-dsite').onclick=()=>{if(confirm('Заменить ручные настройки MasterDNS настройками с сайта?'))act($('dm'),()=>api('/api/device',{action:'usesite'}),'Получаю настройки с сайта…')};
 $('b-dun').onclick=()=>{if(confirm('Отвязать роутер от подписки? Текущие настройки останутся, но перестанут обновляться с сайта.'))act($('dm'),()=>api('/api/device',{action:'unpair'}),'Отвязываю…')};
+$('b-ftman').onclick=()=>act($('ftmm'),async()=>{const j=await api('/api/manual',{service:'freeturn',links:$('ft-links').value});$('ft-links').value='';return j},'Проверяю ссылки…');
+$('b-qwman').onclick=()=>act($('qwmm'),async()=>{const j=await api('/api/manual',{service:'qwdtt',links:$('qw-link').value});$('qw-link').value='';return j},'Проверяю ссылку…');
+$('b-ftsite').onclick=()=>{if(confirm('Удалить ручные ссылки FreeTurn и брать их с сайта?'))act($('ftmm'),()=>api('/api/manual',{service:'freeturn',clear:true}))};
+$('b-qwsite').onclick=()=>{if(confirm('Удалить ручную ссылку qwdtt и брать её с сайта?'))act($('qwmm'),()=>api('/api/manual',{service:'qwdtt',clear:true}))};
 $('b-link').onclick=()=>act($('lkm'),async()=>{const v=$('link').value.trim();if(!v)throw new Error('вставьте ссылку');const j=await api('/api/link',{link:v});$('link').value='';return j});
 $('b-key').onclick=()=>act($('km'),async()=>{const v=$('key').value.trim();if(!v)throw new Error('вставьте ключ');const j=await api('/api/key',{key:v});$('key').value='';return j});
 $('b-res').onclick=()=>act($('rm'),()=>api('/api/resolvers',{list:$('res').value}));

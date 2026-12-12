@@ -556,6 +556,7 @@ func status() resp {
 		"burstTest":  burstTestEnabled(t),
 		"xkeen":      xkeenStatus(),
 		"xkeenJob":   xkeenJob(),
+		"manual":     manualStatus(),
 		"watchdogs":  watchdogsStatus(),
 		"overrides":  overridesStatus(),
 		"clients":    clientsStatus(),
@@ -797,6 +798,36 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Force bool }
 		readJSON(r, &in)
 		jsonOut(w, 200, checkUpdates(in.Force))
+
+	case "/api/manual":
+		var in struct {
+			Service, Links string
+			Clear          bool
+		}
+		if r.Method != http.MethodPost || readJSON(r, &in) != nil {
+			jsonOut(w, 400, resp{"error": "неверный запрос"})
+			return
+		}
+		if in.Clear {
+			if err := clearManual(in.Service); err != nil {
+				jsonOut(w, 400, resp{"error": err.Error()})
+				return
+			}
+			msg := "Ручные ссылки удалены."
+			if isPaired() {
+				if m, err := pollConfig(); err == nil {
+					msg += " Канал снова берётся с сайта. " + m
+				}
+			}
+			jsonOut(w, 200, resp{"ok": true, "message": msg})
+			return
+		}
+		msg, err := setManual(in.Service, in.Links)
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		jsonOut(w, 200, resp{"ok": true, "message": msg})
 
 	case "/api/xkeen":
 		var in struct{ Action string }

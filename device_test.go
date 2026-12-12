@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -221,3 +222,53 @@ func TestManualMarksAndUseSite(t *testing.T) {
 		t.Error("pairing should reset manual flag")
 	}
 }
+
+func TestNormKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://conversion.example.com/invite/AbC_12-xyz9876543": "AbC_12-xyz9876543",
+		"https://h/invite/AbC_12-xyz9876543/?x=1":                 "AbC_12-xyz9876543",
+		" AbC_12-xyz9876543 ":                                     "AbC_12-xyz9876543",
+	} {
+		if got, err := normKey(in); err != nil || got != want {
+			t.Errorf("normKey(%q) = %q, %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"", "short", "https://h/invite/", "vless://abc@host:443"} {
+		if _, err := normKey(bad); err == nil {
+			t.Errorf("normKey(%q) accepted", bad)
+		}
+	}
+}
+
+func TestManualLinks(t *testing.T) {
+	setupDevice(t)
+	ft := "freeturn://" + base64URL(`{"v":1,"provider":"vk","peer":"1.2.3.4:56100","name":"Эстония #1","vk":"https://vk.com/call/join/a,https://vk.com/call/join/b","wg":"[Interface]\nPrivateKey = SECRETWG\n"}`)
+	if _, err := setManual("freeturn", ft+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setManual("qwdtt", "qwdtt://config?name=amster&pass=SECRETPASS&peer=h.example&workers=18&mode=wg&vk=a,b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setManual("qwdtt", "qwdtt://config?name=x"); err == nil {
+		t.Error("qwdtt without peer accepted")
+	}
+	b, _ := json.Marshal(manualStatus())
+	for _, sec := range []string{"SECRETWG", "SECRETPASS", "vk.com/call"} {
+		if strings.Contains(string(b), sec) {
+			t.Errorf("status leaks %q: %s", sec, b)
+		}
+	}
+	if !isManual("freeturn") || !isManual("qwdtt") {
+		t.Error("manual flags not set")
+	}
+	st, _ := os.Stat(manualPath())
+	if st.Mode().Perm() != 0600 {
+		t.Errorf("mode %v", st.Mode())
+	}
+	clearManual("qwdtt")
+	if isManual("qwdtt") || loadManual().QWDTT != "" {
+		t.Error("clear failed")
+	}
+}
+
+func base64URL(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
