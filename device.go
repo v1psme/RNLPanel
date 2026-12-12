@@ -360,6 +360,8 @@ func pairWith(path, field, value string) (string, error) {
 			switch se.Code {
 			case "invalid_code":
 				return "", errors.New("код не подошёл: неверный, уже использован или прошло 10 минут — получите новый в личном кабинете")
+			case "panel_unavailable":
+				return "", errors.New("сервер подписок временно недоступен — попробуйте через минуту")
 			case "invalid_key":
 				return "", errors.New("ссылка подписки не подошла — скопируйте её заново из личного кабинета или бота")
 			case "device_limit":
@@ -381,7 +383,6 @@ func pairWith(path, field, value string) (string, error) {
 		return "", errors.New("сайт вернул неожиданный ответ")
 	}
 	devMu.Lock()
-	oldTok := dev.Token
 	dev.Token, dev.SubscriptionID, dev.DeviceName = j.Token, j.SubscriptionID, j.DeviceName
 	dev.Poll, dev.ETag, dev.Unpaired = j.PollSeconds, "", ""
 	dev.PairedAt = time.Now().Format("02.01.2006 15:04")
@@ -392,9 +393,7 @@ func pairWith(path, field, value string) (string, error) {
 		return "", err
 	}
 	log.Printf("paired to subscription %s as %q", j.SubscriptionID, j.DeviceName)
-	if oldTok != "" && oldTok != j.Token { // смена подписки: освободить место роутера в старой
-		siteCall("DELETE", "/api/device/self", oldTok, "", nil)
-	}
+	// повторная привязка того же deviceId переносит ту же запись устройства: старый токен уже отозван сайтом, место в прежней подписке освобождено
 	msg := "Роутер привязан к подписке."
 	if m, err := pollConfig(); err != nil {
 		msg += " Настройки пока не получены: " + err.Error()
