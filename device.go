@@ -526,6 +526,9 @@ func applySiteConfig(c *SiteConfig) string {
 		}
 	case isManual("masterdns"):
 		note = "MasterDNS настроен вручную — настройки с сайта не применяются."
+	case !componentInstalled(binPath):
+		// компоненты ставит сам пользователь; настройки берём только для установленных
+		note = "MasterDNS не установлен — настройки с сайта применятся после установки («Настройки» → «Компоненты»)."
 	default:
 		t, err := parseMasterDNSLink(*m.Link)
 		if err != nil {
@@ -759,4 +762,21 @@ func subLabel(name, id string) string {
 		return ""
 	}
 	return "подписка …" + id
+}
+
+func componentInstalled(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular()
+}
+
+// refetchSiteConfig — после установки компонента забрать настройки заново (сбросить ETag, опросить сайт).
+func refetchSiteConfig() {
+	if !isPaired() {
+		return
+	}
+	devMu.Lock()
+	dev.ETag = ""
+	saveDevice()
+	devMu.Unlock()
+	go pollConfig()
 }

@@ -389,6 +389,9 @@ func installMasterDNS() (string, error) {
 		if !ok {
 			msg += " Если сервер старой версии — версии клиента и сервера должны быть совместимы."
 		}
+	} else if isPaired() && !isManual("masterdns") {
+		refetchSiteConfig()
+		msg += " Настройки берутся с сайта подписки."
 	} else if _, err := os.Stat(cfgPath); err != nil {
 		msg += " Теперь вставьте ссылку из личного кабинета."
 	}
