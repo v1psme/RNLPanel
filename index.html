@@ -122,6 +122,7 @@ details>summary::-webkit-details-marker{display:none}
 .hrow button{margin:0;padding:3px 10px}
 ol.howto{margin:6px 0 6px 18px;padding:0;font-size:13px;line-height:1.5}ol.howto li{margin:3px 0}ol.howto code,p.hint code{font:12px var(--mono);background:var(--tile);padding:0 4px;border-radius:4px}
 button.mini{margin:0 0 0 6px;padding:2px 10px;font-size:12px}
+.pblk{margin-bottom:6px}.pblk #b-panel{margin-top:10px}
 .evsum{font-size:13px;margin-bottom:10px}.evsum b{font-family:var(--mono)}.evsum b.cr{color:var(--bad)}.evsum b.cy{color:var(--warn)}.evsum b.cg{color:var(--ok)}
 .evf{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.evf select{width:auto;max-width:260px}.evf input{width:200px;flex:1;min-width:140px}
 .evl{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:12px}
@@ -410,6 +411,7 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
                 <h2>Ядро xray</h2>
                 <p class="hint">Сейчас установлена <b id="xc-cur"></b>. Версии — из зеркала подписки, с проверкой контрольной суммы.</p>
                 <label>Версия <select id="xc-sel"></select></label>
+                <p class="warn" id="xc-warn" style="font-size:12.5px" hidden></p>
                 <p class="hint">Перед заменой новое ядро проверяется на вашем рабочем конфиге; старое сохраняется в /opt/var/backup-mig. Если XKeen с новым ядром не поднимется — панель сама вернёт старое. На время перезапуска (до 1–1,5 мин на слабых роутерах) канал XKeen пропадёт.</p>
                 <div id="xc-m" class="msg"></div>
                 <div style="text-align:right;margin-top:10px"><button value="cancel" class="o">Отмена</button><button class="p" id="xc-go">Установить</button></div>
@@ -562,9 +564,13 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
       <div class="ph"><h2>Компоненты</h2>
         <div class="acts"><button class="o" id="b-chk">Проверить обновления</button></div>
       </div>
+      <div class="pblk">
+        <div class="tiles" id="pnl-t" style="grid-template-columns:repeat(3,1fr)"></div>
+        <button class="p" id="b-panel" hidden>Обновить панель</button>
+      </div>
+      <h3>Компоненты</h3>
       <div class="grid" id="cmp"></div>
       <button class="p" id="b-inst">Установить MasterDNS</button>
-      <button class="p" id="b-panel" hidden>Обновить панель</button>
       <label class="chk"><span class="sw"><input type="checkbox" id="autoupd"><i></i></span><span>Автообновление MasterDNS и панели (раз в сутки)<br><span class="hint warn">Версия клиента должна подходить к серверу. Если сервер не обновлялся, новый клиент может не подключиться — тогда выключите и нажмите «Установить» после обновления сервера.</span></span></label>
     </div>
     <div class="card" style="max-width:860px">
@@ -870,7 +876,9 @@ async function refresh(){
   c+=row('MasterDNS', s.binary?dot('g')+esc(s.binary)+(u.masterdnsNew?' <span class="warn">· доступна '+esc(u.masterdns)+'</span>':(u.masterdns?' · последняя':'')):dot('r')+'не установлен');
   const crow=(name,x)=>{x=x||{};return row(name, x.installed?dot(x.running?'g':'y')+esc(x.installed)+(x.new?' <span class="warn">· доступна '+esc(x.latest)+'</span>':(x.latest&&x.latest===x.installed?' · последняя':'')):dot('')+'не установлен'+(x.latest?' · доступна '+esc(x.latest):''))};
   c+=crow('FreeTurn',cl.freeturn)+crow('qwdtt',cl.qwdtt);
-  c+=row('Панель', esc(s.panel)+(u.panelNew?' <span class="warn">· доступна '+esc(u.panel)+'</span>':''));
+  $('pnl-t').innerHTML=tile(s.panel||'—','RedNetLine Panel',u.panelNew?'warn':'ok',u.panelNew?'доступно обновление '+(u.panel||''):(u.panel?'обновлений нет':'версии ещё не проверены'))+
+    tile(u.panelNew?(u.panel||'—'):'—','Доступна',u.panelNew?'warn':'',u.panelRepo?u.panelRepo:'')+
+    tile(u.checked||'—','Проверено',u.error?'bad':'',u.error?'ошибка проверки':'');
   c+=row('Архитектура', esc(s.arch));
   if(u.checked)c+=row('Проверено', esc(u.checked)+(u.error?' · <span style="color:var(--bad)">'+esc(u.error)+'</span>':''));
   $('cmp').innerHTML=c;
@@ -904,7 +912,11 @@ $('b-xku').onclick=()=>xkOp('update','Обновить XKeen? Сначала с�
 $('xk').addEventListener('click',e=>{const b=e.target.closest('button[data-x]');if(b)$(b.dataset.x).click()});
 $('b-xkc').onclick=()=>{const x=xkCore||{},vs=x.coreVersions||[];if(!vs.length){alert('Список версий ещё не получен — нажмите «Проверить обновления» в «Настройках».');return}
   $('xc-sel').innerHTML=vs.map((v,i)=>'<option value="'+esc(v)+'">'+esc(mnv(v))+(i===0?' — самая новая':'')+(mnv(v)===mnv(x.coreVersion)?' — установлена сейчас':'')+(x.corePinned&&mnv(v)===mnv(x.corePinned)?' — стоит на парке':'')+'</option>').join('');
-  $('xc-cur').textContent=x.coreVersion||'—';$('xc-m').className='msg';$('xc-dlg').showModal()};
+  $('xc-cur').textContent=x.coreVersion||'—';$('xc-m').className='msg';xcWarn();$('xc-dlg').showModal()};
+function xcWarn(){const x=xkCore||{},v=$('xc-sel').value,pin=x.corePinned;
+  $('xc-warn').hidden=!(pin&&mnv(v)!==mnv(pin));
+  $('xc-warn').textContent='Внимание: настройки XHTTP/CDN в парке проверены только на Xray '+mnv(pin)+'. Другая версия может не подключиться к cdn.vkname.com — тогда XKeen будет без выхода, а панель откатит ядро автоматически. Ставьте новую версию сначала на одном роутере и проверьте выход (104.28.x.x), прежде чем ставить на другие.'}
+$('xc-sel').onchange=xcWarn;
 $('xc-go').onclick=e=>{e.preventDefault();const v=$('xc-sel').value,x=xkCore||{};if(mnv(v)===mnv(x.coreVersion)){msg($('xc-m'),'err','Эта версия уже установлена.');return}
   $('xc-dlg').close();xkOp('core:'+v)};
 $('b-xkstart').onclick=()=>xkOp('start');
