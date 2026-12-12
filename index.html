@@ -102,6 +102,33 @@ details>summary::-webkit-details-marker{display:none}
 #login{max-width:380px;margin:70px auto}
 #login label{display:block;font-size:12px;color:var(--mut);margin:12px 0 4px}
 .empty{color:var(--mut);padding:30px 0;text-align:center}
+.seg{display:inline-flex;background:var(--tile);border:1px solid var(--tile-line);border-radius:10px;padding:3px;gap:2px}
+.seg a{padding:6px 14px;border-radius:8px;font-weight:600;font-size:13px;color:var(--mut);cursor:pointer}
+.seg a.on{background:var(--card);color:var(--fg);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.seg a i{font-style:normal;font-size:11px;margin-left:4px;color:var(--mut)}
+.mc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin-bottom:12px}
+.mc .top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mc .top b{font-size:15px}
+.mc .meta{color:var(--mut);font:12px var(--mono);margin-top:4px;display:flex;gap:6px;flex-wrap:wrap}
+.mc .acts{margin-left:auto;display:flex;gap:2px}.mc .acts button{margin:0;padding:5px 10px}
+.mc .row2{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:12px;margin-top:10px;font-size:13px}
+.mc .row2 span{display:block;font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--mut)}
+.mc details{margin-top:8px}.mc details summary{font-size:12px;color:var(--acc)}
+.mem{display:grid;grid-template-columns:1fr auto auto;gap:4px 12px;font-size:13px;margin-top:8px;align-items:center}
+.mem button{margin:0;padding:2px 8px;font-size:12px}
+.dl{font:600 12px var(--mono);padding:1px 7px;border-radius:6px;background:var(--tile)}
+.dl.g{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}.dl.y{background:color-mix(in srgb,var(--warn) 15%,transparent);color:var(--warn)}.dl.r{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg);padding:20px 22px;width:min(560px,94vw)}
+dialog::backdrop{background:rgba(10,20,30,.45)}
+dialog h2{margin:0 0 10px;font-size:18px}
+dialog label{display:block;font-size:12px;color:var(--mut);margin:10px 0 0}
+dialog label input,dialog label textarea,dialog label select{margin-top:4px}
+select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--fg)}
+.kind{display:block;border:1px solid var(--line);border-radius:12px;padding:11px 14px;margin:8px 0;cursor:pointer}
+.kind:hover{border-color:var(--acc);background:var(--sel)}
+.kind b{display:block}.kind span{font-size:12.5px;color:var(--mut)}
+#mh-uses label{display:flex;gap:8px;align-items:center;color:var(--fg);font-size:13px;margin:6px 0}#mh-uses input{width:auto;margin:0}
+@media (max-width:700px){.mc .row2{grid-template-columns:1fr}}
 @media (max-width:900px){.split{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}.tiles>div:nth-child(3){border-left:0}.tiles>div:nth-child(n+3){border-top:1px solid var(--tile-line)}}
 @media (max-width:560px){.hd{gap:8px;padding:0 10px}.logo span.n{display:none}.grid{grid-template-columns:1fr}.grid>div:nth-child(odd){margin-top:6px}main{padding:16px 12px 40px}.card{padding:16px}}
 </style>
@@ -112,6 +139,7 @@ details>summary::-webkit-details-marker{display:none}
     <div class="logo"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"> <path d="M16 2L4 8v6c0 6.627 4.732 12.828 12 14 7.268-1.172 12-7.373 12-14V8L16 2z" fill="#5B5BD6" fill-opacity="0.3" stroke="#5B5BD6" stroke-width="1.5" stroke-linejoin="round"/> <path d="M16 5L7 9.5v5c0 5.523 3.943 10.69 9 11.667V5z" fill="#5B5BD6" fill-opacity="0.2"/> <text x="16" y="21" text-anchor="middle" font-size="14" font-weight="700" fill="#5B5BD6">R</text> <path d="M10 18c2-2 4-3 6-3s4 1 6 3" stroke="#5B5BD6" stroke-width="1.2" stroke-linecap="round" opacity="0.7"/> <path d="M11 21c1.5-1.5 3-2 5-2s3.5.5 5 2" stroke="#5B5BD6" stroke-width="1" stroke-linecap="round" opacity="0.5"/> </svg><span class="n">RedNetLine Panel</span> <span class="chip" id="ver"></span></div>
     <nav>
       <a data-v="ch" class="on">Каналы</a>
+      <a data-v="mh">Mihomo</a>
       <a data-v="wd">Сторожа</a>
       <a data-v="set">Настройки</a>
     </nav>
@@ -268,6 +296,75 @@ details>summary::-webkit-details-marker{display:none}
   </div>
 
   <!-- ================= Сторожа ================= -->
+  <div data-view="mh" hidden>
+    <h1>Mihomo</h1>
+    <div class="sub">Туннели и подписки на ядре Mihomo. Каждый туннель, подписка и группа сразу получают своё Proxy-соединение Keenetic — его остаётся поставить в политику («Приоритеты подключений»). К подписке RedNetLine не привязано.</div>
+    <div class="card">
+      <div class="ph"><h2>Ядро Mihomo <span class="tag n" id="mh-ver">—</span></h2>
+        <div class="acts">
+          <button class="p" id="b-mhi" hidden>Установить Mihomo</button>
+          <button class="p" id="b-mhu" hidden>Обновить</button>
+          <button id="b-mhstart" hidden>Запустить</button>
+          <button class="o" id="b-mhstop" hidden>Остановить</button>
+          <button id="b-mhre" hidden>Перезапустить</button>
+          <button class="d" id="b-mhdel" hidden>Удалить</button>
+        </div>
+      </div>
+      <div class="tiles" id="mh-t"></div>
+      <div id="mhm" class="msg"></div>
+      <details class="log" data-src="mihomo"><summary><span class="h">Журнал</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>
+    </div>
+    <div class="ph" style="margin:6px 0 12px">
+      <div class="seg" id="mh-seg"><a data-k="tun" class="on">Туннели <i id="mh-nt">0</i></a><a data-k="sub">Подписки <i id="mh-ns">0</i></a></div>
+      <div class="acts"><button class="p" id="b-mhadd">Добавить</button></div>
+    </div>
+    <div class="tiles" id="mh-sum" style="margin-bottom:16px"></div>
+    <div id="mh-list"></div>
+    <div id="mh-aggw" hidden>
+      <div class="ph" style="margin:22px 0 4px"><h2 style="font-size:16px;margin:0">Сводные группы</h2><div class="acts"><button class="o" id="b-mhagg">Создать группу</button></div></div>
+      <p class="hint" style="margin:0 0 12px">Один туннель поверх серверов из нескольких подписок — с общим фильтром и автовыбором быстрейшего.</p>
+      <div id="mh-agg"></div>
+    </div>
+    <details class="card sec" id="mh-about" style="padding-top:14px"><summary>О Mihomo</summary>
+      <div class="grid" style="margin-top:12px">
+        <div>VLESS</div><div>Reality, XHTTP, gRPC, WebSocket — маскировка под обычный TLS и обход DPI.</div>
+        <div>Trojan</div><div>TLS-туннель с паролем; WebSocket и gRPC как транспорт.</div>
+        <div>Shadowsocks</div><div>Классический прокси с шифрованием AES-GCM / ChaCha20, плагины obfs и v2ray-plugin.</div>
+        <div>Hysteria2 / TUIC</div><div>Поверх QUIC (UDP), устойчивы к потерям пакетов.</div>
+        <div>AnyTLS, mieru</div><div>Мультиплексированные прокси с паролем.</div>
+        <div>WireGuard / AmneziaWG</div><div>WireGuard внутри Mihomo, в том числе с параметрами AmneziaWG.</div>
+        <div>VMess, SOCKS5, HTTP</div><div>Старые и простые прокси.</div>
+      </div>
+    </details>
+    <dialog id="mh-dlg">
+      <form method="dialog" id="mh-f">
+        <h2 id="mh-dt">Добавить</h2>
+        <div id="mh-kinds">
+          <p class="hint">Что добавить?</p>
+          <a class="kind" data-k="single"><b>Один сервер</b><span>Вставьте одну или несколько ссылок — каждая станет отдельным туннелем со своим Proxy-соединением.</span></a>
+          <a class="kind" data-k="inline"><b>Группа серверов</b><span>Несколько ссылок одной группой с общим Proxy: ручной выбор или автовыбор быстрейшего.</span></a>
+          <a class="kind" data-k="url"><b>Подписка по URL</b><span>Адрес подписки провайдера — список серверов обновляется сам по расписанию.</span></a>
+          <a class="kind" data-k="file"><b>Подписка из файла</b><span>Файл со ссылками или конфигом на роутере (USB, /opt). Обновляется по кнопке.</span></a>
+        </div>
+        <div id="mh-fields" hidden>
+          <label>Название <input id="mh-label" placeholder="по умолчанию — из ссылки или адреса"></label>
+          <label data-f="links">Ссылки — по одной в строке <textarea id="mh-links" class="pw" rows="5" placeholder="vless://…&#10;hysteria2://…"></textarea></label>
+          <label data-f="url">Адрес подписки <input id="mh-url" class="pw" placeholder="https://…"></label>
+          <label data-f="ua">User-Agent <input id="mh-ua" placeholder="clash.meta"></label>
+          <label data-f="refresh">Обновлять каждые, ч (0 — только вручную) <input id="mh-rh" type="number" min="0" max="168" value="24"></label>
+          <label data-f="path">Путь к файлу на роутере <input id="mh-path" placeholder="/opt/etc/sub.txt или /tmp/mnt/…"></label>
+          <div data-f="uses"><span class="hint">Подписки и группы в составе</span><div id="mh-uses"></div></div>
+          <label data-f="mode">Режим <select id="mh-mode"><option value="url-test">Авто: быстрейший</option><option value="fallback">Авто: первый рабочий</option><option value="select">Ручной выбор</option></select></label>
+          <label data-f="filter">Фильтр серверов (регулярное выражение, необязательно) <input id="mh-filter" placeholder="NL|DE|Нидерланды"></label>
+          <label data-f="filter">Исключить <input id="mh-excl" placeholder="trial|expire"></label>
+          <p class="hint" id="mh-edhint" hidden>Поля со ссылками и адресом пустые: сохранённые не показываются. Оставьте пустыми, чтобы не менять.</p>
+        </div>
+        <div id="mh-dm" class="msg"></div>
+        <div style="text-align:right;margin-top:10px"><button value="cancel" class="o" id="mh-cancel">Отмена</button><button class="p" id="mh-save" hidden>Сохранить</button></div>
+      </form>
+    </dialog>
+  </div>
+
   <div data-view="wd" hidden>
     <h1>Сторожа</h1>
     <div class="sub">Скрипты, которые по расписанию (cron) проверяют каналы и чинят их. Панель только показывает их состояние</div>
@@ -347,12 +444,12 @@ const meth={'0':'нет','1':'XOR','2':'ChaCha20','3':'AES-128-GCM','4':'AES-192
 async function setOpt(el,o){try{const j=await api('/api/settings',o);msg(el,'ok',j.message)}catch(e){msg(el,'err',e.message)}refresh()}
 
 /* ---------- вкладки и выбор ---------- */
-let view=['ch','wd','set'].includes(localStorage.getItem('rn-view'))?localStorage.getItem('rn-view'):'ch', ch=localStorage.getItem('rn-ch')||'masterdns', wdSel=localStorage.getItem('rn-wd')||'';
+let view=['ch','mh','wd','set'].includes(localStorage.getItem('rn-view'))?localStorage.getItem('rn-view'):'ch', ch=localStorage.getItem('rn-ch')||'masterdns', wdSel=localStorage.getItem('rn-wd')||'';
 function setView(v){view=v;localStorage.setItem('rn-view',v);
   document.querySelectorAll('details.log').forEach(d=>d._stick=true);
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
   document.querySelectorAll('[data-view]').forEach(d=>d.hidden=d.dataset.view!==v);
-  loadLogs();
+  loadLogs(); if(v==='mh')mhLoad();
 }
 document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>setView(a.dataset.v));
 function setCh(c){ch=c;localStorage.setItem('rn-ch',c);
@@ -668,6 +765,104 @@ $('reqlogin').onchange=e=>{const on=e.target.checked;
   setOpt($('sm'),{requireLogin:on})};
 setView(view); setCh(ch);
 api('/api/status').then(()=>show(true)).catch(()=>show(false));
+/* ---------- Mihomo ---------- */
+let mh={}, mhSeg=localStorage.getItem('rn-mhseg')==='sub'?'sub':'tun', mhEdit=null, mhKind='';
+const mhOpen=new Set();
+const mnv=x=>String(x||'').replace(/^v/,'');
+const fmtB=n=>{n=+n||0;const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<4){n/=1024;i++}return (i?n.toFixed(n<10?2:1):n)+' '+u[i]};
+const dlc=d=>!d?'':(d<300?'g':d<800?'y':'r');
+const KIND={single:'сервер',inline:'группа',url:'подписка',file:'файл',agg:'сводная'};
+async function mhLoad(){if(view!=='mh')return;try{mh=await api('/api/mihomo');mhRender()}catch(e){msg($('mhm'),'err',e.message)}}
+function mhRender(){
+  const v=mh,inst=v.installed,target=v.pinned||v.latest;
+  $('mh-ver').textContent=v.version||(inst?'?':'не установлен');
+  $('b-mhi').hidden=!!inst; $('b-mhu').hidden=!(inst&&target&&mnv(target)!==mnv(v.version)); $('b-mhu').textContent='Обновить до '+mnv(target);
+  $('b-mhstart').hidden=!inst||v.running; $('b-mhstop').hidden=!inst||!v.running; $('b-mhre').hidden=!inst||!v.running; $('b-mhdel').hidden=!inst;
+  $('mh-t').innerHTML=tile(inst?(v.running?'Работает':'Остановлен'):'Не установлен','Состояние',inst?(v.running?'ok':'warn'):'bad')+
+    tile(v.version||'—','Версия','',target?(mnv(target)===mnv(v.version)?'актуальная':'доступна '+mnv(target)):'')+
+    tile(v.rssMB?v.rssMB+' МБ':'—','Память')+tile(v.running?String(v.connections||0):'—','Соединений');
+  const items=v.items||[],tun=items.filter(i=>i.kind==='single'||i.kind==='inline'),sub=items.filter(i=>i.kind==='url'||i.kind==='file'),agg=items.filter(i=>i.kind==='agg');
+  $('mh-nt').textContent=tun.length; $('mh-ns').textContent=sub.length+agg.length;
+  document.querySelectorAll('#mh-seg a').forEach(a=>a.classList.toggle('on',a.dataset.k===mhSeg));
+  const list=mhSeg==='tun'?tun:sub, all=mhSeg==='tun'?tun:sub.concat(agg);
+  const up=all.filter(i=>i.delay>0).length, ds=all.map(i=>i.delay).filter(d=>d>0), tr=all.map(i=>({l:i.label,b:(i.download||0)+(i.upload||0)})).sort((a,b)=>b.b-a.b);
+  const dn=all.reduce((s,i)=>s+(i.download||0),0), upb=all.reduce((s,i)=>s+(i.upload||0),0);
+  $('mh-sum').innerHTML=tile(up+'/'+all.length,mhSeg==='tun'?'Туннелей отвечают':'Подписок отвечают',all.length&&up===all.length?'ok':(up?'warn':''))+
+    tile(fmtB(dn+upb),'Трафик сейчас','','↓ '+fmtB(dn)+' · ↑ '+fmtB(upb))+
+    tile(ds.length?Math.round(ds.reduce((a,b)=>a+b,0)/ds.length)+' мс':'—','Средняя задержка','',ds.length?'по '+ds.length+' активным':'')+
+    tile(tr[0]&&tr[0].b?fmtB(tr[0].b):'—','Лидер по трафику','',tr[0]&&tr[0].b?tr[0].l:'');
+  $('mh-list').innerHTML=list.length?list.map(mhCard).join(''):'<div class="empty">'+(mhSeg==='tun'?'Туннелей нет. «Добавить» → «Один сервер» или «Группа серверов».':'Подписок нет. «Добавить» → «Подписка по URL» или «Подписка из файла».')+'</div>';
+  $('mh-aggw').hidden=mhSeg!=='sub';
+  $('mh-agg').innerHTML=agg.length?agg.map(mhCard).join(''):'<div class="hint" style="margin-bottom:12px">Нет сводных групп.</div>';
+}
+function mhCard(i){
+  const d=i.delay,mem=i.members||[],label=id=>((mh.items||[]).find(x=>x.id===id)||{}).label||id;
+  const src=i.kind==='url'?esc(i.url)+(i.refreshHours?' · обновление каждые '+i.refreshHours+' ч':' · обновление вручную'):i.kind==='file'?esc(i.path)+(i.fetched?' · скопирован '+esc(i.fetched):''):i.kind==='agg'?'из: '+(i.uses||[]).map(u=>esc(label(u))).join(', '):(i.links+' '+(i.links===1?'ссылка':'ссылок'));
+  const upd=i.updatedAt&&!/^0001/.test(i.updatedAt)?new Date(i.updatedAt).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+  let h='<div class="mc" data-id="'+esc(i.id)+'"><div class="top"><b>'+esc(i.label)+'</b><span class="tag n">'+KIND[i.kind]+'</span>'+(d?'<span class="dl '+dlc(d)+'">'+d+' ms</span>':'')+
+    '<div class="acts"><button data-a="test">Тест</button>'+(i.kind==='url'||i.kind==='file'?'<button data-a="refresh">Обновить</button>':'')+(i.proxyErr||!i.proxy?'<button data-a="refresh">Создать Proxy</button>':'')+'<button data-a="edit">Изменить</button><button class="d" data-a="del">Удалить</button></div></div>';
+  h+='<div class="meta">'+(i.proxy?'<span>'+esc(i.proxy)+'</span>':'<span class="warn">нет Proxy-соединения'+(i.proxyErr?': '+esc(i.proxyErr):'')+'</span>')+'·<span>127.0.0.1:'+i.port+'</span>·<span>'+esc(i.modeName)+'</span>'+(i.filter?'·<span>фильтр '+esc(i.filter)+'</span>':'')+(i.exclude?'·<span>кроме '+esc(i.exclude)+'</span>':'')+'</div>';
+  h+='<div class="row2"><div><span>Сейчас</span>'+(i.now?esc(i.now)+(i.nowType?' · '+esc(i.nowType):''):(mh.running?'—':'Mihomo не запущен'))+'</div>'+
+    '<div><span>Серверов</span>'+mem.length+(upd?' · обновлено '+upd:'')+'</div>'+
+    '<div><span>Трафик</span>↓ '+fmtB(i.download)+' · ↑ '+fmtB(i.upload)+'</div></div>';
+  h+='<div class="hint" style="margin-top:6px">'+src+'</div>';
+  if(mem.length>1||(i.mode==='select'&&mem.length))h+='<details'+(mhOpen.has(i.id)?' open':'')+'><summary>Серверы ('+mem.length+')</summary><div class="mem">'+mem.map(m=>'<div>'+(m.name===i.now?'● ':'')+esc(m.name)+' <span class="hint" style="display:inline">'+esc(m.type)+'</span></div><div>'+(m.delay?'<span class="dl '+dlc(m.delay)+'">'+m.delay+' ms</span>':'<span class="hint" style="display:inline">—</span>')+'</div><div>'+(i.mode==='select'&&m.name!==i.now?'<button data-a="sel" data-n="'+esc(m.name)+'">Выбрать</button>':'')+'</div>').join('')+'</div></details>';
+  return h+'</div>';
+}
+const mact=(fn,w)=>act($('mhm'),fn,w).then(mhLoad);
+function mhClick(e){
+  const b=e.target.closest('button[data-a]'),c=e.target.closest('.mc');if(!b||!c)return;
+  const id=c.dataset.id,it=(mh.items||[]).find(x=>x.id===id);if(!it)return;
+  switch(b.dataset.a){
+    case 'test':mact(()=>api('/api/mihomo/test',{id}),'Проверяю серверы «'+it.label+'»… (до 10 с)');break;
+    case 'refresh':mact(()=>api('/api/mihomo/refresh',{id}),'Обновляю «'+it.label+'»…');break;
+    case 'sel':mact(()=>api('/api/mihomo/select',{id,name:b.dataset.n}),'Переключаю…');break;
+    case 'edit':mhOpenDlg(it.kind,it);break;
+    case 'del':if(confirm('Удалить «'+it.label+'»?'+(it.proxy?' Его Proxy-соединение '+it.proxy+' тоже будет удалено из Keenetic.':'')))mact(()=>api('/api/mihomo/delete',{id}),'Удаляю…');
+  }
+}
+['mh-list','mh-agg'].forEach(x=>{$(x).onclick=mhClick;$(x).addEventListener('toggle',e=>{const c=e.target.closest&&e.target.closest('.mc');if(c&&e.target.tagName==='DETAILS'){e.target.open?mhOpen.add(c.dataset.id):mhOpen.delete(c.dataset.id)}},true)});
+document.querySelectorAll('#mh-seg a').forEach(a=>a.onclick=()=>{mhSeg=a.dataset.k;localStorage.setItem('rn-mhseg',mhSeg);mhRender()});
+function mhOpenDlg(kind,it){
+  mhEdit=it||null;$('mh-dm').className='msg';
+  ['mh-label','mh-links','mh-url','mh-path','mh-filter','mh-excl','mh-ua'].forEach(x=>$(x).value='');$('mh-rh').value=24;
+  if(it){$('mh-label').value=it.label;$('mh-filter').value=it.filter||'';$('mh-excl').value=it.exclude||'';$('mh-path').value=it.path||'';$('mh-ua').value=it.userAgent||'';if(it.refreshHours!=null)$('mh-rh').value=it.refreshHours}
+  $('mh-edhint').hidden=!(it&&['single','inline','url'].includes(it.kind));
+  $('mh-dt').textContent=it?'Изменить «'+it.label+'»':'Добавить';
+  if(kind)mhKindSel(kind,it);else{$('mh-kinds').hidden=false;$('mh-fields').hidden=true;$('mh-save').hidden=true}
+  $('mh-dlg').showModal();
+}
+function mhKindSel(k,it){
+  mhKind=k;$('mh-kinds').hidden=true;$('mh-fields').hidden=false;$('mh-save').hidden=false;
+  const show={links:k==='single'||k==='inline',url:k==='url',ua:k==='url',refresh:k==='url',path:k==='file',uses:k==='agg',mode:k!=='single',filter:k!=='single'};
+  document.querySelectorAll('#mh-fields [data-f]').forEach(e=>e.hidden=!show[e.dataset.f]);
+  $('mh-mode').value=it?it.mode:(k==='single'?'select':'url-test');
+  if(!it)$('mh-dt').textContent={single:'Один сервер',inline:'Группа серверов',url:'Подписка по URL',file:'Подписка из файла',agg:'Сводная группа'}[k];
+  if(k==='agg'){const src=(mh.items||[]).filter(x=>x.kind!=='agg'&&x.kind!=='single');$('mh-uses').innerHTML=src.length?src.map(x=>'<label><input type="checkbox" value="'+esc(x.id)+'"'+(it&&(it.uses||[]).includes(x.id)?' checked':'')+'> '+esc(x.label)+' <span class="hint" style="display:inline">'+KIND[x.kind]+'</span></label>').join(''):'<p class="hint">Сначала добавьте подписки или группы серверов.</p>'}
+}
+document.querySelectorAll('#mh-kinds .kind').forEach(a=>a.onclick=()=>mhKindSel(a.dataset.k));
+$('b-mhadd').onclick=()=>mhOpenDlg('');
+$('b-mhagg').onclick=()=>mhOpenDlg('agg');
+$('mh-save').onclick=async e=>{
+  e.preventDefault();
+  const body={kind:mhKind,label:$('mh-label').value,links:$('mh-links').value,url:$('mh-url').value,path:$('mh-path').value,userAgent:$('mh-ua').value,refreshHours:Math.max(0,+$('mh-rh').value||0),mode:$('mh-mode').value,filter:$('mh-filter').value,exclude:$('mh-excl').value};
+  if(mhKind==='agg')body.uses=[...document.querySelectorAll('#mh-uses input:checked')].map(x=>x.value);
+  if(mhEdit)body.id=mhEdit.id;
+  msg($('mh-dm'),'wait',mhEdit?'Сохраняю…':'Добавляю и создаю Proxy-соединение Keenetic…');$('mh-save').disabled=true;
+  try{const j=await api(mhEdit?'/api/mihomo/edit':'/api/mihomo/add',body);$('mh-links').value='';$('mh-url').value='';$('mh-dlg').close();msg($('mhm'),'ok',j.message);
+    if(!mhEdit){mhSeg=['url','file','agg'].includes(mhKind)?'sub':'tun';localStorage.setItem('rn-mhseg',mhSeg)}mhLoad()}
+  catch(err){msg($('mh-dm'),'err',err.message)}finally{$('mh-save').disabled=false}
+};
+$('mh-dlg').addEventListener('close',()=>{$('mh-links').value='';$('mh-url').value=''}); // ссылки — секреты, не держим в форме
+const mhAct=(a,q,w)=>{if(q&&!confirm(q))return;mact(()=>api('/api/mihomo',{action:a}),w)};
+$('b-mhi').onclick=()=>mhAct('install','Установить Mihomo (~20 МБ)? Ядро скачается с зеркала подписки или с GitHub с проверкой контрольной суммы.','Скачиваю и устанавливаю Mihomo… (до пары минут)');
+$('b-mhu').onclick=()=>mhAct('update','Обновить Mihomo? Туннели на несколько секунд прервутся.','Обновляю Mihomo…');
+$('b-mhstart').onclick=()=>mhAct('start','','Запускаю…');
+$('b-mhstop').onclick=()=>mhAct('stop','Остановить Mihomo? Все его туннели перестанут работать.','Останавливаю…');
+$('b-mhre').onclick=()=>mhAct('restart','','Перезапускаю…');
+$('b-mhdel').onclick=()=>mhAct('uninstall','Удалить Mihomo? Его Proxy-соединения в Keenetic будут удалены; туннели и подписки сохранятся и вернутся при повторной установке.','Удаляю…');
+setInterval(()=>{if(!$('app').hidden&&view==='mh'&&!busy&&!$('mh-dlg').open)mhLoad()},5000);
+
 setInterval(()=>{if(!$('app').hidden&&!busy)refresh()},15000);
 setInterval(()=>{if(!$('app').hidden&&!busy&&(last.xkeenJob||{}).running)refresh()},3000); // пока идёт команда XKeen — чаще
 </script>

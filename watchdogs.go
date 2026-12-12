@@ -184,6 +184,8 @@ func logSource(src string) string {
 		return "/opt/var/log/xkeen-detached.log"
 	case "xkeenjob":
 		return xkeenJobLog
+	case "mihomo":
+		return mhLog
 	}
 	if k, ok := strings.CutPrefix(src, "wd:"); ok {
 		for _, w := range wdSpecs {

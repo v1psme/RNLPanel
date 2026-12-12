@@ -17,6 +17,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -132,10 +133,11 @@ var (
 // ---------- хранение ----------
 
 func writeSecret(path string, b []byte) error {
-	if err := os.MkdirAll(rnDir, 0700); err != nil {
+	d := filepath.Dir(path)
+	if err := os.MkdirAll(d, 0700); err != nil {
 		return err
 	}
-	os.Chmod(rnDir, 0700)
+	os.Chmod(d, 0700)
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0600); err != nil {
 		return err

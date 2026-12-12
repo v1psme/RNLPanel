@@ -572,6 +572,10 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 403, resp{"error": "bad request"})
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/mihomo") {
+		handleMihomo(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/api/status":
 		jsonOut(w, 200, status())
@@ -1021,6 +1025,7 @@ func main() {
 	go watchdogLoop()
 	go autoUpdateLoop()
 	go deviceLoop()
+	go func() { time.Sleep(20 * time.Second); mhBoot() }()
 	go func() { // доступные версии для показа (кэш 6 ч): только запросы версий, без скачивания
 		time.Sleep(45 * time.Second)
 		for {

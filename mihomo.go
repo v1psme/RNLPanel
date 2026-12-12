@@ -1,0 +1,1271 @@
+// Mihomo — отдельный компонент: туннели и подписки (как Sing-box в AWG Manager), не привязан к подписке RedNetLine.
+//
+// Ядро — MetaCubeX/mihomo (зеркало подписки или GitHub, sha256), ставится в /opt/sbin/rn-mihomo — своё имя,
+// чтобы не путаться с mihomo самого XKeen. Свой процесс и свой каталог; конфиги XKeen не трогаются.
+//
+// Каждый туннель/подписка/сводная группа = провайдер прокси mihomo (файл со ссылками или URL подписки,
+// разбор ссылок делает сам mihomo) + группа (select / url-test / fallback) + свой локальный вход
+// mixed 127.0.0.1:12000+ + своё Proxy-соединение Keenetic на этот порт (создаётся сразу, как в AWGM).
+// Порты 12000+ и API 127.0.0.1:9190 выбраны так, чтобы не пересекаться с AWGM (11000+, 1080+N, 9099)
+// и XKeen (9090). Proxy-соединение считается нашим, только если оно записано в состоянии и смотрит на наш порт.
+//
+// Ссылки и адреса подписок — секреты: состояние в rnDir/mihomo/state.json (0600), наружу — только маска.
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	mhRepo     = "MetaCubeX/mihomo"
+	mhBin      = "/opt/sbin/rn-mihomo"
+	mhSvc      = "/opt/etc/init.d/S96rn-mihomo"
+	mhLog      = "/opt/var/log/rn-mihomo.log"
+	mhAPIAddr  = "127.0.0.1:9190"
+	mhPortBase = 12000
+	mhPortMax  = 12999
+	mhDescPfx  = "Mihomo: "
+	mhTestURL  = "https://www.gstatic.com/generate_204"
+)
+
+var mhDir = func() string { return rnDir + "/mihomo" }
+
+// MhItem — туннель (single/inline), подписка (url/file) или сводная группа (agg).
+type MhItem struct {
+	ID           string   `json:"id"`
+	Kind         string   `json:"kind"` // single | inline | url | file | agg
+	Label        string   `json:"label"`
+	Links        []string `json:"links,omitempty"` // single/inline
+	URL          string   `json:"url,omitempty"`
+	Path         string   `json:"path,omitempty"`
+	UserAgent    string   `json:"userAgent,omitempty"`
+	RefreshHours int      `json:"refreshHours,omitempty"`
+	Mode         string   `json:"mode"` // select | url-test | fallback
+	Filter       string   `json:"filter,omitempty"`
+	Exclude      string   `json:"exclude,omitempty"`
+	Uses         []string `json:"uses,omitempty"` // agg: id подписок
+	Port         int      `json:"port"`
+	Proxy        string   `json:"proxy,omitempty"` // ProxyN Keenetic
+	ProxyErr     string   `json:"proxyErr,omitempty"`
+	Created      string   `json:"created"`
+	Fetched      string   `json:"fetched,omitempty"` // file: когда скопирован
+}
+
+type mhState struct {
+	Secret string    `json:"secret"`
+	Items  []*MhItem `json:"items"`
+}
+
+var (
+	mhMu     sync.Mutex
+	mhSt     mhState
+	mhLoaded bool
+)
+
+func mhStatePath() string { return mhDir() + "/state.json" }
+
+func mhLoad() {
+	if mhLoaded {
+		return
+	}
+	mhLoaded = true
+	if b, err := os.ReadFile(mhStatePath()); err == nil {
+		json.Unmarshal(b, &mhSt)
+	}
+	if mhSt.Secret == "" {
+		mhSt.Secret = randHex(16)
+	}
+}
+
+func mhSave() error {
+	os.MkdirAll(mhDir(), 0700)
+	b, _ := json.MarshalIndent(mhSt, "", " ")
+	return writeSecret(mhStatePath(), b)
+}
+
+func (it *MhItem) group() string    { return "g-" + it.ID }
+func (it *MhItem) provider() string { return "p-" + it.ID }
+func (it *MhItem) inbound() string  { return "in-" + it.ID }
+
+// ---------- конфиг ----------
+
+// mhConfig — config.yaml (JSON — подмножество YAML, mihomo его читает).
+func mhConfig(st mhState) ([]byte, error) {
+	providers := map[string]any{}
+	var groups, listeners []any
+	byID := map[string]*MhItem{}
+	for _, it := range st.Items {
+		byID[it.ID] = it
+	}
+	hc := func() map[string]any {
+		return map[string]any{"enable": true, "url": mhTestURL, "interval": 300, "lazy": true}
+	}
+	for _, it := range st.Items {
+		var use []string
+		switch it.Kind {
+		case "single", "inline", "file":
+			providers[it.provider()] = map[string]any{"type": "file", "path": "./providers/" + it.ID + ".txt", "health-check": hc()}
+			use = []string{it.provider()}
+		case "url":
+			p := map[string]any{"type": "http", "url": it.URL, "path": "./providers/" + it.ID + ".txt",
+				"interval": max(it.RefreshHours, 0) * 3600, "health-check": hc()}
+			if it.UserAgent != "" {
+				p["header"] = map[string]any{"User-Agent": []string{it.UserAgent}}
+			}
+			providers[it.provider()] = p
+			use = []string{it.provider()}
+		case "agg":
+			for _, u := range it.Uses {
+				if s := byID[u]; s != nil && s.Kind != "agg" {
+					use = append(use, s.provider())
+				}
+			}
+		}
+		g := map[string]any{"name": it.group(), "type": it.Mode}
+		if len(use) > 0 {
+			g["use"] = use
+		} else {
+			g["proxies"] = []string{"REJECT"}
+		}
+		if it.Filter != "" {
+			g["filter"] = it.Filter
+		}
+		if it.Exclude != "" {
+			g["exclude-filter"] = it.Exclude
+		}
+		if it.Mode != "select" {
+			g["url"], g["interval"], g["lazy"] = mhTestURL, 300, true
+			if it.Mode == "url-test" {
+				g["tolerance"] = 50
+			}
+		}
+		groups = append(groups, g)
+		listeners = append(listeners, map[string]any{"name": it.inbound(), "type": "mixed", "listen": "127.0.0.1",
+			"port": it.Port, "udp": true, "proxy": it.group()})
+	}
+	cfg := map[string]any{
+		"allow-lan": false, "bind-address": "127.0.0.1", "mode": "rule", "log-level": "info", "ipv6": false,
+		"external-controller": mhAPIAddr, "secret": st.Secret,
+		"profile":         map[string]any{"store-selected": true},
+		"proxy-providers": providers, "proxy-groups": groups, "listeners": listeners,
+		"rules": []string{"MATCH,DIRECT"},
+	}
+	if len(groups) == 0 {
+		delete(cfg, "proxy-groups")
+	}
+	return json.MarshalIndent(cfg, "", " ")
+}
+
+// mhWriteFiles — файлы провайдеров со ссылками и config.yaml.
+func mhWriteFiles(st mhState) error {
+	pd := mhDir() + "/providers"
+	if err := os.MkdirAll(pd, 0700); err != nil {
+		return err
+	}
+	for _, it := range st.Items {
+		if it.Kind == "single" || it.Kind == "inline" {
+			if err := writeSecret(pd+"/"+it.ID+".txt", []byte(strings.Join(it.Links, "\n")+"\n")); err != nil {
+				return err
+			}
+		}
+	}
+	b, err := mhConfig(st)
+	if err != nil {
+		return err
+	}
+	return writeSecret(mhDir()+"/config.yaml", b)
+}
+
+// mhCopyFile — подписка из файла на роутере: копия в каталог провайдеров (только /opt и /tmp/mnt).
+func mhCopyFile(it *MhItem) error {
+	p := filepath.Clean(it.Path)
+	if !filepath.IsAbs(p) || !(strings.HasPrefix(p, "/opt/") || strings.HasPrefix(p, "/tmp/mnt/")) {
+		return errors.New("файл подписки должен лежать в /opt/… или на USB (/tmp/mnt/…)")
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return fmt.Errorf("файл %s: %v", p, err)
+	}
+	if !st.Mode().IsRegular() || st.Size() > 5<<20 {
+		return errors.New("это не файл или он больше 5 МБ")
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	os.MkdirAll(mhDir()+"/providers", 0700)
+	if err := writeSecret(mhDir()+"/providers/"+it.ID+".txt", b); err != nil {
+		return err
+	}
+	it.Fetched = time.Now().Format("02.01.2006 15:04")
+	return nil
+}
+
+// ---------- проверка ввода ----------
+
+var mhLinkRe = regexp.MustCompile(`^(vless|vmess|trojan|ss|ssr|hysteria2|hy2|hysteria|tuic|anytls|mieru|wireguard|wg|socks5?|http|https|snell)://\S+$`)
+
+// mhLinks — ссылки из текста (по одной в строке, пустые и #-строки пропускаются).
+func mhLinks(text string) ([]string, error) {
+	var out []string
+	for i, l := range strings.Split(text, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "//") {
+			continue
+		}
+		if !mhLinkRe.MatchString(l) {
+			return nil, fmt.Errorf("строка %d: это не ссылка на сервер (vless://, trojan://, ss://, hysteria2://, tuic://, …)", i+1)
+		}
+		out = append(out, l)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("вставьте хотя бы одну ссылку")
+	}
+	return out, nil
+}
+
+// mhLinkName — имя сервера из #фрагмента ссылки (для подписи туннеля).
+func mhLinkName(l string) string {
+	if i := strings.LastIndex(l, "#"); i >= 0 {
+		if s, err := url.PathUnescape(l[i+1:]); err == nil && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	if u, err := url.Parse(l); err == nil && u.Hostname() != "" {
+		return u.Scheme + " " + u.Hostname()
+	}
+	return "сервер"
+}
+
+func mhCheckRegex(s string) error {
+	if s == "" {
+		return nil
+	}
+	if _, err := regexp.Compile(s); err != nil {
+		return fmt.Errorf("фильтр «%s»: %v", s, err)
+	}
+	return nil
+}
+
+func mhPublicURL(s string) error {
+	u, err := url.Parse(strings.TrimSpace(s))
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+		return errors.New("адрес подписки должен начинаться с https://")
+	}
+	h := u.Hostname()
+	if ip := net.ParseIP(h); ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()) {
+		return errors.New("адрес подписки указывает на локальную сеть")
+	}
+	if h == "localhost" {
+		return errors.New("адрес подписки указывает на этот роутер")
+	}
+	return nil
+}
+
+// mhMaskURL — для показа: схема и хост, путь с токеном скрыт.
+func mhMaskURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return "…"
+	}
+	if u.Path != "" && u.Path != "/" || u.RawQuery != "" {
+		return u.Scheme + "://" + u.Host + "/…"
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+var mhModes = map[string]string{"select": "ручной выбор", "url-test": "авто: быстрейший", "fallback": "авто: первый рабочий"}
+
+// mhFreePort — наименьший свободный порт 12000+ (не занят нашими туннелями и не слушается никем).
+func mhFreePort(st mhState, listening func(int) bool) (int, error) {
+	used := map[int]bool{}
+	for _, it := range st.Items {
+		used[it.Port] = true
+	}
+	for p := mhPortBase; p <= mhPortMax; p++ {
+		if !used[p] && !listening(p) {
+			return p, nil
+		}
+	}
+	return 0, errors.New("нет свободных портов 12000–12999")
+}
+
+func portListening(p int) bool {
+	c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(p), 300*time.Millisecond)
+	if err == nil {
+		c.Close()
+		return true
+	}
+	return false
+}
+
+// ---------- Proxy-соединения Keenetic ----------
+
+type ndmProxy struct{ Name, Desc, Upstream string }
+
+var upstreamRe = regexp.MustCompile(`^proxy upstream (\S+) (\d+)$`)
+
+// parseProxies — все ProxyN из running-config с описанием и upstream.
+func parseProxies(rc string) []ndmProxy {
+	var out []ndmProxy
+	var cur *ndmProxy
+	for _, l := range strings.Split(rc, "\n") {
+		t := strings.TrimSpace(l)
+		if m := ifaceRe.FindStringSubmatch(t); m != nil {
+			out = append(out, ndmProxy{Name: m[1]})
+			cur = &out[len(out)-1]
+			continue
+		}
+		if t == "!" {
+			cur = nil
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		if strings.HasPrefix(t, "description ") {
+			cur.Desc = strings.Trim(strings.TrimPrefix(t, "description "), `"`)
+		} else if m := upstreamRe.FindStringSubmatch(t); m != nil {
+			cur.Upstream = m[1] + ":" + m[2]
+		}
+	}
+	return out
+}
+
+func freeProxyName(list []ndmProxy) string {
+	used := map[string]bool{}
+	for _, p := range list {
+		used[p.Name] = true
+	}
+	for n := 0; ; n++ {
+		if name := fmt.Sprintf("Proxy%d", n); !used[name] {
+			return name
+		}
+	}
+}
+
+var descBadRe = regexp.MustCompile(`[^\p{L}\p{N} ._:()#+-]`)
+
+func mhDesc(label string) string {
+	d := strings.TrimSpace(descBadRe.ReplaceAllString(label, ""))
+	if r := []rune(d); len(r) > 40 {
+		d = string(r[:40])
+	}
+	if d == "" {
+		d = "туннель"
+	}
+	return mhDescPfx + d
+}
+
+// mhEnsureProxy — создать Proxy-соединение для туннеля, если его ещё нет (или оно пропало).
+func mhEnsureProxy(it *MhItem) error {
+	rc, err := ndm("show running-config")
+	if err != nil {
+		return errors.New("не удалось прочитать конфигурацию Keenetic")
+	}
+	list := parseProxies(rc)
+	want := "127.0.0.1:" + strconv.Itoa(it.Port)
+	for _, p := range list {
+		if p.Upstream == want && (p.Name == it.Proxy || strings.HasPrefix(p.Desc, mhDescPfx)) {
+			it.Proxy, it.ProxyErr = p.Name, ""
+			return nil
+		}
+	}
+	name := freeProxyName(list)
+	steps := []struct {
+		cmd string
+		opt bool
+	}{
+		{"interface " + name, false},
+		{"interface " + name + ` description "` + mhDesc(it.Label) + `"`, false},
+		{"interface " + name + " proxy protocol socks5", false},
+		{"interface " + name + " proxy upstream 127.0.0.1 " + strconv.Itoa(it.Port), false},
+		{"interface " + name + " proxy socks5-udp", true},
+		{"interface " + name + " security-level public", true},
+		{"interface " + name + " ip global auto", false},
+		{"interface " + name + " up", false},
+	}
+	for _, s := range steps {
+		if out, err := ndm(s.cmd); err != nil && !s.opt {
+			ndm("no interface " + name)
+			it.ProxyErr = "Keenetic не принял «" + s.cmd + "»: " + strings.TrimSpace(out)
+			return errors.New(it.ProxyErr)
+		}
+	}
+	ndm("system configuration save")
+	it.Proxy, it.ProxyErr = name, ""
+	log.Printf("mihomo: %s created for %s (:%d)", name, it.ID, it.Port)
+	return nil
+}
+
+// mhDropProxy — удалить наше Proxy-соединение (только если оно всё ещё смотрит на наш порт).
+func mhDropProxy(it *MhItem) {
+	if it.Proxy == "" {
+		return
+	}
+	rc, err := ndm("show running-config")
+	if err != nil {
+		return
+	}
+	for _, p := range parseProxies(rc) {
+		if p.Name == it.Proxy && p.Upstream == "127.0.0.1:"+strconv.Itoa(it.Port) {
+			ndm("interface " + p.Name + " down")
+			ndm("no interface " + p.Name)
+			ndm("system configuration save")
+			log.Printf("mihomo: %s removed (%s)", p.Name, it.ID)
+		}
+	}
+	it.Proxy = ""
+}
+
+func mhRenameProxy(it *MhItem) {
+	if it.Proxy != "" {
+		ndm("interface " + it.Proxy + ` description "` + mhDesc(it.Label) + `"`)
+		ndm("system configuration save")
+	}
+}
+
+// ---------- процесс ----------
+
+const mhSvcScript = `#!/bin/sh
+# Mihomo для RedNetLine Panel (туннели и подписки). Цикл с перезапуском; конфиг — панель.
+BIN=/opt/sbin/rn-mihomo; DIR=/opt/etc/rnkeenpanel/mihomo; LOG=/opt/var/log/rn-mihomo.log; PIDF=/var/run/rn-mihomo-loop.pid
+export GOMEMLIMIT=128MiB GOGC=75
+loop() {
+  while :; do
+    $BIN -d $DIR -f $DIR/config.yaml >>$LOG 2>&1
+    logger -t rn-mihomo "exited rc=$?, restart in 10 s"
+    tail -n 2000 $LOG > $LOG.tmp 2>/dev/null && mv $LOG.tmp $LOG
+    sleep 10
+  done
+}
+case "$1" in
+  start)   [ -f $PIDF ] && kill -0 $(cat $PIDF) 2>/dev/null && exit 0
+           [ -x $BIN ] && [ -f $DIR/config.yaml ] || { echo "no binary or config"; exit 0; }
+           ( loop ) </dev/null >/dev/null 2>&1 & echo $! > $PIDF ;;
+  stop)    [ -f $PIDF ] && kill $(cat $PIDF) 2>/dev/null; rm -f $PIDF; killall rn-mihomo 2>/dev/null ;;
+  restart) $0 stop; sleep 2; $0 start ;;
+  status)  pidof rn-mihomo >/dev/null && echo alive || echo dead ;;
+esac
+`
+
+func mhService(action string) error {
+	if err := os.WriteFile(mhSvc, []byte(mhSvcScript), 0755); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, mhSvc, action)
+	cmd.WaitDelay = 2 * time.Second
+	return cmd.Run()
+}
+
+func mhRunning() bool { return pidOf("rn-mihomo") != "" }
+
+var mhVerRe = regexp.MustCompile(`v\d+\.\d+\.\d+`)
+
+func mhVersion() string { return coreVersionRe(mhBin, mhVerRe, "-v") }
+
+// coreVersionRe — версия бинарника по выводу (кэш по mtime, как coreVersion).
+func coreVersionRe(bin string, re *regexp.Regexp, args ...string) string {
+	st, err := os.Stat(bin)
+	if err != nil {
+		return ""
+	}
+	coreVerMu.Lock()
+	defer coreVerMu.Unlock()
+	if c, ok := coreVer[bin]; ok && c.mt.Equal(st.ModTime()) {
+		return c.v
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, bin, args...).CombinedOutput()
+	v := re.FindString(strings.SplitN(string(out), "\n", 2)[0])
+	coreVer[bin] = struct {
+		mt time.Time
+		v  string
+	}{st.ModTime(), v}
+	return v
+}
+
+// mhTestConfig — `rn-mihomo -t` на готовом каталоге.
+func mhTestConfig() error {
+	if _, err := os.Stat(mhBin); err != nil {
+		return nil // без ядра проверять нечем; проверится при установке
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, mhBin, "-t", "-d", mhDir(), "-f", mhDir()+"/config.yaml").CombinedOutput()
+	if err != nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		return errors.New("mihomo не принял конфиг: " + lines[len(lines)-1])
+	}
+	return nil
+}
+
+// mhApply — записать конфиг и применить: перечитать в работающем mihomo или запустить его.
+func mhApply() error {
+	if err := mhWriteFiles(mhSt); err != nil {
+		return err
+	}
+	if err := mhTestConfig(); err != nil {
+		return err
+	}
+	if _, err := os.Stat(mhBin); err != nil {
+		return nil
+	}
+	if mhRunning() {
+		b, _ := json.Marshal(map[string]string{"path": mhDir() + "/config.yaml"})
+		if _, err := mhAPI("PUT", "/configs?force=true", b); err == nil {
+			return nil
+		}
+		return mhService("restart")
+	}
+	if len(mhSt.Items) == 0 {
+		return nil
+	}
+	return mhService("start")
+}
+
+// ---------- Clash API ----------
+
+var mhHTTP = &http.Client{Timeout: 12 * time.Second}
+
+func mhAPI(method, path string, body []byte) ([]byte, error) {
+	req, err := http.NewRequest(method, "http://"+mhAPIAddr+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+mhSt.Secret)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	r, err := mhHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	if r.StatusCode >= 300 {
+		var e struct{ Message string }
+		json.Unmarshal(b, &e)
+		return nil, fmt.Errorf("mihomo: %d %s", r.StatusCode, e.Message)
+	}
+	return b, nil
+}
+
+type mhProxyInfo struct {
+	Name    string   `json:"name"`
+	Type    string   `json:"type"`
+	Now     string   `json:"now"`
+	All     []string `json:"all"`
+	History []struct {
+		Delay int `json:"delay"`
+	} `json:"history"`
+}
+
+func (p mhProxyInfo) delay() int {
+	if n := len(p.History); n > 0 {
+		return p.History[n-1].Delay
+	}
+	return 0
+}
+
+type mhProviderInfo struct {
+	Name      string        `json:"name"`
+	Proxies   []mhProxyInfo `json:"proxies"`
+	UpdatedAt string        `json:"updatedAt"`
+	Vehicle   string        `json:"vehicleType"`
+	SubInfo   *struct {
+		Upload, Download, Total, Expire int64
+	} `json:"subscriptionInfo"`
+}
+
+type mhConn struct {
+	Upload   int64 `json:"upload"`
+	Download int64 `json:"download"`
+	Metadata struct {
+		InboundName string `json:"inboundName"`
+	} `json:"metadata"`
+}
+
+// ---------- установка ----------
+
+func mhAssetName(goarch, tag string) string {
+	switch goarch {
+	case "arm64":
+		return "mihomo-linux-arm64-" + tag + ".gz"
+	case "mipsle":
+		return "mihomo-linux-mipsle-softfloat-" + tag + ".gz"
+	case "mips":
+		return "mihomo-linux-mips-softfloat-" + tag + ".gz"
+	case "arm":
+		return "mihomo-linux-armv7-" + tag + ".gz"
+	}
+	return ""
+}
+
+// mhRelease — одобренная версия из зеркала, иначе последняя (зеркало или GitHub).
+func mhRelease() (*release, *asset, error) {
+	var rel *release
+	if _, pin := showOnlyVersions(mhRepo); pin != "" {
+		rel = mirrorReleaseTag(mhRepo, pin, mhAssetName(runtime.GOARCH, pin))
+	}
+	if rel == nil {
+		r, err := latestRelease(mhRepo)
+		if err != nil {
+			return nil, nil, err
+		}
+		rel = r
+	}
+	name := mhAssetName(runtime.GOARCH, rel.Tag)
+	if name == "" {
+		return nil, nil, errors.New("для этой архитектуры роутера Mihomo не предусмотрен")
+	}
+	a := rel.find(name)
+	if a == nil {
+		return nil, nil, fmt.Errorf("в релизе %s нет %s", rel.Tag, name)
+	}
+	return rel, a, nil
+}
+
+func mhInstall() (string, error) {
+	rel, a, err := mhRelease()
+	if err != nil {
+		return "", err
+	}
+	cur := mhVersion()
+	if cur != "" && strings.TrimPrefix(cur, "v") == strings.TrimPrefix(rel.Tag, "v") {
+		return "Mihomo " + cur + " уже установлен.", nil
+	}
+	sum, err := rel.sum(a)
+	if err != nil {
+		return "", err
+	}
+	tmp := mhBin + ".new"
+	defer os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0755)
+	if err != nil {
+		return "", err
+	}
+	// sha256 считается по архиву (.gz), распаковка идёт тем же потоком; при несовпадении файл удаляется
+	err = download(a, sum, func(r io.Reader) error {
+		zr, err := gzip.NewReader(r)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(f, io.LimitReader(zr, 200<<20)); err != nil {
+			return err
+		}
+		_, err = io.Copy(io.Discard, r) // дочитать архив до конца для sha256
+		return err
+	})
+	f.Close()
+	setPhase("", 0)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	out, _ := exec.CommandContext(ctx, tmp, "-v").CombinedOutput()
+	cancel()
+	nv := mhVerRe.FindString(string(out))
+	if nv == "" {
+		return "", errors.New("скачанный Mihomo не запускается на этом роутере")
+	}
+	was := mhRunning()
+	if was {
+		mhService("stop")
+	}
+	if err := os.Rename(tmp, mhBin); err != nil {
+		return "", err
+	}
+	mhMu.Lock()
+	mhLoad()
+	err = mhWriteFiles(mhSt)
+	n := len(mhSt.Items)
+	mhMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	msg := "Mihomo " + nv + " установлен (" + rel.Source + ")."
+	if was || n > 0 {
+		if err := mhService("restart"); err != nil {
+			return msg + " Запустить не удалось: " + err.Error(), nil
+		}
+		msg += " Запущен."
+	} else {
+		mhService("status") // записать init-скрипт; запуск — при первом туннеле
+		msg += " Добавьте туннель или подписку."
+	}
+	return msg, nil
+}
+
+func mhUninstall() (string, error) {
+	mhService("stop")
+	mhMu.Lock()
+	mhLoad()
+	for _, it := range mhSt.Items {
+		mhDropProxy(it)
+	}
+	mhSave()
+	mhMu.Unlock()
+	os.Remove(mhBin)
+	os.Remove(mhSvc)
+	return "Mihomo удалён, его Proxy-соединения Keenetic убраны. Туннели и подписки сохранены — вернутся при повторной установке.", nil
+}
+
+// ---------- туннели ----------
+
+type mhInput struct {
+	ID           string   `json:"id"`
+	Kind         string   `json:"kind"`
+	Label        string   `json:"label"`
+	Links        string   `json:"links"`
+	URL          string   `json:"url"`
+	Path         string   `json:"path"`
+	UserAgent    string   `json:"userAgent"`
+	RefreshHours *int     `json:"refreshHours"`
+	Mode         string   `json:"mode"`
+	Filter       string   `json:"filter"`
+	Exclude      string   `json:"exclude"`
+	Uses         []string `json:"uses"`
+}
+
+func mhFill(it *MhItem, in mhInput, isNew bool) error {
+	if l := strings.TrimSpace(in.Label); l != "" {
+		it.Label = l
+	}
+	if in.Mode != "" {
+		if _, ok := mhModes[in.Mode]; !ok {
+			return errors.New("неизвестный режим")
+		}
+		it.Mode = in.Mode
+	}
+	if err := mhCheckRegex(in.Filter); err != nil {
+		return err
+	}
+	if err := mhCheckRegex(in.Exclude); err != nil {
+		return err
+	}
+	it.Filter, it.Exclude = strings.TrimSpace(in.Filter), strings.TrimSpace(in.Exclude)
+	switch it.Kind {
+	case "single", "inline":
+		if isNew || strings.TrimSpace(in.Links) != "" {
+			links, err := mhLinks(in.Links)
+			if err != nil {
+				return err
+			}
+			if it.Kind == "single" && len(links) != 1 {
+				return errors.New("один сервер — одна ссылка")
+			}
+			it.Links = links
+		}
+	case "url":
+		if isNew || strings.TrimSpace(in.URL) != "" {
+			if err := mhPublicURL(in.URL); err != nil {
+				return err
+			}
+			it.URL = strings.TrimSpace(in.URL)
+		}
+		it.UserAgent = strings.TrimSpace(in.UserAgent)
+		if it.UserAgent == "" {
+			it.UserAgent = "clash.meta"
+		}
+		if in.RefreshHours != nil {
+			it.RefreshHours = min(max(*in.RefreshHours, 0), 168)
+		}
+	case "file":
+		if isNew || strings.TrimSpace(in.Path) != "" {
+			it.Path = strings.TrimSpace(in.Path)
+			if err := mhCopyFile(it); err != nil {
+				return err
+			}
+		}
+	case "agg":
+		if isNew || in.Uses != nil {
+			var uses []string
+			for _, u := range in.Uses {
+				for _, s := range mhSt.Items {
+					if s.ID == u && s.Kind != "agg" {
+						uses = append(uses, u)
+					}
+				}
+			}
+			if len(uses) == 0 {
+				return errors.New("выберите хотя бы одну подписку или группу")
+			}
+			it.Uses = uses
+		}
+	default:
+		return errors.New("неизвестный тип")
+	}
+	if it.Label == "" {
+		switch it.Kind {
+		case "single":
+			it.Label = mhLinkName(it.Links[0])
+		case "url":
+			u, _ := url.Parse(it.URL)
+			it.Label = u.Hostname()
+		case "file":
+			it.Label = filepath.Base(it.Path)
+		default:
+			it.Label = "группа " + it.ID[:4]
+		}
+	}
+	return nil
+}
+
+// mhAdd — добавить; для «одного сервера» каждая ссылка становится отдельным туннелем.
+func mhAdd(in mhInput) (string, error) {
+	mhMu.Lock()
+	defer mhMu.Unlock()
+	mhLoad()
+	var batch []mhInput
+	if in.Kind == "single" {
+		links, err := mhLinks(in.Links)
+		if err != nil {
+			return "", err
+		}
+		for _, l := range links {
+			c := in
+			c.Links = l
+			if len(links) > 1 {
+				c.Label = ""
+			}
+			batch = append(batch, c)
+		}
+	} else {
+		batch = []mhInput{in}
+	}
+	before := len(mhSt.Items)
+	var added []*MhItem
+	for _, b := range batch {
+		it := &MhItem{ID: randHex(4), Kind: b.Kind, Mode: "select", RefreshHours: 24, Created: time.Now().Format("02.01.2006 15:04")}
+		if it.Kind == "inline" || it.Kind == "url" || it.Kind == "file" || it.Kind == "agg" {
+			it.Mode = "url-test"
+		}
+		if err := mhFill(it, b, true); err != nil {
+			mhSt.Items = mhSt.Items[:before]
+			return "", err
+		}
+		p, err := mhFreePort(mhSt, portListening)
+		if err != nil {
+			mhSt.Items = mhSt.Items[:before]
+			return "", err
+		}
+		it.Port = p
+		mhSt.Items = append(mhSt.Items, it)
+		added = append(added, it)
+	}
+	if err := mhApply(); err != nil {
+		mhSt.Items = mhSt.Items[:before]
+		mhWriteFiles(mhSt)
+		return "", err
+	}
+	var msgs []string
+	for _, it := range added {
+		if err := mhEnsureProxy(it); err != nil {
+			msgs = append(msgs, it.Label+": Proxy-соединение не создано — "+err.Error())
+		} else {
+			msgs = append(msgs, it.Label+" → "+it.Proxy+" (127.0.0.1:"+strconv.Itoa(it.Port)+")")
+		}
+	}
+	mhSave()
+	msg := "Добавлено: " + strings.Join(msgs, "; ") + "."
+	if _, err := os.Stat(mhBin); err != nil {
+		msg += " Mihomo ещё не установлен — туннели заработают после установки."
+	} else {
+		msg += " Добавьте соединение в нужную политику: «Приоритеты подключений»."
+	}
+	return msg, nil
+}
+
+func mhFind(id string) *MhItem {
+	for _, it := range mhSt.Items {
+		if it.ID == id {
+			return it
+		}
+	}
+	return nil
+}
+
+func mhEdit(in mhInput) (string, error) {
+	mhMu.Lock()
+	defer mhMu.Unlock()
+	mhLoad()
+	it := mhFind(in.ID)
+	if it == nil {
+		return "", errors.New("туннель не найден")
+	}
+	old := *it
+	oldLabel := it.Label
+	if err := mhFill(it, in, false); err != nil {
+		*it = old
+		return "", err
+	}
+	if err := mhApply(); err != nil {
+		*it = old
+		mhWriteFiles(mhSt)
+		return "", err
+	}
+	if it.Label != oldLabel {
+		mhRenameProxy(it)
+	}
+	mhSave()
+	return "Сохранено.", nil
+}
+
+func mhDelete(id string) (string, error) {
+	mhMu.Lock()
+	defer mhMu.Unlock()
+	mhLoad()
+	idx := -1
+	for i, it := range mhSt.Items {
+		if it.ID == id {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return "", errors.New("туннель не найден")
+	}
+	it := mhSt.Items[idx]
+	for _, o := range mhSt.Items {
+		if o.Kind == "agg" && o.ID != id {
+			for _, u := range o.Uses {
+				if u == id && len(o.Uses) == 1 {
+					return "", fmt.Errorf("подписка — единственная в группе «%s»: сначала удалите группу", o.Label)
+				}
+			}
+		}
+	}
+	mhSt.Items = append(mhSt.Items[:idx], mhSt.Items[idx+1:]...)
+	for _, o := range mhSt.Items {
+		if o.Kind == "agg" {
+			var keep []string
+			for _, u := range o.Uses {
+				if u != id {
+					keep = append(keep, u)
+				}
+			}
+			o.Uses = keep
+		}
+	}
+	if err := mhApply(); err != nil {
+		mhSt.Items = append(mhSt.Items[:idx], append([]*MhItem{it}, mhSt.Items[idx:]...)...)
+		mhWriteFiles(mhSt)
+		return "", err
+	}
+	mhDropProxy(it) // сначала mihomo перестаёт слушать порт, потом убираем соединение (как в AWGM)
+	os.Remove(mhDir() + "/providers/" + it.ID + ".txt")
+	mhSave()
+	if len(mhSt.Items) == 0 {
+		mhService("stop")
+	}
+	return "Удалено: " + it.Label + ".", nil
+}
+
+func mhRefresh(id string) (string, error) {
+	mhMu.Lock()
+	mhLoad()
+	it := mhFind(id)
+	if it == nil {
+		mhMu.Unlock()
+		return "", errors.New("не найдено")
+	}
+	if it.Kind == "file" {
+		if err := mhCopyFile(it); err != nil {
+			mhMu.Unlock()
+			return "", err
+		}
+		mhSave()
+	}
+	if it.Proxy == "" || it.ProxyErr != "" {
+		mhEnsureProxy(it)
+		mhSave()
+	}
+	prov, kind := it.provider(), it.Kind
+	mhMu.Unlock()
+	if kind == "agg" {
+		return "Группа обновляется вместе со своими подписками.", nil
+	}
+	if !mhRunning() {
+		return "", errors.New("Mihomo не запущен")
+	}
+	if _, err := mhAPI("PUT", "/providers/proxies/"+url.PathEscape(prov), nil); err != nil {
+		return "", fmt.Errorf("обновить не удалось: %v", err)
+	}
+	b, err := mhAPI("GET", "/providers/proxies/"+url.PathEscape(prov), nil)
+	if err != nil {
+		return "Обновлено.", nil
+	}
+	var p mhProviderInfo
+	json.Unmarshal(b, &p)
+	if len(p.Proxies) == 0 {
+		return "", errors.New("обновлено, но серверов не найдено — проверьте ссылку или адрес подписки")
+	}
+	return fmt.Sprintf("Обновлено: серверов %d.", len(p.Proxies)), nil
+}
+
+// mhTest — замер задержки всех серверов туннеля.
+func mhTest(id string) (resp, error) {
+	mhMu.Lock()
+	mhLoad()
+	it := mhFind(id)
+	mhMu.Unlock()
+	if it == nil {
+		return nil, errors.New("не найдено")
+	}
+	if !mhRunning() {
+		return nil, errors.New("Mihomo не запущен")
+	}
+	b, err := mhAPI("GET", "/group/"+url.PathEscape(it.group())+"/delay?timeout=5000&url="+url.QueryEscape(mhTestURL), nil)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]int
+	json.Unmarshal(b, &m)
+	ok, best, bestName := 0, 0, ""
+	for n, d := range m {
+		if d > 0 {
+			ok++
+			if best == 0 || d < best {
+				best, bestName = d, n
+			}
+		}
+	}
+	if ok == 0 {
+		return resp{"message": fmt.Sprintf("Ни один из %d серверов не ответил.", len(m))}, nil
+	}
+	return resp{"message": fmt.Sprintf("Отвечают %d из %d, быстрейший — %s: %d мс.", ok, len(m), bestName, best)}, nil
+}
+
+func mhSelect(id, name string) error {
+	mhMu.Lock()
+	mhLoad()
+	it := mhFind(id)
+	mhMu.Unlock()
+	if it == nil {
+		return errors.New("не найдено")
+	}
+	if it.Mode != "select" {
+		return errors.New("в автоматическом режиме сервер выбирается сам — переключите режим на «ручной выбор»")
+	}
+	b, _ := json.Marshal(map[string]string{"name": name})
+	_, err := mhAPI("PUT", "/proxies/"+url.PathEscape(it.group()), b)
+	return err
+}
+
+// ---------- состояние для панели ----------
+
+func mhStatus() resp {
+	mhMu.Lock()
+	mhLoad()
+	items := make([]MhItem, len(mhSt.Items))
+	for i, it := range mhSt.Items {
+		items[i] = *it
+	}
+	mhMu.Unlock()
+
+	_, installed := os.Stat(mhBin)
+	st := resp{"installed": installed == nil, "running": mhRunning(), "version": mhVersion(),
+		"apiPort": mhAPIAddr, "portBase": mhPortBase}
+	cu := cachedClientUpdates()
+	st["latest"], st["pinned"] = cu.Mihomo, cu.MihomoPinned
+	if pid := pidOf("rn-mihomo"); pid != "" {
+		st["rssMB"] = rssMB(pid)
+	}
+	var proxies map[string]mhProxyInfo
+	var providers map[string]mhProviderInfo
+	traffic := map[string][2]int64{}
+	if st["running"] == true {
+		if b, err := mhAPI("GET", "/proxies", nil); err == nil {
+			var j struct{ Proxies map[string]mhProxyInfo }
+			json.Unmarshal(b, &j)
+			proxies = j.Proxies
+		}
+		if b, err := mhAPI("GET", "/providers/proxies", nil); err == nil {
+			var j struct{ Providers map[string]mhProviderInfo }
+			json.Unmarshal(b, &j)
+			providers = j.Providers
+		}
+		if b, err := mhAPI("GET", "/connections", nil); err == nil {
+			var j struct {
+				DownloadTotal, UploadTotal int64
+				Connections                []mhConn
+			}
+			json.Unmarshal(b, &j)
+			st["downloadTotal"], st["uploadTotal"] = j.DownloadTotal, j.UploadTotal
+			for _, c := range j.Connections {
+				t := traffic[c.Metadata.InboundName]
+				traffic[c.Metadata.InboundName] = [2]int64{t[0] + c.Download, t[1] + c.Upload}
+			}
+			st["connections"] = len(j.Connections)
+		}
+	}
+	var out []resp
+	for _, it := range items {
+		r := resp{"id": it.ID, "kind": it.Kind, "label": it.Label, "mode": it.Mode, "modeName": mhModes[it.Mode],
+			"port": it.Port, "proxy": it.Proxy, "proxyErr": it.ProxyErr, "created": it.Created,
+			"filter": it.Filter, "exclude": it.Exclude, "uses": it.Uses}
+		switch it.Kind {
+		case "url":
+			r["url"], r["refreshHours"], r["userAgent"] = mhMaskURL(it.URL), it.RefreshHours, it.UserAgent
+		case "file":
+			r["path"], r["fetched"] = it.Path, it.Fetched
+		case "single", "inline":
+			r["links"] = len(it.Links)
+		}
+		if g, ok := proxies[it.group()]; ok {
+			r["now"] = g.Now
+			var members []resp
+			for _, n := range g.All {
+				if n == "REJECT" {
+					continue
+				}
+				p := proxies[n]
+				members = append(members, resp{"name": n, "type": p.Type, "delay": p.delay()})
+			}
+			r["members"] = members
+			if cur, ok := proxies[g.Now]; ok {
+				r["nowType"], r["delay"] = cur.Type, cur.delay()
+			}
+		}
+		if p, ok := providers[it.provider()]; ok {
+			r["updatedAt"] = p.UpdatedAt
+			if p.SubInfo != nil && (p.SubInfo.Total > 0 || p.SubInfo.Expire > 0) {
+				r["subInfo"] = p.SubInfo
+			}
+		}
+		t := traffic[it.inbound()]
+		r["download"], r["upload"] = t[0], t[1]
+		out = append(out, r)
+	}
+	st["items"] = out
+	return st
+}
+
+// mhBoot — при старте панели: если Mihomo установлен и есть туннели — конфиг на месте и процесс запущен,
+// пропавшие Proxy-соединения создаются заново.
+func mhBoot() {
+	mhMu.Lock()
+	defer mhMu.Unlock()
+	mhLoad()
+	if _, err := os.Stat(mhBin); err != nil || len(mhSt.Items) == 0 {
+		return
+	}
+	mhWriteFiles(mhSt)
+	if !mhRunning() {
+		mhService("start")
+	}
+	changed := false
+	for _, it := range mhSt.Items {
+		before := it.Proxy
+		mhEnsureProxy(it)
+		changed = changed || before != it.Proxy
+	}
+	if changed {
+		mhSave()
+	}
+}
+
+// handleMihomo — /api/mihomo/*.
+func handleMihomo(w http.ResponseWriter, r *http.Request) {
+	sub := strings.TrimPrefix(r.URL.Path, "/api/mihomo")
+	if r.Method == http.MethodGet && sub == "" {
+		jsonOut(w, 200, mhStatus())
+		return
+	}
+	if r.Method != http.MethodPost {
+		jsonOut(w, 405, resp{"error": "нужен POST"})
+		return
+	}
+	var in struct {
+		mhInput
+		Action string `json:"action"`
+		Name   string `json:"name"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		jsonOut(w, 400, resp{"error": "неверный запрос"})
+		return
+	}
+	var msg string
+	var err error
+	switch sub {
+	case "":
+		switch in.Action {
+		case "install", "update":
+			mu.Lock()
+			msg, err = mhInstall()
+			mu.Unlock()
+		case "uninstall":
+			msg, err = mhUninstall()
+		case "start", "stop", "restart":
+			mhMu.Lock()
+			mhLoad()
+			if in.Action != "stop" {
+				err = mhWriteFiles(mhSt)
+			}
+			mhMu.Unlock()
+			if err == nil {
+				err = mhService(in.Action)
+			}
+			msg = map[string]string{"start": "Mihomo запущен.", "stop": "Mihomo остановлен.", "restart": "Mihomo перезапущен."}[in.Action]
+		default:
+			err = errors.New("неизвестное действие")
+		}
+	case "/add":
+		msg, err = mhAdd(in.mhInput)
+	case "/edit":
+		msg, err = mhEdit(in.mhInput)
+	case "/delete":
+		msg, err = mhDelete(in.ID)
+	case "/refresh":
+		msg, err = mhRefresh(in.ID)
+	case "/test":
+		var out resp
+		if out, err = mhTest(in.ID); err == nil {
+			jsonOut(w, 200, out)
+			return
+		}
+	case "/select":
+		if err = mhSelect(in.ID, in.Name); err == nil {
+			msg = "Выбран " + in.Name + "."
+		}
+	default:
+		jsonOut(w, 404, resp{"error": "нет такого действия"})
+		return
+	}
+	if err != nil {
+		jsonOut(w, 400, resp{"error": err.Error()})
+		return
+	}
+	log.Printf("mihomo %s%s from %s", sub, in.Action, clientIP(r))
+	jsonOut(w, 200, resp{"ok": true, "message": msg})
+}
+
+func newReq(u, secret string) (*http.Request, error) {
+	req, err := http.NewRequest("GET", u, nil)
+	if err == nil {
+		req.Header.Set("Authorization", "Bearer "+secret)
+	}
+	return req, err
+}
