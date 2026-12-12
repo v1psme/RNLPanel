@@ -454,7 +454,7 @@ async function refresh(){
   $('qw-t').innerHTML=clientTiles(cl.qwdtt,q);
   let fg='';
   if(!d.paired)fg=row('Сайт','роутер не привязан — «Настройки» → «Подписка»');
-  else if(f){fg+=row('Локации',(f.locations||[]).map(l=>dot(l.online?'g':'r')+esc(l.name||l.code)).join(' &nbsp; ')||'—');fg+=row('Ссылки VK',(f.vkLinks||0)+' · WorkSpace: '+(f.workspaceLinks||0));}
+  else if(f){fg+=row('Локации',(f.locations||[]).map(l=>dot(l.online?'g':'r')+esc(l.name||l.code)).join(' &nbsp; ')||'—');fg+=row('WorkSpace',f.workspaceLinks?'ссылок звонков: '+f.workspaceLinks:'ссылок нет — личный кабинет → «Через звонки»');}
   $('ft-g').innerHTML=fg||row('Сайт','нет данных');
   let qg='';
   if(!d.paired)qg=row('Сайт','роутер не привязан — «Настройки» → «Подписка»');
@@ -465,7 +465,7 @@ async function refresh(){
   /* ручные ссылки */
   const mn=s.manual||{};
   $('ft-mg').innerHTML=(mn.freeturn||[]).map(l=>row(esc(l.name),esc(l.peer)+' · '+esc(l.provider||'')+(l.vkLinks?' · ссылок VK: '+l.vkLinks:''))).join('')||row('Введено','ничего');
-  $('qw-mg').innerHTML=mn.qwdtt?row(esc(mn.qwdtt.name||'qwdtt'),esc(mn.qwdtt.peer)+(mn.qwdtt.workers?' · потоков '+esc(mn.qwdtt.workers):'')+(mn.qwdtt.vkLinks?' · ссылок VK: '+mn.qwdtt.vkLinks:'')):row('Введено','ничего');
+  $('qw-mg').innerHTML=mn.qwdtt?row(esc(mn.qwdtt.name||'qwdtt'),esc(mn.qwdtt.peer)+(mn.qwdtt.workers?' · потоков '+esc(mn.qwdtt.workers):'')+(mn.qwdtt.auth==='teams'?' · вход VK Teams':'')+(mn.qwdtt.vkLinks?' · ссылок VK: '+mn.qwdtt.vkLinks:'')):row('Введено','ничего');
   $('b-ftsite').hidden=!(mn.freeturn||mn.manualFreeturn); $('b-qwsite').hidden=!(mn.qwdtt||mn.manualQwdtt);
   if(mn.manualFreeturn)$('ft-g').innerHTML+=row('Источник','<span class="warn">ссылки введены вручную — с сайта не обновляются</span>');
   if(mn.manualQwdtt)$('qw-g').innerHTML+=row('Источник','<span class="warn">ссылка введена вручную — с сайта не обновляется</span>');

@@ -285,3 +285,19 @@ func TestSubLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestQWDTTAuth(t *testing.T) {
+	q, err := parseQWDTTLink("qwdtt://config?name=a&pass=p&peer=cdn02.vkname.com:443&workers=4&auth=teams")
+	if err != nil || q.Auth != "teams" || len(q.VK) != 0 {
+		t.Fatalf("parse: %+v %v", q, err)
+	}
+	if a := qwdttAuthArgs(q); len(a) != 2 || a[0] != "-vk-auth" || a[1] != "teams" {
+		t.Fatalf("args %v", a)
+	}
+	if _, err := parseQWDTTLink("qwdtt://config?pass=p&peer=x:1&auth=$(rm)"); err == nil {
+		t.Fatal("bad auth accepted")
+	}
+	if vkCount("") != 0 || vkCount("a,,b") != 2 {
+		t.Fatal("vkCount")
+	}
+}

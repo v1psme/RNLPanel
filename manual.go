@@ -1,8 +1,9 @@
 // Ручной ввод данных подписки для FreeTurn и qwdtt (MasterDNS — /api/link в main.go).
 //
 // Ссылки — как их показывает личный кабинет:
-//   - FreeTurn: freeturn://<base64url JSON> по одной на локацию (v, provider, peer, …, name, vk, mtu, wg);
-//   - qwdtt:    qwdtt://config?name=…&pass=…&peer=…&workers=…&mode=…&vk=…
+//   - FreeTurn: freeturn://<base64url JSON> по одной на локацию (v, provider, peer, …, name, mtu, wg;
+//     поле vk — только в старых ссылках, с 12.12 сайт его не кладёт);
+//   - qwdtt:    qwdtt://config?name=…&pass=…&peer=…&workers=…&mode=…&auth=teams (vk=… — только в старых ссылках)
 //
 // Ссылки содержат секреты (ключ WireGuard, пароль): хранятся в rnDir/manual-links.json (0600) и наружу
 // не отдаются — в статусе только имя, адрес сервера и счётчики. Ручной ввод отключает обновление этого
@@ -17,6 +18,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -79,6 +81,7 @@ func parseFreeTurnLink(l string) (FreeTurnLink, error) {
 // QWDTTLink — разобранная ссылка qwdtt.
 type QWDTTLink struct {
 	Name, Peer, Pass, Workers, Mode string
+	Auth                            string // "teams" — гость VK Teams, хэши звонков VK не нужны
 	VK                              []string
 }
 
@@ -91,6 +94,10 @@ func parseQWDTTLink(l string) (QWDTTLink, error) {
 	}
 	v := u.Query()
 	q.Name, q.Peer, q.Pass, q.Workers, q.Mode = v.Get("name"), v.Get("peer"), v.Get("pass"), v.Get("workers"), v.Get("mode")
+	q.Auth = strings.ToLower(strings.TrimSpace(v.Get("auth")))
+	if q.Auth != "" && !qwdttAuthOK.MatchString(q.Auth) {
+		return q, errors.New("в ссылке qwdtt неизвестный способ входа auth=" + q.Auth)
+	}
 	for _, h := range strings.Split(v.Get("vk"), ",") {
 		if h = strings.TrimSpace(h); h != "" {
 			q.VK = append(q.VK, h)
@@ -100,6 +107,27 @@ func parseQWDTTLink(l string) (QWDTTLink, error) {
 		return q, errors.New("в ссылке qwdtt нет сервера (peer) или пароля — скопируйте целиком")
 	}
 	return q, nil
+}
+
+var qwdttAuthOK = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,15}$`)
+
+// qwdttAuthArgs — ключи клиента qwdtt для способа входа из ссылки: auth=teams → -vk-auth teams.
+func qwdttAuthArgs(q QWDTTLink) []string {
+	if q.Auth == "" {
+		return nil
+	}
+	return []string{"-vk-auth", q.Auth}
+}
+
+// vkCount — сколько ссылок в поле через запятую (пустое поле — 0).
+func vkCount(s string) int {
+	n := 0
+	for _, x := range strings.Split(s, ",") {
+		if strings.TrimSpace(x) != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // setManual — сохранить ручные ссылки сервиса (text — по одной в строке); пустой text — ошибка.
@@ -199,7 +227,7 @@ func manualStatus() resp {
 	var ft []resp
 	for _, l := range m.FreeTurn {
 		if f, err := parseFreeTurnLink(l); err == nil {
-			ft = append(ft, resp{"name": f.Name, "peer": f.Peer, "provider": f.Provider, "vkLinks": len(strings.Split(strings.Trim(f.VK, ","), ","))})
+			ft = append(ft, resp{"name": f.Name, "peer": f.Peer, "provider": f.Provider, "vkLinks": vkCount(f.VK)})
 		}
 	}
 	if len(ft) > 0 {
@@ -207,7 +235,7 @@ func manualStatus() resp {
 	}
 	if m.QWDTT != "" {
 		if q, err := parseQWDTTLink(m.QWDTT); err == nil {
-			r["qwdtt"] = resp{"name": q.Name, "peer": q.Peer, "workers": q.Workers, "mode": q.Mode, "vkLinks": len(q.VK)}
+			r["qwdtt"] = resp{"name": q.Name, "peer": q.Peer, "workers": q.Workers, "mode": q.Mode, "auth": q.Auth, "vkLinks": len(q.VK)}
 		}
 	}
 	r["manualFreeturn"], r["manualQwdtt"] = isManual("freeturn"), isManual("qwdtt")

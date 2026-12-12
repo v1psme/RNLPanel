@@ -83,9 +83,6 @@ type SiteConfig struct {
 			Workspace *struct {
 				Links []string `json:"links"`
 			} `json:"workspace"`
-			VK *struct {
-				Links []string `json:"links"`
-			} `json:"vk"`
 		} `json:"providers"`
 		Locations []struct {
 			Code   string `json:"code"`
@@ -680,14 +677,16 @@ func deviceStatus() resp {
 		for _, l := range f.Locations {
 			locs = append(locs, resp{"code": l.Code, "name": l.NameRu, "online": l.Online})
 		}
-		ws, vk := 0, 0
+		ws := 0
 		if f.Providers.Workspace != nil {
 			ws = len(f.Providers.Workspace.Links)
 		}
-		if f.Providers.VK != nil {
-			vk = len(f.Providers.VK.Links)
+		// с 12.12 сайт отдаёт только WorkSpace; режим «свой аккаунт VK» (куки и ссылка звонка) — целиком в панели
+		dp := ""
+		if f.DefaultProvider != nil {
+			dp = *f.DefaultProvider
 		}
-		st["freeturn"] = resp{"enabled": f.Enabled, "quotaBlocked": f.QuotaBlocked, "locations": locs, "workspaceLinks": ws, "vkLinks": vk}
+		st["freeturn"] = resp{"enabled": f.Enabled, "quotaBlocked": f.QuotaBlocked, "locations": locs, "workspaceLinks": ws, "defaultProvider": dp}
 	}
 	if q := c.QWDTT; q != nil {
 		var nodes []resp
