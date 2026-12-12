@@ -551,6 +551,9 @@ func status() resp {
 		"updates":    cachedUpdates(),
 		"device":     deviceStatus(),
 		"burstTest":  burstTestEnabled(t),
+		"xkeen":      xkeenStatus(),
+		"xkeenJob":   xkeenJob(),
+		"watchdogs":  watchdogsStatus(),
 		"overrides":  overridesStatus(),
 		"clients":    clientsStatus(),
 	}
@@ -570,7 +573,17 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, status())
 
 	case "/api/log":
-		jsonOut(w, 200, resp{"lines": logTail(60)})
+		src := r.URL.Query().Get("src")
+		if src == "" || src == "masterdns" {
+			jsonOut(w, 200, resp{"lines": logTail(200), "updated": fileTime(logPath)})
+			return
+		}
+		path := logSource(src)
+		if path == "" {
+			jsonOut(w, 400, resp{"error": "неизвестный журнал"})
+			return
+		}
+		jsonOut(w, 200, resp{"lines": lastLines(path, 200), "updated": fileTime(path)})
 
 	case "/api/link":
 		var in struct{ Link string }
@@ -782,6 +795,31 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		readJSON(r, &in)
 		jsonOut(w, 200, checkUpdates(in.Force))
 
+	case "/api/xkeen":
+		var in struct{ Action string }
+		if r.Method != http.MethodPost || readJSON(r, &in) != nil {
+			jsonOut(w, 400, resp{"error": "неверный запрос"})
+			return
+		}
+		if err := startXKeenJob(in.Action); err != nil {
+			jsonOut(w, 409, resp{"error": err.Error()})
+			return
+		}
+		log.Printf("xkeen %s from %s", in.Action, clientIP(r))
+		jsonOut(w, 200, resp{"ok": true, "message": xkeenActions[in.Action] + " начата — ход ниже, в журнале команды."})
+
+	case "/api/xkeen-speed":
+		if r.Method != http.MethodPost {
+			jsonOut(w, 405, resp{"error": "нужен POST"})
+			return
+		}
+		out, err := xkeenSpeed()
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		jsonOut(w, 200, out)
+
 	case "/api/device":
 		handleDevice(w, r)
 
@@ -942,6 +980,13 @@ func main() {
 	go watchdogLoop()
 	go autoUpdateLoop()
 	go deviceLoop()
+	go func() { // доступные версии для показа (кэш 6 ч): только запросы версий, без скачивания
+		time.Sleep(45 * time.Second)
+		for {
+			checkUpdates(false)
+			time.Sleep(6 * time.Hour)
+		}
+	}()
 	log.Printf("RNKeenPanel (masterdns-ui) %s on http://%s", version, *listen)
 	log.Fatal(srv.ListenAndServe())
 }

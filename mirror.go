@@ -29,6 +29,7 @@ type mirrorFile struct {
 type mirrorTool struct {
 	Repo     string                  `json:"repo"`
 	Latest   string                  `json:"latest"`
+	Pinned   []string                `json:"pinned"`
 	Versions map[string][]mirrorFile `json:"versions"`
 }
 

@@ -59,7 +59,12 @@ func qwdttAsset() string { return "qwdtt-client-linux-" + runtime.GOARCH }
 type ClientUpdates struct {
 	FreeTurn string `json:"freeturn,omitempty"`
 	QWDTT    string `json:"qwdtt,omitempty"`
-	Error    string `json:"error,omitempty"`
+	// XKeen и ядро xray — только показ (обновляет их сторона xkeen, не панель)
+	XKeen       string `json:"xkeen,omitempty"`
+	XKeenPinned string `json:"xkeenPinned,omitempty"`
+	Xray        string `json:"xray,omitempty"`
+	XrayPinned  string `json:"xrayPinned,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 var (
@@ -95,6 +100,8 @@ func checkClientUpdates() ClientUpdates {
 			u.QWDTT = readAsset(r, "qwdtt-version.txt")
 		}
 	}
+	u.XKeen, u.XKeenPinned = showOnlyVersions("jameszeroX/XKeen")
+	u.Xray, u.XrayPinned = showOnlyVersions("XTLS/Xray-core")
 	u.Error = strings.Join(errs, "; ")
 	cuMu.Lock()
 	cu = u
@@ -262,4 +269,22 @@ func clientsStatus() resp {
 		return r
 	}
 	return resp{"freeturn": one(ftSpec, u.FreeTurn), "qwdtt": one(qwSpec, u.QWDTT), "error": u.Error}
+}
+
+// showOnlyVersions — последняя и одобренная (pinned) версии из зеркала; без привязки — последняя с GitHub.
+func showOnlyVersions(r string) (latest, pinned string) {
+	if _, m, err := mirrorManifest(); err == nil {
+		for _, t := range m {
+			if strings.EqualFold(t.Repo, r) {
+				if len(t.Pinned) > 0 {
+					pinned = t.Pinned[len(t.Pinned)-1]
+				}
+				return t.Latest, pinned
+			}
+		}
+	}
+	if rel, err := ghLatestRelease(r); err == nil {
+		return rel.Tag, ""
+	}
+	return "", ""
 }

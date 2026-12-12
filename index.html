@@ -5,47 +5,120 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RNKeenPanel</title>
 <style>
-:root{--bg:#f4f5f7;--card:#fff;--fg:#1d2330;--mut:#6b7280;--line:#e3e6eb;--acc:#2563eb;--ok:#16a34a;--bad:#dc2626;--warn:#d97706}
-@media (prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1b2029;--fg:#e6e8ec;--mut:#9aa3b2;--line:#2a313d;--acc:#4f8bff;--ok:#22c55e;--bad:#f05252;--warn:#f59e0b}}
+:root{--bg:#f0f4f8;--card:#fff;--fg:#1a212c;--mut:#64748b;--line:#d6e0ea;--tile:#e4edf5;--tile-line:#c5d4e4;--acc:#0096e1;--acc-fg:#fff;--sel:#dcebf8;--ok:#16a34a;--bad:#dc2626;--warn:#d97706;--mono:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace}
+:root[data-theme=dark]{--bg:#11161d;--card:#18202a;--fg:#e3e8ef;--mut:#93a0b0;--line:#283341;--tile:#1f2a36;--tile-line:#2c3a4a;--acc:#2ea3f2;--sel:#1d3347;--ok:#22c55e;--bad:#f05252;--warn:#f59e0b}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#11161d;--card:#18202a;--fg:#e3e8ef;--mut:#93a0b0;--line:#283341;--tile:#1f2a36;--tile-line:#2c3a4a;--acc:#2ea3f2;--sel:#1d3347;--ok:#22c55e;--bad:#f05252;--warn:#f59e0b}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:760px;margin:0 auto;padding:20px 16px 40px}
-h1{font-size:20px;margin:0 0 4px}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+[hidden]{display:none!important}
+/* шапка */
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line)}
+.hd{max-width:1240px;margin:0 auto;display:flex;align-items:center;gap:18px;padding:0 20px;height:54px}
+.logo{display:flex;align-items:center;gap:8px;font:700 15px var(--mono);letter-spacing:.02em;white-space:nowrap}
+.logo svg{width:24px;height:24px;color:var(--acc)}
+.chip{font:11px var(--mono);padding:1px 7px;border-radius:6px;background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok)}
+nav{display:flex;gap:4px;margin:0 auto;overflow-x:auto}
+nav a{font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);padding:16px 10px 14px;border-bottom:2px solid transparent;text-decoration:none;cursor:pointer;white-space:nowrap}
+nav a.on{color:var(--fg);border-bottom-color:var(--acc)}
+.ic{background:none;border:0;color:var(--mut);padding:6px;border-radius:8px;cursor:pointer;margin:0}
+.ic:hover{color:var(--fg);background:var(--tile)}
+main{max-width:1240px;margin:0 auto;padding:22px 20px 48px}
+h1{font-size:22px;margin:0 0 2px}
 .sub{color:var(--mut);font-size:13px;margin-bottom:18px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
-.card h2{font-size:15px;margin:0 0 10px}
-.grid{display:grid;grid-template-columns:150px 1fr;gap:6px 12px;font-size:14px}
-.grid div:nth-child(odd){color:var(--mut)}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}
+/* раскладка: список слева, подробности справа */
+.split{display:grid;grid-template-columns:290px 1fr;gap:16px;align-items:start}
+.lbl{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin:4px 0 10px}
+.item{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin-bottom:10px;cursor:pointer;transition:border-color .15s}
+.item:hover{border-color:color-mix(in srgb,var(--acc) 45%,var(--line))}
+.item.on{background:var(--sel);border-color:var(--acc)}
+.item .t{display:flex;align-items:center;gap:8px;font-weight:600}
+.item .s{color:var(--mut);font-size:12px;margin:2px 0 0 15px}
+.tag{font-size:11px;font-weight:600;padding:1px 7px;border-radius:6px;border:1px solid color-mix(in srgb,var(--acc) 40%,transparent);background:color-mix(in srgb,var(--acc) 12%,transparent);color:var(--acc);margin-left:auto;white-space:nowrap}
+.tag.v{border-color:color-mix(in srgb,#8b5cf6 40%,transparent);background:color-mix(in srgb,#8b5cf6 12%,transparent);color:#8b5cf6}
+.tag.x{border-color:color-mix(in srgb,var(--warn) 40%,transparent);background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn)}
+.tag.n{border-color:var(--line);background:var(--tile);color:var(--mut)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin-bottom:16px}
+.card h2{font-size:17px;margin:0;display:flex;align-items:center;gap:8px}
+.card h3{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin:22px 0 10px}
+.ph{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.ph .acts{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap}
+/* плитки */
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);background:var(--tile);border:1px solid var(--tile-line);border-radius:12px;overflow:hidden}
+.tiles>div{padding:12px 14px;border-left:1px solid var(--tile-line);min-width:0}
+.tiles>div:first-child{border-left:0}
+.tiles b{display:block;font-size:17px;color:var(--acc);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tiles b.ok{color:var(--ok)}.tiles b.bad{color:var(--bad)}.tiles b.warn{color:var(--warn)}
+.tiles span{display:block;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin-top:2px}
+.tiles i{display:block;font-style:normal;font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grid{display:grid;grid-template-columns:170px 1fr;gap:7px 14px;font-size:14px}
+.grid>div:nth-child(odd){color:var(--mut)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle;background:var(--mut)}
 .g{background:var(--ok)}.r{background:var(--bad)}.y{background:var(--warn)}
-textarea,input{width:100%;font:13px ui-monospace,Menlo,Consolas,monospace;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+textarea,input{width:100%;font:13px var(--mono);padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--fg)}
 textarea{min-height:70px;resize:vertical}
-input.pw{-webkit-text-security:disc}
-button{font:inherit;font-size:14px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer;margin:8px 6px 0 0}
-button.p{background:var(--acc);border-color:var(--acc);color:#fff}
-button:disabled{opacity:.55;cursor:wait}
-.msg{margin-top:10px;font-size:14px;padding:8px 10px;border-radius:8px;display:none}
-.msg.ok{display:block;background:color-mix(in srgb,var(--ok) 14%,transparent)}
-.msg.err{display:block;background:color-mix(in srgb,var(--bad) 14%,transparent)}
+input.pw,textarea.pw{-webkit-text-security:disc}
+button{font:inherit;font-size:13px;font-weight:600;padding:8px 14px;border-radius:9px;border:1px solid transparent;background:none;color:var(--fg);cursor:pointer;margin:8px 4px 0 0}
+button:hover{background:var(--tile)}
+button.p{background:var(--acc);color:var(--acc-fg)}
+button.p:hover{filter:brightness(1.07)}
+button.o{border-color:var(--line)}
+button.d{color:var(--bad)}
+.ph button{margin:0}
+button:disabled{opacity:.5;cursor:wait}
+.msg{margin-top:12px;font-size:13px;padding:9px 12px;border-radius:9px;display:none}
+.msg.ok{display:block;background:color-mix(in srgb,var(--ok) 13%,transparent)}
+.msg.err{display:block;background:color-mix(in srgb,var(--bad) 13%,transparent)}
 .msg.wait{display:block;background:color-mix(in srgb,var(--acc) 12%,transparent)}
 @keyframes spin{to{transform:rotate(360deg)}}
-.prog{margin-top:10px;font-size:14px;padding:10px;border-radius:8px;background:color-mix(in srgb,var(--acc) 12%,transparent)}
-.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:8px}
+.prog{margin-bottom:14px;font-size:13px;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:8px}
 .bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
-.spin{display:inline-block;width:14px;height:14px;margin-right:8px;vertical-align:-2px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:spin .8s linear infinite}
-.hint{color:var(--mut);font-size:13px;margin:6px 0 0}
-pre{font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all;max-height:320px;overflow:auto;margin:8px 0 0;background:var(--bg);padding:10px;border-radius:8px}
-.top{display:flex;justify-content:space-between;align-items:flex-start}
-#login{max-width:360px;margin:60px auto}
-#login label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
-details summary{cursor:pointer;color:var(--mut);font-size:14px}
-.chk{display:flex;gap:8px;align-items:flex-start;cursor:pointer;margin:6px 0}.chk input{width:auto;margin-top:3px}
-.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:color-mix(in srgb,var(--acc) 15%,transparent);margin-left:6px}
+.spin{display:inline-block;width:13px;height:13px;margin-right:8px;vertical-align:-2px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:spin .8s linear infinite}
+.hint{color:var(--mut);font-size:12.5px;margin:6px 0 0}
 .warn{color:var(--warn)}
-@media (max-width:520px){.grid{grid-template-columns:1fr}.grid div:nth-child(odd){margin-top:6px}}
+details>summary{cursor:pointer;list-style:none}
+details>summary::-webkit-details-marker{display:none}
+.sec{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
+.sec>summary{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.sec>summary::before,.log>summary .h::before{content:"›";display:inline-block;width:14px;transition:transform .15s;font-size:15px}
+.sec[open]>summary::before,.log[open]>summary .h::before{transform:rotate(90deg)}
+/* журнал */
+.log{margin-top:18px}
+.log>summary{display:flex;align-items:center;gap:10px;font-size:11px;color:var(--mut)}
+.log>summary .h{font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--fg)}
+.log>summary .m{margin-left:auto;font-family:var(--mono)}
+.log>summary button{margin:0;padding:3px 8px;font-size:12px;color:var(--mut)}
+.log pre{font:12px/1.5 var(--mono);white-space:pre-wrap;word-break:break-all;max-height:380px;overflow:auto;margin:10px 0 0;background:var(--tile);padding:12px;border-radius:10px;min-height:34px}
+.log pre .e{color:var(--bad)}.log pre .w{color:var(--warn)}
+.chk{display:flex;gap:10px;align-items:flex-start;cursor:pointer;margin:10px 0}.chk input{width:auto;margin-top:3px}
+.sw{position:relative;width:34px;height:20px;flex:0 0 34px;margin-top:1px}
+.sw input{opacity:0;width:0;height:0;position:absolute}
+.sw i{position:absolute;inset:0;border-radius:10px;background:var(--line);transition:.15s}
+.sw i::after{content:"";position:absolute;width:16px;height:16px;left:2px;top:2px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.sw input:checked+i{background:var(--acc)}
+.sw input:checked+i::after{left:16px}
+.sw input:disabled+i{opacity:.5}
+#login{max-width:380px;margin:70px auto}
+#login label{display:block;font-size:12px;color:var(--mut);margin:12px 0 4px}
+.empty{color:var(--mut);padding:30px 0;text-align:center}
+@media (max-width:900px){.split{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}.tiles>div:nth-child(3){border-left:0}.tiles>div:nth-child(n+3){border-top:1px solid var(--tile-line)}}
+@media (max-width:560px){.hd{gap:8px;padding:0 10px}.logo span.n{display:none}.grid{grid-template-columns:1fr}.grid>div:nth-child(odd){margin-top:6px}main{padding:16px 12px 40px}.card{padding:16px}}
 </style>
 </head>
 <body>
+<header id="hdr" hidden>
+  <div class="hd">
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg><span class="n">RNKeenPanel</span> <span class="chip" id="ver"></span></div>
+    <nav>
+      <a data-v="ch" class="on">Каналы</a>
+      <a data-v="wd">Сторожа</a>
+      <a data-v="sub">Подписка</a>
+      <a data-v="set">Настройки</a>
+    </nav>
+    <button class="ic" id="theme" title="Тема"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg></button>
+    <button class="ic" id="out" title="Выйти"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg></button>
+  </div>
+</header>
 <main>
 <section id="login" class="card" hidden>
   <h1>RNKeenPanel</h1>
@@ -59,100 +132,175 @@ details summary{cursor:pointer;color:var(--mut);font-size:14px}
 </section>
 
 <section id="app" hidden>
-  <div class="top">
-    <div><h1>RNKeenPanel <span class="badge" id="ver"></span></h1><div class="sub">Резервные каналы на роутере. MasterDNS — через DNS, работает при белых списках, скорость низкая</div></div>
-    <button id="out">Выйти</button>
-  </div>
+  <div id="pg" class="prog" hidden role="status"><span class="spin" id="pgs"></span><span id="pgt"></span><div class="bar" id="pgb"><i id="pgi"></i></div></div>
+  <div id="um" class="msg" style="margin:0 0 14px"></div>
 
-  <div class="card">
-    <h2>Подписка</h2>
-    <div class="grid" id="dv"></div>
-    <div id="dv-pair">
-      <input id="pcode" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="12" style="max-width:220px;margin-top:10px;text-transform:uppercase">
-      <p class="hint">Личный кабинет → подписка → «Роутер с RNKeenPanel» → «Привязать роутер». Код действует 10 минут. После привязки панель сама берёт настройки с сайта.</p>
-      <button class="p" id="b-pair">Привязать</button>
+  <!-- ================= Каналы ================= -->
+  <div data-view="ch">
+    <h1>Каналы</h1>
+    <div class="sub">Резервные выходы роутера: MasterDNS через DNS (работает при белых списках, медленно), FreeTurn и qwdtt через звонки VK, XKeen</div>
+    <div class="split">
+      <div>
+        <div class="lbl">Каналы роутера</div>
+        <div id="chl"></div>
+      </div>
+      <div>
+        <!-- MasterDNS -->
+        <div class="card" data-ch="masterdns">
+          <div class="ph"><h2>MasterDNS <span class="tag">DNS</span></h2>
+            <div class="acts">
+              <button class="p" id="b-start">Запустить</button>
+              <button class="o" id="b-stop">Остановить</button>
+              <button id="b-restart">Перезапустить</button>
+              <button id="b-test">Проверить выход</button>
+            </div>
+          </div>
+          <div class="tiles" id="md-t"></div>
+          <div id="am" class="msg"></div>
+          <h3>Подробности</h3>
+          <div class="grid" id="st"></div>
+
+          <details class="sec" open>
+            <summary>Соединение для политик</summary>
+            <div class="grid" id="px" style="margin-top:12px"></div>
+            <button class="p" id="b-pxc">Создать Proxy-соединение</button>
+            <button class="d" id="b-pxd" hidden>Удалить</button>
+            <label class="chk"><span class="sw"><input type="checkbox" id="wd"><i></i></span><span>Следить за каналом<br><span class="hint">Keenetic считает Proxy-соединение рабочим, даже когда туннель мёртв, и политика не переходит на следующий канал. Панель проверяет выход через туннель: после 3 неудач подряд выключает соединение, после 2 удачных — включает.</span></span></label>
+            <div class="chk" style="align-items:center;cursor:default">Проверять каждые <input type="number" id="wdi" min="15" max="3600" step="5" style="width:90px"> с <button class="o" id="b-wdi" style="margin:0">Сохранить</button></div>
+            <p class="hint">От 15 до 3600. Добавьте соединение в политику: веб-интерфейс роутера → «Приоритеты подключений», последним — канал медленный.</p>
+            <div id="pm" class="msg"></div>
+          </details>
+
+          <details class="sec">
+            <summary>Ссылка MasterDNS вручную</summary>
+            <textarea id="link" class="pw" placeholder="masterdns://v1/..." autocomplete="off" spellcheck="false" style="margin-top:12px"></textarea>
+            <p class="hint">Запасной путь, если роутер не привязан к подписке. Ссылка из личного кабинета целиком: домен, шифрование и ключ. Сохранённый ключ здесь не показывается. У привязанного роутера ручная ссылка отключает обновление MasterDNS с сайта — вернуть можно на вкладке «Подписка».</p>
+            <button class="p" id="b-link">Сохранить и подключить</button>
+            <div id="lkm" class="msg"></div>
+          </details>
+
+          <details class="sec">
+            <summary>Заменить только ключ</summary>
+            <input id="key" type="password" placeholder="ключ (для ChaCha20 — 32 символа)" autocomplete="off" spellcheck="false" style="margin-top:12px">
+            <button class="p" id="b-key">Сохранить ключ</button>
+            <div id="km" class="msg"></div>
+          </details>
+
+          <details class="sec">
+            <summary>DNS-резолверы</summary>
+            <textarea id="res" spellcheck="false" style="margin-top:12px"></textarea>
+            <p class="hint">По одному в строке, IP или IP:порт. При белых списках обычно проходят Яндекс DNS (77.88.8.8, 77.88.8.1) или DNS оператора.</p>
+            <button class="p" id="b-res">Сохранить</button>
+            <button class="o" id="b-yandex">Яндекс DNS</button>
+            <label class="chk"><span class="sw"><input type="checkbox" id="burst"><i></i></span><span>Проверка резолверов пачкой<br><span class="hint">После проверки MTU клиент шлёт каждому резолверу пачку запросов и отбраковывает те, что теряют больше 20%. На LTE она иногда отбраковывает все резолверы, хотя туннель бы работал, — тогда выключите. Настройка сохраняется и при обновлении ссылки с сайта.</span></span></label>
+            <div id="rm" class="msg"></div>
+          </details>
+
+          <details class="log" data-src="masterdns"><summary><span class="h">Журнал</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>
+        </div>
+
+        <!-- FreeTurn / qwdtt -->
+        <div class="card" data-ch="freeturn" hidden>
+          <div class="ph"><h2>FreeTurn <span class="tag v">VK · TURN</span></h2>
+            <div class="acts"><button class="p" id="b-ft">Установить FreeTurn</button><button class="d" id="b-ftr" hidden>Удалить</button></div>
+          </div>
+          <div class="tiles" id="ft-t"></div>
+          <h3>Подписка</h3>
+          <div class="grid" id="ft-g"></div>
+          <p class="hint">Клиент берётся из релизов автора (hackdiaz-dev/free-turn-proxy) или с зеркала подписки, с проверкой контрольной суммы. Версия должна подходить к серверу, поэтому автообновления у клиента нет. Подключение через Keenetic появится в следующей версии панели.</p>
+          <div id="ftm" class="msg"></div>
+          <details class="log" data-src="freeturn"><summary><span class="h">Журнал</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>
+        </div>
+
+        <div class="card" data-ch="qwdtt" hidden>
+          <div class="ph"><h2>qwdtt <span class="tag v">VK · WG</span></h2>
+            <div class="acts"><button class="p" id="b-qw">Установить qwdtt</button><button class="d" id="b-qwr" hidden>Удалить</button></div>
+          </div>
+          <div class="tiles" id="qw-t"></div>
+          <h3>Подписка</h3>
+          <div class="grid" id="qw-g"></div>
+          <p class="hint">Наша сборка клиента из исходников SpaceNeuroX/proxy-turn-vk-android (GPL-3.0), выкладывается в релизах панели. Подключение через Keenetic появится в следующей версии панели.</p>
+          <div id="qwm" class="msg"></div>
+          <details class="log" data-src="qwdtt"><summary><span class="h">Журнал</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>
+        </div>
+
+        <!-- XKeen -->
+        <div class="card" data-ch="xkeen" hidden>
+          <div class="ph"><h2>XKeen <span class="tag x">XRAY</span></h2>
+            <div class="acts">
+              <button class="p" id="b-xki" hidden>Установить XKeen</button>
+              <button class="p" id="b-xku" hidden>Обновить</button>
+              <button class="p" id="b-xkstart" hidden>Запустить</button>
+              <button class="o" id="b-xkstop" hidden>Остановить</button>
+              <button id="b-xkre" hidden>Перезапустить</button>
+              <button id="b-xks">Замерить скорость</button>
+            </div>
+          </div>
+          <div class="tiles" id="xk-t"></div>
+          <div id="xkm" class="msg"></div>
+          <h3>Подробности</h3>
+          <div class="grid" id="xk"></div>
+          <p class="hint">Замер только по кнопке: загрузка до 5 МБ (не дольше 10 с) и отдача 1 МБ — сначала через XKeen, потом напрямую. На LTE это расходует трафик. Установка, обновление, запуск и перезапуск — штатными командами XKeen; ход виден в «Журнале команды». Перед обновлением сохраняется копия для отката, строки сторожей в cron сохраняются.</p>
+          <details class="log" id="xkjob" data-src="xkeenjob" hidden><summary><span class="h">Журнал команды</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>
+          <details class="log" data-src="xkeen"><summary><span class="h">Журнал</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>
+        </div>
+      </div>
     </div>
-    <button id="b-dref" hidden>Обновить с сайта</button>
-    <button id="b-dsite" hidden>Брать MasterDNS с сайта</button>
-    <button id="b-dun" hidden>Отвязать</button>
-    <div id="dm" class="msg"></div>
   </div>
 
-  <div class="card">
-    <h2>MasterDNS</h2>
-    <div class="grid" id="st"><div>Загрузка…</div><div></div></div>
-    <button class="p" id="b-start">Запустить</button>
-    <button id="b-stop">Остановить</button>
-    <button id="b-restart">Перезапустить</button>
-    <button id="b-test">Проверить выход и скорость</button>
-    <div id="am" class="msg"></div>
+  <!-- ================= Сторожа ================= -->
+  <div data-view="wd" hidden>
+    <h1>Сторожа</h1>
+    <div class="sub">Скрипты, которые по расписанию (cron) проверяют каналы и чинят их. Панель только показывает их состояние</div>
+    <div class="split">
+      <div>
+        <div class="lbl">Сторожа роутера</div>
+        <div id="wdl"></div>
+      </div>
+      <div class="card" id="wdc"><div class="empty">Сторожей на роутере нет</div></div>
+    </div>
   </div>
 
-  <div class="card">
-    <h2>Компоненты</h2>
-    <div class="grid" id="cmp"></div>
-    <button class="p" id="b-inst">Установить MasterDNS</button>
-    <button id="b-ft">Установить FreeTurn</button>
-    <button id="b-qw">Установить qwdtt</button>
-    <button id="b-panel" hidden>Обновить панель</button>
-    <button id="b-chk">Проверить обновления</button>
-    <label class="chk"><input type="checkbox" id="autoupd"> <span>Автообновление (раз в сутки)<br><span class="hint warn">Версия клиента должна подходить к серверу. Если сервер не обновлялся, новый клиент может не подключиться — тогда выключите и нажмите «Установить» после обновления сервера.</span></span></label>
-    <div id="pg" class="prog" hidden role="status"><span class="spin" id="pgs"></span><span id="pgt"></span><div class="bar" id="pgb"><i id="pgi"></i></div></div>
-    <div id="um" class="msg"></div>
+  <!-- ================= Подписка ================= -->
+  <div data-view="sub" hidden>
+    <h1>Подписка</h1>
+    <div class="sub">Привязка роутера к подписке: настройки каналов и обновления приходят с сайта</div>
+    <div class="card" style="max-width:860px">
+      <div class="tiles" id="dv-t"></div>
+      <h3>Подробности</h3>
+      <div class="grid" id="dv"></div>
+      <div id="dv-pair">
+        <h3>Привязать роутер</h3>
+        <input id="pcode" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="12" style="max-width:220px;text-transform:uppercase">
+        <p class="hint">Личный кабинет → подписка → «Роутер с RNKeenPanel» → «Привязать роутер». Код действует 10 минут.</p>
+        <button class="p" id="b-pair">Привязать</button>
+      </div>
+      <button class="p" id="b-dref" hidden>Обновить с сайта</button>
+      <button class="o" id="b-dsite" hidden>Брать MasterDNS с сайта</button>
+      <button class="d" id="b-dun" hidden>Отвязать</button>
+      <div id="dm" class="msg"></div>
+    </div>
   </div>
 
-  <div class="card">
-    <h2>Ссылка MasterDNS вручную</h2>
-    <textarea id="link" class="pw" placeholder="masterdns://v1/..." autocomplete="off" spellcheck="false"></textarea>
-    <p class="hint">Запасной путь, если роутер не привязан к подписке. Вставьте ссылку из личного кабинета целиком: в ней домен, шифрование и ключ. Сохранённый ключ здесь никогда не показывается. Если роутер привязан, ручная ссылка отключает обновление MasterDNS с сайта — вернуть можно кнопкой «Брать MasterDNS с сайта».</p>
-    <button class="p" id="b-link">Сохранить и подключить</button>
-    <div id="lkm" class="msg"></div>
-  </div>
-
-  <div class="card">
-    <h2>Соединение для политик</h2>
-    <div class="grid" id="px"></div>
-    <button class="p" id="b-pxc">Создать Proxy-соединение</button>
-    <button id="b-pxd" hidden>Удалить</button>
-    <label class="chk"><input type="checkbox" id="wd"> <span>Следить за каналом<br><span class="hint">Keenetic считает Proxy-соединение рабочим, даже когда туннель мёртв, и политика не переходит на следующий канал. Панель периодически проверяет выход через туннель: после 3 неудач подряд выключает соединение, после 2 удачных — включает.</span></span></label>
-    <label class="chk" style="align-items:center">Проверять каждые <input type="number" id="wdi" min="15" max="3600" step="5" style="width:90px"> секунд <button id="b-wdi" style="margin:0">Сохранить</button></label>
-    <p class="hint">От 15 до 3600. Реже — меньше нагрузки и трафика через DNS; канал считается мёртвым через 3 интервала.</p>
-    <p class="hint">После создания добавьте соединение в нужную политику: веб-интерфейс роутера → «Приоритеты подключений». Ставьте последним — канал медленный.</p>
-    <div id="pm" class="msg"></div>
-  </div>
-
-  <div class="card">
-    <details>
-      <summary>Заменить только ключ</summary>
-      <input id="key" type="password" placeholder="ключ (для ChaCha20 — 32 символа)" autocomplete="off" spellcheck="false" style="margin-top:10px">
-      <button class="p" id="b-key">Сохранить ключ</button>
-      <div id="km" class="msg"></div>
-    </details>
-  </div>
-
-  <div class="card">
-    <details>
-      <summary>DNS-резолверы</summary>
-      <textarea id="res" spellcheck="false" style="margin-top:10px"></textarea>
-      <p class="hint">По одному в строке, IP или IP:порт. При белых списках обычно проходят Яндекс DNS (77.88.8.8, 77.88.8.1) или DNS оператора.</p>
-      <button class="p" id="b-res">Сохранить</button>
-      <button id="b-yandex">Яндекс DNS</button>
-      <label class="chk"><input type="checkbox" id="burst"> <span>Проверка резолверов пачкой<br><span class="hint">После проверки MTU клиент шлёт каждому резолверу пачку запросов и отбраковывает те, что теряют больше 20%. На LTE и мобильных сетях она иногда отбраковывает все резолверы, хотя туннель бы работал, — тогда выключите. Настройка сохраняется и при обновлении ссылки с сайта.</span></span></label>
-      <div id="rm" class="msg"></div>
-    </details>
-  </div>
-
-  <div class="card">
-    <h2>Настройки панели</h2>
-    <label class="chk"><input type="checkbox" id="reqlogin"> <span>Требовать логин и пароль при входе<br><span class="hint">Если выключить — панель открывается без пароля любому устройству домашней сети. Из интернета она недоступна в любом случае.</span></span></label>
-    <div id="sm" class="msg"></div>
-  </div>
-
-  <div class="card">
-    <details id="logd">
-      <summary>Журнал</summary>
-      <pre id="log"></pre>
-    </details>
+  <!-- ================= Настройки ================= -->
+  <div data-view="set" hidden>
+    <h1>Настройки</h1>
+    <div class="sub">Компоненты, обновления и вход в панель</div>
+    <div class="card" style="max-width:860px">
+      <div class="ph"><h2>Компоненты</h2>
+        <div class="acts"><button class="o" id="b-chk">Проверить обновления</button></div>
+      </div>
+      <div class="grid" id="cmp"></div>
+      <button class="p" id="b-inst">Установить MasterDNS</button>
+      <button class="p" id="b-panel" hidden>Обновить панель</button>
+      <label class="chk"><span class="sw"><input type="checkbox" id="autoupd"><i></i></span><span>Автообновление MasterDNS и панели (раз в сутки)<br><span class="hint warn">Версия клиента должна подходить к серверу. Если сервер не обновлялся, новый клиент может не подключиться — тогда выключите и нажмите «Установить» после обновления сервера.</span></span></label>
+    </div>
+    <div class="card" style="max-width:860px">
+      <h2>Вход</h2>
+      <label class="chk"><span class="sw"><input type="checkbox" id="reqlogin"><i></i></span><span>Требовать логин и пароль роутера<br><span class="hint">Если выключить — панель открывается без пароля любому устройству домашней сети. Из интернета она недоступна в любом случае.</span></span></label>
+      <div id="sm" class="msg"></div>
+      <details class="log" data-src="panel"><summary><span class="h">Журнал панели</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>
+    </div>
   </div>
 </section>
 </main>
@@ -168,7 +316,7 @@ async function api(path,body){
   return j;
 }
 function msg(el,cls,t){el.className='msg '+cls;el.textContent=t}
-function show(on){$('app').hidden=!on;$('login').hidden=on;if(on)refresh()}
+function show(on){$('app').hidden=!on;$('hdr').hidden=!on;$('login').hidden=on;if(on)refresh()}
 let busy=false;
 async function act(el,fn,wait){
   if(busy)return;busy=true;
@@ -181,41 +329,102 @@ async function act(el,fn,wait){
 const row=(k,v)=>`<div>${k}</div><div>${v}</div>`;
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const dot=c=>`<span class="dot ${c}"></span>`;
+const tile=(v,label,cls,sub)=>`<div><b class="${cls||''}" title="${esc(v)}">${esc(v)}</b><span>${label}</span>${sub!==undefined?'<i>'+esc(sub)+'</i>':''}</div>`;
 const meth={'0':'нет','1':'XOR','2':'ChaCha20','3':'AES-128-GCM','4':'AES-192-GCM','5':'AES-256-GCM'};
 async function setOpt(el,o){try{const j=await api('/api/settings',o);msg(el,'ok',j.message)}catch(e){msg(el,'err',e.message)}refresh()}
+
+/* ---------- вкладки и выбор ---------- */
+let view=localStorage.getItem('rn-view')||'ch', ch=localStorage.getItem('rn-ch')||'masterdns', wdSel=localStorage.getItem('rn-wd')||'';
+function setView(v){view=v;localStorage.setItem('rn-view',v);
+  document.querySelectorAll('details.log').forEach(d=>d._stick=true);
+  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
+  document.querySelectorAll('[data-view]').forEach(d=>d.hidden=d.dataset.view!==v);
+  loadLogs();
+}
+document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>setView(a.dataset.v));
+function setCh(c){ch=c;localStorage.setItem('rn-ch',c);
+  document.querySelectorAll('[data-ch]').forEach(d=>d.hidden=d.dataset.ch!==c);
+  document.querySelectorAll('#chl .item').forEach(d=>d.classList.toggle('on',d.dataset.k===c));
+  loadLogs();
+}
+/* тема: авто → светлая → тёмная */
+function applyTheme(){const t=localStorage.getItem('rn-theme')||'';if(t)document.documentElement.dataset.theme=t;else delete document.documentElement.dataset.theme;$('theme').title='Тема: '+({'':'как в системе',light:'светлая',dark:'тёмная'})[t]}
+$('theme').onclick=()=>{const n={'':'light',light:'dark',dark:''};localStorage.setItem('rn-theme',n[localStorage.getItem('rn-theme')||'']);applyTheme()};
+applyTheme();
+
+/* ---------- журналы ---------- */
+async function loadLog(d){
+  const src=d.dataset.src;
+  try{
+    const l=await api('/api/log?src='+encodeURIComponent(src)),lines=l.lines||[];
+    const pre=d.querySelector('pre');
+    pre.innerHTML=lines.length?lines.map(x=>{const e=esc(x);return /\[ERROR\]|ERROR|Rejected|ошибк/i.test(x)?'<span class="e">'+e+'</span>':/WARN|\[Warning\]/i.test(x)?'<span class="w">'+e+'</span>':e}).join('\n'):'<span style="color:var(--mut)">'+(l.updated?'журнал пуст':'журнала пока нет')+'</span>';
+    if(d._stick!==false)requestAnimationFrame(()=>pre.scrollTop=pre.scrollHeight); // держимся конца, пока пользователь не прокрутил вверх
+    d.querySelector('.m').textContent=(l.updated?l.updated+' · ':'')+'строк: '+lines.length;
+    d._text=lines.join('\n');
+  }catch(e){d.querySelector('pre').textContent=e.message}
+}
+function loadLogs(){document.querySelectorAll('details.log[open]').forEach(d=>{if(d.offsetParent!==null)loadLog(d)})}
+function bindLog(d){
+  d.addEventListener('toggle',()=>{if(d.open){d._stick=true;loadLog(d)}});
+  const pre=d.querySelector('pre');pre.addEventListener('scroll',()=>{d._stick=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-8});
+  d.querySelector('.cp').onclick=async e=>{e.preventDefault();e.stopPropagation();
+    const t=d._text||'';let ok=false;
+    try{await navigator.clipboard.writeText(t);ok=true}catch(_){const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{ok=document.execCommand('copy')}catch(__){}ta.remove()}
+    e.target.textContent=ok?'Скопировано':'Не удалось';setTimeout(()=>e.target.textContent='Копировать',1500)};
+}
+document.querySelectorAll('details.log').forEach(bindLog);
+
+/* ---------- состояние ---------- */
+const sd={ok:'g',warn:'y',bad:'r',off:''};
+function item(k,title,tagHtml,state,sub){return `<div class="item${k===ch?' on':''}" data-k="${k}"><div class="t">${dot(state)}${esc(title)}${tagHtml}</div><div class="s">${esc(sub)}</div></div>`}
+function clientTiles(x,site){x=x||{};
+  return tile(x.installed?(x.running?'Работает':'Не запущен'):'Не установлен','Состояние',x.installed?(x.running?'ok':'warn'):'bad')+
+    tile(x.installed||'—','Версия','',x.installed&&x.latest===x.installed?'последняя':'')+
+    tile(x.latest||'—','Доступна',x.new?'warn':'',x.blocked||'')+
+    tile(site&&site.enabled?'Включён':(site&&site.quotaBlocked?'Квота':'Выключен'),'На сайте',site&&site.enabled?'ok':'');
+}
+function clientBtns(id,rid,name,x){x=x||{};const b=$(id);
+  b.hidden=!!x.installed&&!x.new;
+  b.textContent=x.installed?'Обновить до '+(x.latest||''):'Установить'+(x.latest?' '+x.latest:'');
+  b.disabled=busy||(!x.installed&&!x.latest)||!!(x.blocked&&!x.installed);
+  $(rid).hidden=!x.installed||x.running;
+}
+let last={};
 async function refresh(){
   let s;try{s=await api('/api/status')}catch(e){return}
-  const up=s.up;
+  last=s;
+  const up=s.up,u=s.updates||{},cl=s.clients||{},d=s.device||{},xk=s.xkeen||{};
+  /* список каналов */
+  const mdState=!s.binary?'r':s.running?(up?'g':'y'):'r';
+  const mdSub=!s.binary?'не установлен':s.running?(up?'работает'+(s.valid?' · '+s.valid:''):'подключается'):'остановлен';
+  const cs=(x)=>{x=x||{};return [x.installed?(x.running?'g':'y'):'',x.installed?(x.running?'работает':'установлен, не запущен'):'не установлен']};
+  const [fs,fsub]=cs(cl.freeturn),[qs,qsub]=cs(cl.qwdtt);
+  let l=item('masterdns','MasterDNS','<span class="tag">DNS</span>',mdState,mdSub)+
+    item('freeturn','FreeTurn','<span class="tag v">VK · TURN</span>',fs,fsub)+
+    item('qwdtt','qwdtt','<span class="tag v">VK · WG</span>',qs,qsub);
+  const xj=s.xkeenJob||{};
+  l+=item('xkeen','XKeen','<span class="tag x">XRAY</span>',xj.running?'y':!xk.installed?'':xk.running?'g':'r',xj.running?'выполняется: '+({install:'установка',update:'обновление',start:'запуск',stop:'остановка',restart:'перезапуск'})[xj.action]:!xk.installed?'не установлен':(xk.running?'работает':'ядро не запущено')+(xk.outbound?' · '+xk.outbound.tag:''));
+  $('chl').innerHTML=l;
+  document.querySelectorAll('#chl .item').forEach(e=>e.onclick=()=>setCh(e.dataset.k));
+  document.querySelectorAll('[data-ch]').forEach(e=>e.hidden=e.dataset.ch!==ch);
+
+  /* MasterDNS */
+  $('md-t').innerHTML=tile(!s.binary?'Не установлен':s.running?(up?'Работает':'Подключается'):'Остановлен','Состояние',!s.binary?'bad':s.running?(up?'ok':'warn'):'bad',s.domain||'')+
+    tile(s.valid||'—','Резолверов','',(s.resolvers||[]).length+' в списке')+
+    tile(s.mtu?s.mtu.replace(/Upload MTU:\s*/,'↑').replace(/\s*\|\s*Download MTU:\s*/,' ↓'):'—','MTU','', 'отдача / приём')+
+    tile(s.socksAddr||'—','Локальный порт',s.socks?'':'warn',s.socks?'SOCKS5 слушает':'не слушает');
   let h='';
-  h+=row('Туннель', s.binary?(s.running?(up?dot('g')+'работает':dot('y')+'запущен, подключается'):dot('r')+'остановлен'):dot('r')+'MasterDNS не установлен');
-  h+=row('Настройки', s.configured?esc(s.domain)+' · '+(meth[s.method]||esc(s.method)):dot('r')+'нет — вставьте ссылку');
+  h+=row('Настройки', s.configured?esc(s.domain)+' · '+(meth[s.method]||esc(s.method)):dot('r')+'нет — вставьте ссылку или привяжите роутер');
   h+=row('Ключ', s.keySet?'задан ('+s.keyLen+' симв.)':dot('r')+'не задан');
   h+=row('Резолверы', esc((s.resolvers||[]).join(', '))||'—');
-  if(s.valid)h+=row('Рабочих', esc(s.valid)+(s.mtu?' · '+esc(s.mtu):''));
-  h+=row('SOCKS5', esc(s.socksAddr)+(s.socks?' · слушает':' · не слушает'));
+  h+=row('Бинарник', s.binary?esc(s.binary)+(u.masterdnsNew?' <span class="warn">· доступна '+esc(u.masterdns)+'</span>':''):dot('r')+'не установлен — вкладка «Настройки»');
   h+=row('Автозапуск', s.autostart?'включён':'выключен');
   if(s.rssMB!==undefined)h+=row('Память', s.rssMB+' МБ');
+  if(d.paired)h+=row('Источник', d.masterdns&&d.masterdns.manual?'<span class="warn">вручную — с сайта не обновляется</span>':'сайт подписки');
   if(s.errors&&s.errors.length&&!up)h+=row('Ошибки', '<span style="color:var(--bad)">'+s.errors.map(esc).join('<br>')+'</span>');
   $('st').innerHTML=h;
   $('b-start').hidden=s.running; $('b-stop').hidden=!s.running; $('b-restart').hidden=!s.running; $('b-test').hidden=!s.running;
-
-  const u=s.updates||{};
-  let c='';
-  c+=row('MasterDNS', s.binary?dot('g')+'бинарник установлен · '+esc(s.binary)+(u.masterdnsNew?' <span class="warn">· доступна '+esc(u.masterdns)+'</span>':(u.masterdns?' · последняя':'')):dot('r')+'не установлен');
-  const cl=s.clients||{};
-  const crow=(name,x)=>{x=x||{};return row(name, x.installed?dot(x.running?'g':'y')+'установлен · '+esc(x.installed)+(x.running?' · работает':'')+(x.new?' <span class="warn">· доступна '+esc(x.latest)+'</span>':(x.latest&&x.latest===x.installed?' · последняя':''))+(x.blocked?' <span class="warn">· '+esc(x.blocked)+'</span>':''):dot('r')+'не установлен'+(x.latest?' · доступна '+esc(x.latest):(name==='qwdtt'?' · сборка появится в релизе панели':'')))};
-  c+=crow('FreeTurn',cl.freeturn);
-  c+=crow('qwdtt',cl.qwdtt);
-  c+=row('Панель', esc(s.panel)+(u.panelNew?' <span class="warn">· доступна '+esc(u.panel)+'</span>':''));
-  c+=row('Архитектура', esc(s.arch));
-  if(u.checked)c+=row('Проверено', esc(u.checked)+(u.error?' · <span style="color:var(--bad)">'+esc(u.error)+'</span>':''));
-  $('cmp').innerHTML=c;
-  $('b-inst').hidden=!!s.binary&&!u.masterdnsNew;
-  $('b-inst').textContent=s.binary?'Обновить MasterDNS до '+(u.masterdns||''):'Установить MasterDNS';
-  $('b-panel').hidden=!u.panelNew;
-  const cb=(id,name,x)=>{x=x||{};const b=$(id);b.hidden=!!x.installed&&!x.new;b.textContent=x.installed?'Обновить '+name+' до '+(x.latest||''):'Установить '+name+(x.latest?' '+x.latest:'');b.disabled=busy||(!x.installed&&!x.latest&&name==='qwdtt')||!!(x.blocked&&!x.installed)};
-  cb('b-ft','FreeTurn',cl.freeturn); cb('b-qw','qwdtt',cl.qwdtt);
-
   const p=s.proxy||{},w=s.watch||{};
   let x='';
   if(p.name){
@@ -227,19 +436,86 @@ async function refresh(){
   $('px').innerHTML=x;
   $('b-pxc').hidden=!!p.name; $('b-pxd').hidden=!p.name;
 
-  const d=s.device||{};
+  /* FreeTurn / qwdtt */
+  const f=d.freeturn,q=d.qwdtt;
+  $('ft-t').innerHTML=clientTiles(cl.freeturn,f);
+  $('qw-t').innerHTML=clientTiles(cl.qwdtt,q);
+  let fg='';
+  if(!d.paired)fg=row('Сайт','роутер не привязан — вкладка «Подписка»');
+  else if(f){fg+=row('Локации',(f.locations||[]).map(l=>dot(l.online?'g':'r')+esc(l.name||l.code)).join(' &nbsp; ')||'—');fg+=row('Ссылки VK',(f.vkLinks||0)+' · WorkSpace: '+(f.workspaceLinks||0));}
+  $('ft-g').innerHTML=fg||row('Сайт','нет данных');
+  let qg='';
+  if(!d.paired)qg=row('Сайт','роутер не привязан — вкладка «Подписка»');
+  else if(q){qg+=row('Нода',q.lockedNode?esc(q.lockedNode):'не закреплена');qg+=row('Ноды',(q.nodes||[]).map(n=>dot(n.blocked?'r':'g')+esc(n.name||n.code)).join(' &nbsp; ')||'—');}
+  $('qw-g').innerHTML=qg||row('Сайт','нет данных');
+  clientBtns('b-ft','b-ftr','FreeTurn',cl.freeturn); clientBtns('b-qw','b-qwr','qwdtt',cl.qwdtt);
+
+  /* XKeen */
+  const nv=x=>String(x||'').replace(/^v/,'');
+  const xkTarget=xk.pinned||xk.latest;
+  $('b-xki').hidden=!!xk.installed;
+  $('b-xku').hidden=!(xk.installed&&xkTarget&&nv(xkTarget)!==nv(xk.version));
+  $('b-xku').textContent='Обновить до '+nv(xkTarget);
+  $('b-xkstart').hidden=!xk.installed||xk.running;
+  $('b-xkstop').hidden=!xk.installed||!xk.running;
+  $('b-xkre').hidden=!xk.installed||!xk.running;
+  $('xkjob').hidden=!(xj.running||xj.done);
+  if(xj.running){$('xkjob').open=true;msg($('xkm'),'wait',({install:'Установка',update:'Обновление',start:'Запуск',stop:'Остановка',restart:'Перезапуск'})[xj.action]+' XKeen идёт с '+xj.started+'…');}
+  else if(xj.done&&xkWasRunning){msg($('xkm'),xj.ok?'ok':'err',xj.message||'');}
+  xkWasRunning=!!xj.running||xkWasRunning&&!xj.done;
+  document.querySelectorAll('[data-ch=xkeen] .acts button').forEach(b=>{if(xj.running)b.disabled=true});
+  if(!xk.installed){$('xk-t').innerHTML=tile('Не установлен','XKeen','bad')+tile(xk.pinned||xk.latest||'—','Будет установлена','',xk.pinned?'одобрена для парка':'')+tile(xk.corePinned||xk.coreLatest||'—','Ядро xray')+tile('—','Локальный порт');$('xk').innerHTML=row('Установка','штатная: xkeen -i auto, ядро xray, без задач cron (сторожа ставятся отдельно)');$('b-xks').hidden=true;}
+  if(xk.installed){
+    const o=xk.outbound;
+    $('xk-t').innerHTML=tile(xk.running?'Работает':'Не запущено','Ядро',xk.running?'ok':'bad',(xk.core||'')+' '+(xk.coreVersion||''))+
+      tile(xk.version||'—','XKeen')+
+      tile(o?o.tag:'—','Выход','',o?[o.address,o.network].filter(Boolean).join(' · '):'')+
+      tile(xk.socks||'—','Локальный порт',xk.socks?'':'warn','SOCKS5');
+    const avail=(cur,lat,pin)=>{let t=[];if(lat&&nv(lat)!==nv(cur))t.push('доступна '+esc(lat));if(pin)t.push((nv(pin)===nv(cur)?'одобрена эта':'одобрена для парка '+esc(pin)));return t.join(' · ')||(lat?'последняя':'версии ещё не проверены')};
+    let v='';
+    v+=row('XKeen',esc(xk.version||'—')+' · <span class="hint" style="margin:0">'+avail(xk.version,xk.latest,xk.pinned)+'</span>');
+    v+=row('Ядро xray',esc(xk.coreVersion||'—')+' · <span class="hint" style="margin:0">'+avail(xk.coreVersion,xk.coreLatest,xk.corePinned)+'</span>');
+    if(o){v+=row('Исходящий',esc(o.tag)+(o.protocol?' · '+esc(o.protocol):''));v+=row('Адрес CDN',esc(o.address||'—'));v+=row('Транспорт',esc(o.network||'—'));v+=row('Домен',esc(o.sni||o.host||'—'));}
+    $('xk').innerHTML=v; $('b-xks').hidden=!(xk.running&&xk.socks);
+  }
+
+  /* Сторожа */
+  const wdd=s.watchdogs||{},wl=wdd.list||[];
+  if(!wl.find(w=>w.key===wdSel))wdSel=(wl[0]||{}).key||'';
+  $('wdl').innerHTML=item('crond','crond','<span class="tag n">cron</span>',wdd.crond?'g':'r',wdd.crond?'работает':'не работает — сторожа не запускаются').replace('item on','item').replace('class="item"','class="item" style="cursor:default"')+
+    wl.map(w=>item('wd:'+w.key,w.title,'<span class="tag n">'+esc(w.version.split(' ')[0])+'</span>',sd[w.state],w.note||({ok:'работает',warn:'есть замечания',bad:'не работает',off:'отключён'})[w.state])).join('');
+  document.querySelectorAll('#wdl .item').forEach(e=>{e.classList.toggle('on',e.dataset.k==='wd:'+wdSel);if(e.dataset.k!=='crond')e.onclick=()=>{wdSel=e.dataset.k.slice(3);localStorage.setItem('rn-wd',wdSel);refresh()}});
+  const sw=wl.find(w=>w.key===wdSel);
+  if(sw){
+    const card=$('wdc');
+    if(card.dataset.k!==sw.key){
+      card.dataset.k=sw.key;
+      card.innerHTML='<div class="ph"><h2 id="wd-h"></h2></div><div class="tiles" id="wd-t"></div><h3>Последние события</h3><div class="grid" id="wd-g"></div><details class="log" open data-src="wd:'+esc(sw.key)+'"><summary><span class="h">Журнал</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>';
+      bindLog(card.querySelector('details.log'));
+      if(view==='wd')loadLog(card.querySelector('details.log'));
+    }
+    $('wd-h').innerHTML=esc(sw.title)+' <span class="tag n">'+esc(sw.version)+'</span>';
+    $('wd-t').innerHTML=tile(({ok:'Работает',warn:'Замечания',bad:'Не работает',off:'Отключён'})[sw.state],'Состояние',{ok:'ok',warn:'warn',bad:'bad',off:''}[sw.state],sw.note||'')+
+      tile(sw.version.split(' ')[0],'Версия','',(sw.version.match(/\(([0-9a-f]+)\)/)||[])[1]||'')+
+      tile(({active:'Включён',off:'Закомментирован',absent:'Нет строки'})[sw.cron],'Cron',sw.cron==='active'?'ok':'')+
+      tile(wdd.crond?'Работает':'Не работает','crond',wdd.crond?'ok':'bad');
+    $('wd-g').innerHTML=(sw.lines||[]).length?sw.lines.map(x=>{const m=x.match(/^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(.*)$/);return m?row(esc(m[1]),esc(m[2])):row('',esc(x))}).join(''):row('—','событий нет');
+  }
+
+  /* Подписка */
+  const sb=d.subscription;
+  $('dv-t').innerHTML=tile(d.paired?'Привязан':'Не привязан','Роутер',d.paired?'ok':'warn',d.deviceName||'')+
+    tile(sb?(sb.active?'Активна':'Неактивна'):'—','Подписка',sb?(sb.active?'ok':'bad'):'',sb&&sb.expiresAt?'до '+new Date(sb.expiresAt).toLocaleDateString('ru-RU'):'')+
+    tile(d.paired?(d.masterdns&&d.masterdns.manual?'Вручную':'С сайта'):'Вручную','MasterDNS',d.paired&&d.masterdns&&d.masterdns.manual?'warn':'')+
+    tile(d.lastPoll||'—','Проверено',d.lastError?'bad':'',d.lastError?'ошибка':'');
   let v='';
   if(d.paired){
-    v+=row('Роутер', dot('g')+'привязан'+(d.deviceName?' · '+esc(d.deviceName):'')+(d.pairedAt?' · '+esc(d.pairedAt):''));
-    const sb=d.subscription;
-    if(sb)v+=row('Подписка', (sb.active?'активна':dot('r')+'неактивна')+(sb.expiresAt?' · до '+esc(new Date(sb.expiresAt).toLocaleDateString('ru-RU')):''));
-    if(d.subNote)v+=row('', '<span class="warn">'+esc(d.subNote)+'</span>');
+    if(d.pairedAt)v+=row('Привязан', esc(d.pairedAt));
+    if(d.subNote)v+=row('Подписка', '<span class="warn">'+esc(d.subNote)+'</span>');
     v+=row('MasterDNS', d.masterdns&&d.masterdns.manual?'<span class="warn">настроен вручную — с сайта не обновляется</span>':esc(d.masterdns&&d.masterdns.note||'с сайта'));
-    const f=d.freeturn;
-    if(f)v+=row('FreeTurn', f.enabled?'включён на сайте · '+(f.locations||[]).map(l=>esc(l.name||l.code)+(l.online?'':' (недоступна)')).join(', ')+' · подключение появится в следующей версии панели':(f.quotaBlocked?'квота исчерпана':'выключен'));
-    const q=d.qwdtt;
-    if(q)v+=row('qwdtt', q.enabled?'включён на сайте'+(q.lockedNode?' · нода '+esc(q.lockedNode):'')+' · подключение появится в следующей версии панели':(q.quotaBlocked?'квота исчерпана':'выключен'));
-    v+=row('Сайт', 'проверено '+esc(d.lastPoll||'—')+(d.lastError?' · <span style="color:var(--bad)">'+esc(d.lastError)+'</span>':''));
+    if(f)v+=row('FreeTurn', f.enabled?'включён на сайте':(f.quotaBlocked?'квота исчерпана':'выключен на сайте'));
+    if(q)v+=row('qwdtt', q.enabled?'включён на сайте'+(q.lockedNode?' · нода '+esc(q.lockedNode):''):(q.quotaBlocked?'квота исчерпана':'выключен на сайте'));
+    v+=row('Сайт', esc(d.site||'')+(d.lastError?' · <span style="color:var(--bad)">'+esc(d.lastError)+'</span>':''));
   }else{
     v+=row('Роутер', d.unpaired?'<span class="warn">'+esc(d.unpaired)+'</span>':'не привязан — настройки вводятся вручную');
   }
@@ -247,13 +523,25 @@ async function refresh(){
   $('dv-pair').hidden=!!d.paired; $('b-dref').hidden=!d.paired; $('b-dun').hidden=!d.paired;
   $('b-dsite').hidden=!(d.paired&&d.masterdns&&d.masterdns.manual);
 
+  /* Настройки */
+  let c='';
+  c+=row('MasterDNS', s.binary?dot('g')+esc(s.binary)+(u.masterdnsNew?' <span class="warn">· доступна '+esc(u.masterdns)+'</span>':(u.masterdns?' · последняя':'')):dot('r')+'не установлен');
+  const crow=(name,x)=>{x=x||{};return row(name, x.installed?dot(x.running?'g':'y')+esc(x.installed)+(x.new?' <span class="warn">· доступна '+esc(x.latest)+'</span>':(x.latest&&x.latest===x.installed?' · последняя':'')):dot('')+'не установлен'+(x.latest?' · доступна '+esc(x.latest):''))};
+  c+=crow('FreeTurn',cl.freeturn)+crow('qwdtt',cl.qwdtt);
+  c+=row('Панель', esc(s.panel)+(u.panelNew?' <span class="warn">· доступна '+esc(u.panel)+'</span>':''));
+  c+=row('Архитектура', esc(s.arch));
+  if(u.checked)c+=row('Проверено', esc(u.checked)+(u.error?' · <span style="color:var(--bad)">'+esc(u.error)+'</span>':''));
+  $('cmp').innerHTML=c;
+  $('b-inst').hidden=!!s.binary&&!u.masterdnsNew;
+  $('b-inst').textContent=s.binary?'Обновить MasterDNS до '+(u.masterdns||''):'Установить MasterDNS';
+  $('b-panel').hidden=!u.panelNew;
   const st=s.settings||{};
   $('reqlogin').checked=!!st.requireLogin; $('autoupd').checked=!!st.autoUpdate; $('wd').checked=!!st.watchdog;
   if(document.activeElement!==$('wdi'))$('wdi').value=st.watchInterval||60;
   $('out').hidden=!st.requireLogin; $('ver').textContent=s.panel||'';
   if(document.activeElement!==$('res'))$('res').value=(s.resolvers||[]).join('\n');
   $('burst').checked=s.burstTest!==false; $('burst').disabled=!s.configured;
-  if($('logd').open){try{const l=await api('/api/log');$('log').textContent=(l.lines||[]).join('\n')}catch(e){}}
+  loadLogs();
 }
 $('lf').onsubmit=async e=>{e.preventDefault();
   try{await api('/login',{login:$('lu').value,password:$('lp').value});$('lp').value='';show(true)}
@@ -263,6 +551,17 @@ $('b-start').onclick=()=>act($('am'),()=>api('/api/action',{action:'start'}));
 $('b-stop').onclick=()=>act($('am'),()=>api('/api/action',{action:'stop'}),'Останавливаю…');
 $('b-restart').onclick=()=>act($('am'),()=>api('/api/action',{action:'restart'}));
 $('b-test').onclick=()=>act($('am'),()=>api('/api/test',{}),'Проверяю…');
+let xkWasRunning=false;
+function xkOp(action,question){
+  if(question&&!confirm(question))return;
+  act($('xkm'),async()=>{const j=await api('/api/xkeen',{action});xkWasRunning=true;$('xkjob').hidden=false;$('xkjob').open=true;$('xkjob')._stick=true;return j},'Запускаю…');
+}
+$('b-xki').onclick=()=>xkOp('install','Установить XKeen штатным способом (xkeen -i auto)? Скачаются XKeen и ядро xray, настроятся правила роутера. Это займёт несколько минут.');
+$('b-xku').onclick=()=>xkOp('update','Обновить XKeen? Сначала сохраню копию для отката. На время перезапуска (до 1–1,5 мин на слабых роутерах) интернет у устройств через XKeen пропадёт.');
+$('b-xkstart').onclick=()=>xkOp('start');
+$('b-xkstop').onclick=()=>xkOp('stop','Остановить XKeen? Устройства, которые ходят через XKeen, останутся без этого канала. Сторож xkeen-watchdog запустит XKeen снова в течение 10 минут.');
+$('b-xkre').onclick=()=>xkOp('restart','Перезапустить XKeen? На время перезапуска (до 1–1,5 мин на слабых роутерах) канал XKeen пропадёт.');
+$('b-xks').onclick=()=>act($('xkm'),()=>api('/api/xkeen-speed',{}),'Замеряю: сначала через XKeen, потом напрямую (до 30 с)…');
 const mb=n=>(n/1048576).toFixed(1);
 function showProg(text,pct){ // pct: число — шкала, undefined — кружок
   const bar=pct!==undefined;
@@ -282,10 +581,10 @@ async function waitRestart(old){ // ждём новую панель; 401 — о
   }
   return false;
 }
-async function install(what){
-  if(busy)return;busy=true;
+async function install(what,el){
+  if(busy)return;busy=true;el=el||$('um');
   const old=$('ver').textContent,bs=document.querySelectorAll('button');bs.forEach(b=>b.disabled=true);
-  msg($('um'),'','');showProg('Проверяю версию на GitHub…');
+  msg(el,'','');showProg('Проверяю версию…');
   let run=true;
   (async()=>{while(run){
     try{
@@ -304,15 +603,17 @@ async function install(what){
       if(await waitRestart(old)){location.reload();return}
       throw new Error('Панель не ответила за 90 секунд — обновите страницу вручную');
     }
-    msg($('um'),j.ok===false?'err':'ok',j.message||'Готово');
-  }catch(e){msg($('um'),'err',e.message)}
+    msg(el,j.ok===false?'err':'ok',j.message||'Готово');
+  }catch(e){msg(el,'err',e.message)}
   run=false;$('pg').hidden=true;busy=false;bs.forEach(b=>b.disabled=false);refresh();
 }
 $('b-inst').onclick=()=>install('masterdns');
 $('b-panel').onclick=()=>install('panel');
-$('b-ft').onclick=()=>install('freeturn');
-$('b-qw').onclick=()=>install('qwdtt');
-$('b-chk').onclick=()=>act($('um'),async()=>{const u=await api('/api/updates',{force:true});const s=await api('/api/status'),c=s.clients||{};return{ok:!u.error,message:u.error||'Проверено: MasterDNS '+(u.masterdns||'?')+(u.panel?', панель '+u.panel:'')+', FreeTurn '+((c.freeturn||{}).latest||'?')+', qwdtt '+((c.qwdtt||{}).latest||'нет сборки')}},'Проверяю GitHub…');
+$('b-ft').onclick=()=>install('freeturn',$('ftm'));
+$('b-qw').onclick=()=>install('qwdtt',$('qwm'));
+$('b-ftr').onclick=()=>{if(confirm('Удалить клиент FreeTurn с роутера?'))install('freeturn-remove',$('ftm'))};
+$('b-qwr').onclick=()=>{if(confirm('Удалить клиент qwdtt с роутера?'))install('qwdtt-remove',$('qwm'))};
+$('b-chk').onclick=()=>act($('um'),async()=>{const u=await api('/api/updates',{force:true});const s=await api('/api/status'),c=s.clients||{};return{ok:!u.error,message:u.error||'Проверено: MasterDNS '+(u.masterdns||'?')+(u.panel?', панель '+u.panel:'')+', FreeTurn '+((c.freeturn||{}).latest||'?')+', qwdtt '+((c.qwdtt||{}).latest||'нет сборки')}},'Проверяю обновления…');
 $('b-pair').onclick=()=>act($('dm'),async()=>{const c=$('pcode').value.trim();if(!c)throw new Error('введите код');const j=await api('/api/device',{action:'pair',code:c});$('pcode').value='';return j},'Привязываю и получаю настройки… (до минуты)');
 $('b-dref').onclick=()=>act($('dm'),()=>api('/api/device',{action:'refresh'}),'Запрашиваю сайт…');
 $('b-dsite').onclick=()=>{if(confirm('Заменить ручные настройки MasterDNS настройками с сайта?'))act($('dm'),()=>api('/api/device',{action:'usesite'}),'Получаю настройки с сайта…')};
@@ -330,9 +631,10 @@ $('autoupd').onchange=e=>setOpt($('um'),{autoUpdate:e.target.checked});
 $('reqlogin').onchange=e=>{const on=e.target.checked;
   if(!on&&!confirm('Открывать панель без пароля для всех устройств домашней сети?')){e.target.checked=true;return}
   setOpt($('sm'),{requireLogin:on})};
-$('logd').ontoggle=refresh;
+setView(view); setCh(ch);
 api('/api/status').then(()=>show(true)).catch(()=>show(false));
 setInterval(()=>{if(!$('app').hidden&&!busy)refresh()},15000);
+setInterval(()=>{if(!$('app').hidden&&!busy&&(last.xkeenJob||{}).running)refresh()},3000); // пока идёт команда XKeen — чаще
 </script>
 </body>
 </html>
