@@ -210,7 +210,7 @@ func ftParseCookies(text string) (string, int, error) {
 		return "", 0, errors.New("куки не распознаны — скопируйте значение заголовка Cookie целиком")
 	}
 	if !has {
-		return "", 0, errors.New("в куках нет remixsid — вы вошли в VK? Скопируйте Cookie со страницы vk.com после входа")
+		return "", 0, errors.New("в куках нет remixsid — вы вошли в VK? Скопируйте Cookie со страницы vk.ru после входа")
 	}
 	return strings.Join(parts, "; "), len(parts), nil
 }
@@ -246,6 +246,11 @@ loop() {
     . $DIR/run.env
     cd $DIR
     $BIN -provider vk -peer "$PEER" -listen "$LISTEN" -links "$LINKS" -n "$N" -transport "$TT" -mode udp -dns-mode "$DNS" -platform "$PLAT" ${CID:+-client-id "$CID"} ${SPC:+-streams-per-cred "$SPC"} -vk-cookies-file $DIR/vk_session.txt 2>&1 | sed '/remixsid\|Cookie:/d' >>$LOG
+    if tail -n 8 $LOG | grep -q VK_SESSION_EXPIRED; then
+      logger -t rn-freeturn "VK session rejected, stopping until cookies are updated"
+      echo "$(date '+%Y/%m/%d %H:%M:%S') [RN] сессия VK отклонена — FreeTurn остановлен до обновления кук" >>$LOG
+      rm -f $DIR/enabled $PIDF; exit 0
+    fi
     logger -t rn-freeturn "exited, restart in 10 s"
     sleep 10
   done
@@ -380,6 +385,7 @@ func ftSaveSettings(in ftInput) (string, error) {
 			return "", err
 		}
 		n.CookiesAt = time.Now().Format("02.01.2006 15:04")
+		n.Err = ""
 		notes = append(notes, fmt.Sprintf("сессия VK сохранена (кук: %d)", cnt))
 	}
 	pick := func(p *string, allowed ...string) (string, bool, error) {
@@ -450,7 +456,34 @@ func ftSaveSettings(in ftInput) (string, error) {
 	return msg, nil
 }
 
+// ftCheckSession — VK отклонил сессию: клиент остановлен скриптом, панель показывает причину.
+func ftCheckSession() {
+	ftMu.Lock()
+	en := ft.Enabled
+	ftMu.Unlock()
+	if !en {
+		return
+	}
+	if _, err := os.Stat(ftDir() + "/enabled"); err == nil {
+		return
+	}
+	for _, l := range lastLines(ftLog, 12) {
+		if strings.Contains(l, "VK_SESSION_EXPIRED") || strings.Contains(l, "сессия VK отклонена") {
+			ftMu.Lock()
+			ft.Enabled = false
+			ft.Err = "VK отклонил сессию — войдите на vk.ru заново и вставьте новые куки («Настройки»), затем «Запустить»."
+			ftSave()
+			iface := ft.Iface
+			ftMu.Unlock()
+			setWGUp(iface, false)
+			log.Printf("freeturn: VK session rejected, stopped")
+			return
+		}
+	}
+}
+
 func ftAutoRestart() {
+	ftCheckSession()
 	ftMu.Lock()
 	s := ft
 	ftMu.Unlock()
@@ -472,6 +505,9 @@ func ftAutoRestart() {
 	}
 	if why == "" {
 		return
+	}
+	if _, err := os.Stat(ftDir() + "/enabled"); err != nil {
+		return // остановлен скриптом (например, сессия VK отклонена) — не перезапускаем
 	}
 	log.Printf("freeturn: auto restart (%s)", why)
 	ftMu.Lock()

@@ -286,14 +286,15 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
             <div class="hint" id="fs-ch" style="margin:0 0 6px"></div>
             <details class="sec" style="margin:0 0 8px;border:0;padding:0" open><summary>Как получить куки — пошагово</summary>
               <ol class="howto">
-                <li>На <b>компьютере</b> откройте браузер (Chrome, Edge, Яндекс или Firefox) и войдите на <b>vk.com</b> в свой аккаунт — как обычно, с паролем и кодом.</li>
-                <li>Оставаясь на странице vk.com, нажмите <b>F12</b> (на Mac — <b>Cmd + Option + I</b>). Откроется панель разработчика.</li>
+                <li>На <b>компьютере</b> откройте браузер (Chrome, Edge, Яндекс или Firefox), зайдите именно на <b>vk.ru</b> (не vk.com — у них разные куки, клиенту нужны с vk.ru) и войдите в свой аккаунт — как обычно, с паролем и кодом. В адресной строке должно быть <b>vk.ru</b>.</li>
+                <li>Оставаясь на странице vk.ru, нажмите <b>F12</b> (на Mac — <b>Cmd + Option + I</b>). Откроется панель разработчика.</li>
                 <li>Вверху панели выберите вкладку <b>«Сеть»</b> (Network).</li>
                 <li>Обновите страницу клавишей <b>F5</b> — в списке появятся запросы.</li>
-                <li>Нажмите на самый первый запрос в списке (обычно называется <b>vk.com</b>, <b>feed</b> или <b>im</b>).</li>
+                <li>Над списком включите фильтр <b>«Документ»</b> (Doc) и нажмите на оставшийся запрос (обычно <b>feed</b> или <b>vk.ru</b>).</li>
                 <li>Справа откройте <b>«Заголовки»</b> (Headers) и пролистайте до раздела <b>«Заголовки запроса»</b> (Request Headers).</li>
-                <li>Найдите строку <b>Cookie:</b> — длинный текст вида <code>remixlang=0; remixsid=…; …</code>. Нажмите на неё правой кнопкой → <b>«Копировать значение»</b> (Copy value). Или выделите весь текст после «Cookie:» и скопируйте.</li>
+                <li>Найдите строку <b>cookie:</b> (в Chrome — маленькими буквами) — длинный текст вида <code>remixlang=0; remixsid=…; …</code>. Нажмите на неё правой кнопкой → <b>«Копировать значение»</b> (Copy value). Или выделите весь текст после «Cookie:» и скопируйте.</li>
                 <li>Вставьте скопированное в поле ниже и нажмите «Сохранить». В тексте обязательно должно быть <code>remixsid</code> — это и есть вход в аккаунт.</li>
+                <li>Если панель пишет «VK отклонил сессию» — проверьте, что куки взяты с <b>vk.ru</b>, войдите заново и вставьте свежие.</li>
               </ol>
               <p class="hint">Не выходите из VK на компьютере кнопкой «Выйти» — это обнулит сессию и на роутере. Просто закройте вкладку. Если VK попросит войти заново — повторите шаги и вставьте новые куки. Подойдёт и файл <b>vk_session.json</b> из приложения turn-proxy-android: вставьте его содержимое целиком.</p>
             </details>
@@ -302,12 +303,12 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
             <details class="sec" style="margin:0 0 8px;border:0;padding:0"><summary>Как сделать ссылку на звонок</summary>
               <ol class="howto">
                 <li>В VK (в приложении или на vk.com) откройте <b>Звонки</b> → <b>«Создать звонок»</b> (или «Ссылка на звонок»).</li>
-                <li>Скопируйте ссылку вида <code>https://vk.com/call/join/…</code>.</li>
+                <li>Скопируйте ссылку вида <code>https://vk.ru/call/join/…</code> (подойдёт и vk.com/call/join/…).</li>
                 <li>Вставьте её ниже. Можно несколько — по одной в строке: больше ссылок — больше одновременных потоков.</li>
                 <li>Звонок создавайте с <b>того же аккаунта</b>, чьи куки вставлены выше.</li>
               </ol>
             </details>
-            <label>Ссылки на звонки <textarea id="fs-links" class="pw" rows="3" autocomplete="off" spellcheck="false" placeholder="https://vk.com/call/join/…"></textarea><span class="hint" id="fs-lh"></span></label>
+            <label>Ссылки на звонки <textarea id="fs-links" class="pw" rows="3" autocomplete="off" spellcheck="false" placeholder="https://vk.ru/call/join/…"></textarea><span class="hint" id="fs-lh"></span></label>
             <details class="sec" style="margin-top:12px"><summary>Дополнительно</summary>
               <label>Потоков <input id="fs-n" type="number" min="1" max="64"><span class="hint" id="fs-nh"></span></label>
               <label>Потоков на один кеш кредов <input id="fs-spc" type="number" min="1" max="50"></label>
