@@ -351,7 +351,6 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
           <div class="grid" id="qw-rg" style="margin-top:12px"></div>
           <div class="mtool" style="margin-top:10px">
             <select id="qw-node" title="Нода"></select>
-            <label class="hint" style="margin:0;display:flex;gap:6px;align-items:center">Потоков <input id="qw-w" type="number" min="1" max="64" style="width:70px" placeholder="из ссылки"></label>
             <button class="p" id="b-qwstart">Запустить</button><button class="o" id="b-qwstop" hidden>Остановить</button>
             <button id="b-qwtest" hidden>Тест соединения</button><select id="qw-tsize" title="Размер пробного файла"><option value="1048576">1 МБ</option><option value="4194304">4 МБ</option><option value="131072">128 КБ</option></select>
             <button id="b-qwset">Настройки</button><button class="d" id="b-qwdel" hidden>Убрать WireGuard</button>
@@ -737,6 +736,7 @@ async function refresh(){
       tile(wg.rx!=null?fmtB(wg.rx):'—','Получено','',wg.tx!=null?'отправлено '+fmtB(wg.tx):'');
     let g='';
     if(r.name||r.peer)g+=row('Нода',esc(r.name||'')+(r.peer?' · '+esc(r.peer):''));
+    g+=row('Потоков',(r.workers||r.linkWorkers||'—')+(r.workers?' (задано в настройках)':' (из ссылки)'));
     g+=row('ID устройства',esc(r.deviceId||''));
     if(r.err)g+=row('Ошибка','<span style="color:var(--bad)">'+esc(r.err)+'</span>');
     if(r.sourceErr)g+=row('Ссылка','<span class="warn">'+esc(r.sourceErr)+'</span>');
@@ -744,8 +744,6 @@ async function refresh(){
     const sel=$('qw-node'),nodes=(q&&q.nodes)||[];
     const opts='<option value="">'+(nodes.length?'нода: автоматически':'нода из ручной ссылки')+'</option>'+nodes.map(n=>'<option value="'+esc(n.code)+'"'+(n.blocked?' disabled':'')+'>'+esc(n.name||n.code)+(n.blocked?' (заблокирована)':'')+'</option>').join('');
     if(sel.dataset.o!==opts){sel.innerHTML=opts;sel.dataset.o=opts;sel.value=r.node||''}
-    if(document.activeElement!==$('qw-w'))$('qw-w').value=r.workers||'';
-    $('qw-w').placeholder=r.linkWorkers?'из ссылки: '+r.linkWorkers:'из ссылки';
     $('b-qwstart').hidden=!inst||(r.enabled&&r.running); $('b-qwstart').textContent=r.enabled?'Перезапустить':'Запустить';
     if(r.enabled&&r.running){$('b-qwstart').hidden=false;$('b-qwstart').textContent='Перезапустить'}
     $('b-qwstop').hidden=!r.enabled; $('b-qwdel').hidden=!r.iface; $('b-qwtest').hidden=!r.iface; $('qw-tsize').hidden=!r.iface;
@@ -996,7 +994,7 @@ $('qs-save').onclick=async e=>{e.preventDefault();
   msg($('qs-m'),'wait','Сохраняю…');
   try{const j=await api('/api/qwdtt-run',b);$('qs-pass').value='';$('qw-dlg').close();msg($('qwm'),'ok',j.message);refresh()}catch(err){msg($('qs-m'),'err',err.message)}};
 $('qw-dlg').addEventListener('close',()=>$('qs-pass').value='');
-$('b-qwstart').onclick=()=>{const w=+$('qw-w').value||0;act($('qwm'),()=>api('/api/qwdtt-run',{action:'start',node:$('qw-node').value,workers:w}),'Запускаю qwdtt…')};
+$('b-qwstart').onclick=()=>act($('qwm'),()=>api('/api/qwdtt-run',{action:'start',node:$('qw-node').value}),'Запускаю qwdtt…');
 $('b-qwstop').onclick=()=>{if(confirm('Остановить qwdtt? Его WireGuard в Keenetic будет выключен, политика перейдёт на следующий канал.'))act($('qwm'),()=>api('/api/qwdtt-run',{action:'stop'}),'Останавливаю…')};
 $('b-qwdel').onclick=()=>{if(confirm('Остановить qwdtt и удалить его WireGuard-подключение из Keenetic? Из политик оно тоже уйдёт.'))act($('qwm'),()=>api('/api/qwdtt-run',{action:'remove'}),'Удаляю…')};
 $('b-ftr').onclick=()=>{if(confirm('Удалить клиент FreeTurn с роутера?'))install('freeturn-remove',$('ftm'))};
