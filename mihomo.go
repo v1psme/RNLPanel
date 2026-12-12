@@ -447,6 +447,7 @@ func mhEnsureProxy(it *MhItem) error {
 		}
 	}
 	ndm("system configuration save")
+	mhClearWdMark(name) // номер мог достаться от старого соединения, выключенного сторожем
 	it.Proxy, it.ProxyErr = name, ""
 	log.Printf("mihomo: %s created for %s (:%d)", name, it.ID, it.Port)
 	return nil
@@ -466,6 +467,7 @@ func mhDropProxy(it *MhItem) {
 			ndm("interface " + p.Name + " down")
 			ndm("no interface " + p.Name)
 			ndm("system configuration save")
+			mhClearWdMark(p.Name)
 			log.Printf("mihomo: %s removed (%s)", p.Name, it.ID)
 		}
 	}
@@ -1017,6 +1019,7 @@ func mhEdit(in mhInput) (string, error) {
 	if it.Disabled != old.Disabled && it.Proxy != "" {
 		ndm("interface " + it.Proxy + map[bool]string{true: " down", false: " up"}[it.Disabled])
 		ndm("system configuration save")
+		mhClearWdMark(it.Proxy)
 	}
 	mhSave()
 	return "Сохранено.", nil
@@ -1618,4 +1621,15 @@ func speedErr(err error) string {
 		return "Mihomo не принял соединение"
 	}
 	return shortErr(err)
+}
+
+// mhClearWdMark — убрать отметку proxy-watchdog «выключено сторожем» для нашего ProxyN, когда панель сама
+// включает/выключает/создаёт/удаляет его: иначе сторож сочтёт выключенное панелью своим и включит обратно.
+// Только для соединений Mihomo; остальное в каталоге отметок не трогается.
+var proxyNameRe = regexp.MustCompile(`^Proxy\d+$`)
+
+func mhClearWdMark(name string) {
+	if proxyNameRe.MatchString(name) {
+		os.Remove(pwMarks + "/" + name + ".down")
+	}
 }
