@@ -36,6 +36,7 @@ const (
 
 type XKeenJob struct {
 	Action  string `json:"action,omitempty"`
+	Version string `json:"version,omitempty"`
 	Running bool   `json:"running"`
 	Started string `json:"started,omitempty"`
 	Done    string `json:"done,omitempty"`
@@ -61,7 +62,7 @@ var xkeenActions = map[string]string{
 }
 
 // startXKeenJob — запустить действие фоном; ошибка, если уже что-то идёт.
-func startXKeenJob(action string) error {
+func startXKeenJob(action, ver string) error {
 	title, ok := xkeenActions[action]
 	if !ok {
 		return errors.New("неизвестное действие")
@@ -85,13 +86,13 @@ func startXKeenJob(action string) error {
 		speedMu.Unlock()
 		return errors.New("уже выполняется: " + xkeenActions[xj.Action])
 	}
-	xj = XKeenJob{Action: action, Running: true, Started: time.Now().Format("02.01 15:04:05")}
+	xj = XKeenJob{Action: action, Version: ver, Running: true, Started: time.Now().Format("02.01 15:04:05")}
 	xjMu.Unlock()
 	os.MkdirAll(filepath.Dir(xkeenJobLog), 0755)
 	os.WriteFile(xkeenJobLog, []byte("=== "+time.Now().Format("2006-01-02 15:04:05")+" "+title+" ===\n"), 0644)
 	go func() {
 		defer speedMu.Unlock()
-		msg, err := runXKeenAction(action)
+		msg, err := runXKeenAction(action, ver)
 		ok := err == nil
 		if err != nil {
 			msg = err.Error()
@@ -135,7 +136,7 @@ func runLogged(timeout time.Duration, name string, args ...string) error {
 	return err
 }
 
-func runXKeenAction(action string) (string, error) {
+func runXKeenAction(action, ver string) (string, error) {
 	switch action {
 	case "start", "stop", "restart":
 		if err := runLogged(8*time.Minute, xkeenBin, "-"+action); err != nil {
@@ -151,7 +152,7 @@ func runXKeenAction(action string) (string, error) {
 			return verifyXKeen("XKeen " + map[string]string{"start": "запущен", "restart": "перезапущен"}[action])
 		}
 	case "core":
-		return updateXrayCore()
+		return updateXrayCore(ver)
 	case "install":
 		ver, err := placeXKeenRelease(false)
 		if err != nil {

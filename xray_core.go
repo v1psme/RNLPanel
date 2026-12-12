@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -40,19 +41,24 @@ func xrayAssetName(goarch string) string {
 	return ""
 }
 
-// xrayTarget — одобренная для парка сборка ядра (только из зеркала подписки).
-func xrayTarget() (*release, *asset, error) {
+// xrayTarget — выбранная пользователем версия ядра из зеркала подписки ("" — последняя в зеркале).
+// Ставятся только версии, которые есть в зеркале (с проверенной sha256).
+func xrayTarget(ver string) (*release, *asset, error) {
 	name := xrayAssetName(runtime.GOARCH)
 	if name == "" {
 		return nil, nil, errors.New("для этой архитектуры роутера ядро xray не предусмотрено")
 	}
-	_, pin := showOnlyVersions(xrayRepo)
-	if pin == "" {
-		return nil, nil, errors.New("нет одобренной версии xray в зеркале подписки (роутер не привязан?)")
+	if ver == "" {
+		if vs := mirrorVersions(xrayRepo); len(vs) > 0 {
+			ver = vs[0]
+		}
 	}
-	rel := mirrorReleaseTag(xrayRepo, pin, name)
+	if ver == "" {
+		return nil, nil, errors.New("нет версий xray в зеркале подписки (роутер не привязан?)")
+	}
+	rel := mirrorReleaseTag(xrayRepo, ver, name)
 	if rel == nil {
-		return nil, nil, fmt.Errorf("в зеркале нет %s для xray %s", name, pin)
+		return nil, nil, fmt.Errorf("в зеркале нет %s для xray %s", name, ver)
 	}
 	a := rel.find(name)
 	if a == nil {
@@ -66,8 +72,8 @@ func sameXrayVersion(tag, cur string) bool {
 }
 
 // updateXrayCore — выполняется фоном из задачи XKeen (журнал — jobLog).
-func updateXrayCore() (string, error) {
-	rel, a, err := xrayTarget()
+func updateXrayCore(ver string) (string, error) {
+	rel, a, err := xrayTarget(ver)
 	if err != nil {
 		return "", err
 	}
@@ -293,4 +299,24 @@ func moveFile(src, dst string) error {
 		return err
 	}
 	return os.Remove(src)
+}
+
+// mirrorVersions — версии инструмента в зеркале подписки, новые первыми.
+func mirrorVersions(repo string) []string {
+	_, m, err := mirrorManifest()
+	if err != nil {
+		return nil
+	}
+	for _, t := range m {
+		if !strings.EqualFold(t.Repo, repo) {
+			continue
+		}
+		var out []string
+		for v := range t.Versions {
+			out = append(out, v)
+		}
+		sort.Slice(out, func(i, j int) bool { return semverNewer(out[i], out[j]) })
+		return out
+	}
+	return nil
 }

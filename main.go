@@ -906,12 +906,12 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, resp{"ok": true, "message": msg})
 
 	case "/api/xkeen":
-		var in struct{ Action string }
+		var in struct{ Action, Version string }
 		if r.Method != http.MethodPost || readJSON(r, &in) != nil {
 			jsonOut(w, 400, resp{"error": "неверный запрос"})
 			return
 		}
-		if err := startXKeenJob(in.Action); err != nil {
+		if err := startXKeenJob(in.Action, in.Version); err != nil {
 			jsonOut(w, 409, resp{"error": err.Error()})
 			return
 		}

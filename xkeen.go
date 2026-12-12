@@ -199,10 +199,11 @@ type XKeenStatus struct {
 	Outbound    *XOutbound `json:"outbound,omitempty"`
 	Socks       string     `json:"socks,omitempty"`
 	// доступные версии (только показ): последняя и одобренная для парка
-	Latest     string `json:"latest,omitempty"`
-	Pinned     string `json:"pinned,omitempty"`
-	CoreLatest string `json:"coreLatest,omitempty"`
-	CorePinned string `json:"corePinned,omitempty"`
+	Latest       string   `json:"latest,omitempty"`
+	Pinned       string   `json:"pinned,omitempty"`
+	CoreLatest   string   `json:"coreLatest,omitempty"`
+	CorePinned   string   `json:"corePinned,omitempty"`
+	CoreVersions []string `json:"coreVersions,omitempty"` // версии ядра в зеркале, новые первыми
 }
 
 func xkeenStatus() XKeenStatus {
@@ -213,6 +214,7 @@ func xkeenStatus() XKeenStatus {
 	s.Installed, s.Version = true, xkeenVersion()
 	cu := cachedClientUpdates()
 	s.Latest, s.Pinned, s.CoreLatest, s.CorePinned = cu.XKeen, cu.XKeenPinned, cu.Xray, cu.XrayPinned
+	s.CoreVersions = cu.XrayVersions
 	if _, err := os.Stat(xrayBin); err != nil {
 		return s
 	}
