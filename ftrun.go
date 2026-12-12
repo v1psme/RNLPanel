@@ -8,6 +8,8 @@ package main
 
 import (
 	"encoding/base64"
+	"io"
+	"net/http"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -209,8 +211,9 @@ func ftParseCookies(text string) (string, int, error) {
 	if len(parts) == 0 {
 		return "", 0, errors.New("куки не распознаны — скопируйте значение заголовка Cookie целиком")
 	}
-	if !has {
-		return "", 0, errors.New("в куках нет remixsid — вы вошли в VK? Скопируйте Cookie со страницы vk.ru после входа")
+	_ = has // какие куки нужны login.vk.ru, решает сам VK — проверяем запросом ftProbeVK
+	if len(parts) < 2 {
+		return "", 0, errors.New("кук слишком мало — скопируйте строку Cookie целиком")
 	}
 	return strings.Join(parts, "; "), len(parts), nil
 }
@@ -381,12 +384,16 @@ func ftSaveSettings(in ftInput) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		ok, info := ftProbeVK(c)
+		if !ok {
+			return "", errors.New("VK не принял эти куки (" + info + "). Возьмите строку Cookie из запроса к login.vk.ru — см. инструкцию; куки не сохранены")
+		}
 		if err := writeSecret(ftCookiesPath(), []byte(c+"\n")); err != nil {
 			return "", err
 		}
 		n.CookiesAt = time.Now().Format("02.01.2006 15:04")
 		n.Err = ""
-		notes = append(notes, fmt.Sprintf("сессия VK сохранена (кук: %d)", cnt))
+		notes = append(notes, fmt.Sprintf("VK принял сессию, она сохранена (кук: %d)", cnt))
 	}
 	pick := func(p *string, allowed ...string) (string, bool, error) {
 		if p == nil {
@@ -580,4 +587,38 @@ func handleFTRun(in ftInput) (any, error) {
 		return wgTest("nwg"+strings.TrimPrefix(iface, "Wireguard"), in.Size), nil
 	}
 	return nil, errors.New("неизвестное действие")
+}
+
+// ftProbeVK — один запрос web_token к login.vk.ru (как делает клиент FreeTurn): принимает ли VK эти куки.
+// Токен из ответа не сохраняется и не показывается.
+func ftProbeVK(cookies string) (bool, string) {
+	req, err := http.NewRequest("POST", "https://login.vk.ru/?act=web_token", strings.NewReader("version=1&app_id=6287487"))
+	if err != nil {
+		return false, err.Error()
+	}
+	req.Header.Set("Origin", "https://vk.ru")
+	req.Header.Set("Referer", "https://vk.ru/")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Cookie", cookies)
+	c := &http.Client{Timeout: 15 * time.Second, Transport: transport4}
+	resp, err := c.Do(req)
+	if err != nil {
+		return false, "VK недоступен: " + shortErr(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Type      string `json:"type"`
+		ErrorInfo string `json:"error_info"`
+		Data      struct {
+			AccessToken string `json:"access_token"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil {
+		return false, fmt.Sprintf("неожиданный ответ VK, HTTP %d", resp.StatusCode)
+	}
+	if out.Type == "okay" && out.Data.AccessToken != "" {
+		return true, "ok"
+	}
+	return false, firstNonEmpty(out.ErrorInfo, out.Type, "отказ")
 }

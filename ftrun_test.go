@@ -14,8 +14,8 @@ func TestFTParse(t *testing.T) {
 	if err != nil || n != 3 || c != "remixlang=0; remixsid=abc123; remixstid=x" {
 		t.Fatal(c, n, err)
 	}
-	if _, _, err := ftParseCookies("remixlang=0; a=b"); err == nil {
-		t.Fatal("no remixsid accepted")
+	if _, _, err := ftParseCookies("remixlang=0"); err == nil {
+		t.Fatal("single cookie accepted")
 	}
 	if c, _, err := ftParseCookies(`{"cookies":"remixsid=1; u=2"}`); err != nil || c != "remixsid=1; u=2" {
 		t.Fatal(c, err)
