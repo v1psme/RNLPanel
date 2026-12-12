@@ -43,11 +43,20 @@ fi
 URL=https://github.com/$REPO/releases/latest/download
 TMP=/opt/tmp/masterdns-ui.$$; mkdir -p /opt/tmp
 echo "Скачиваю панель для $A..."
-curl -4fsSL -o $TMP "$URL/masterdns-ui-linux-$A" || { echo "Не удалось скачать с GitHub"; rm -f $TMP; exit 1; }
-if command -v sha256sum >/dev/null 2>&1; then
-    SUM=$(curl -4fsSL "$URL/SHA256SUMS" | awk -v f="masterdns-ui-linux-$A" '$2==f || $2=="*"f {print $1}')
-    [ -n "$SUM" ] && [ "$(sha256sum $TMP | awk '{print $1}')" = "$SUM" ] || { echo "Контрольная сумма не совпала — не устанавливаю"; rm -f $TMP; exit 1; }
-fi
+# Сразу после выхода релиза файлы ещё догружаются на GitHub — при несовпадении пробуем снова (до 4 раз, раз в 20 с).
+ok=0
+for try in 1 2 3 4; do
+    if curl -4fsSL -o $TMP "$URL/masterdns-ui-linux-$A"; then
+        if ! command -v sha256sum >/dev/null 2>&1; then ok=1; break; fi
+        SUM=$(curl -4fsSL "$URL/SHA256SUMS" | awk -v f="masterdns-ui-linux-$A" '$2==f || $2=="*"f {print $1}')
+        if [ -n "$SUM" ] && [ "$(sha256sum $TMP | awk '{print $1}')" = "$SUM" ]; then ok=1; break; fi
+        echo "Контрольная сумма пока не совпала (релиз мог ещё загружаться) — повтор через 20 с ($try/4)"
+    else
+        echo "Не удалось скачать — повтор через 20 с ($try/4)"
+    fi
+    [ $try -lt 4 ] && sleep 20
+done
+[ $ok = 1 ] || { echo "Не удалось скачать панель с проверенной контрольной суммой — не устанавливаю"; rm -f $TMP; exit 1; }
 chmod 755 $TMP
 $TMP -version >/dev/null 2>&1 || { echo "Бинарник не запускается на этом роутере"; rm -f $TMP; exit 1; }
 [ -x $INIT ] && $INIT stop >/dev/null 2>&1 || true
