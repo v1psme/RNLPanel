@@ -102,6 +102,10 @@ details>summary::-webkit-details-marker{display:none}
 #login{max-width:380px;margin:70px auto}
 #login label{display:block;font-size:12px;color:var(--mut);margin:12px 0 4px}
 .empty{color:var(--mut);padding:30px 0;text-align:center}
+.rtab{display:grid;grid-template-columns:1fr 90px 110px 1fr;gap:6px 14px;font-size:13px;align-items:center}
+.rtab .h{font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--mut)}
+.rtab .n{font-family:var(--mono);text-align:right}
+.mbar{height:6px;border-radius:3px;background:var(--tile);overflow:hidden}.mbar i{display:block;height:100%;background:var(--acc)}
 .evsum{font-size:13px;margin-bottom:10px}.evsum b{font-family:var(--mono)}.evsum b.cr{color:var(--bad)}.evsum b.cy{color:var(--warn)}.evsum b.cg{color:var(--ok)}
 .evf{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.evf select{width:auto;max-width:260px}.evf input{width:200px;flex:1;min-width:140px}
 .evl{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:12px}
@@ -441,6 +445,14 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
       <label class="chk"><span class="sw"><input type="checkbox" id="autoupd"><i></i></span><span>Автообновление MasterDNS и панели (раз в сутки)<br><span class="hint warn">Версия клиента должна подходить к серверу. Если сервер не обновлялся, новый клиент может не подключиться — тогда выключите и нажмите «Установить» после обновления сервера.</span></span></label>
     </div>
     <div class="card" style="max-width:860px">
+      <div class="ph"><h2>Ресурсы</h2><span class="hint" style="margin:0">обновляется раз в 15 с · процессор: 100% = одно ядро</span></div>
+      <div class="tiles" id="rs-t"></div>
+      <h3>Процессы</h3>
+      <div class="rtab" id="rs-p"></div>
+      <h3>Подробности</h3>
+      <div class="grid" id="rs-g"></div>
+    </div>
+    <div class="card" style="max-width:860px">
       <h2>Вход</h2>
       <label class="chk"><span class="sw"><input type="checkbox" id="reqlogin"><i></i></span><span>Требовать логин и пароль роутера<br><span class="hint">Если выключить — панель открывается без пароля любому устройству домашней сети. Из интернета она недоступна в любом случае.</span></span></label>
       <div id="sm" class="msg"></div>
@@ -484,7 +496,7 @@ function setView(v){view=v;localStorage.setItem('rn-view',v);
   document.querySelectorAll('details.log').forEach(d=>d._stick=true);
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
   document.querySelectorAll('[data-view]').forEach(d=>d.hidden=d.dataset.view!==v);
-  loadLogs(); if(v==='mh')mhLoad();
+  loadLogs(); if(v==='mh')mhLoad(); if(v==='set')rsLoad();
 }
 document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>setView(a.dataset.v));
 function setCh(c){ch=c;localStorage.setItem('rn-ch',c);
@@ -809,6 +821,24 @@ $('reqlogin').onchange=e=>{const on=e.target.checked;
   setOpt($('sm'),{requireLogin:on})};
 setView(view); setCh(ch);
 api('/api/status').then(()=>show(true)).catch(()=>show(false));
+/* ---------- ресурсы ---------- */
+const dur=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+' дн '+h+' ч':h?h+' ч '+m+' мин':m?m+' мин':s+' с'};
+async function rsLoad(){if(view!=='set')return;try{rsRender(await api('/api/resources'))}catch(e){}}
+function rsRender(r){
+  const ps=r.procs||[],me=ps.find(p=>p.key==='panel')||{},tot=r.memTotalMB||0,used=tot-(r.memAvailMB||0);
+  const pc=p=>(p.cpuAvg!=null?p.cpuAvg:p.cpu);
+  $('rs-t').innerHTML=tile((me.rssMB||0)+' МБ','Память панели','',tot?'из '+tot+' МБ роутера ('+(me.rssMB*100/tot).toFixed(1)+'%)':'')+
+    tile(pc(me).toFixed(1)+'%','Процессор панели',pc(me)>20?'warn':'','сейчас '+me.cpu+'% · ядер: '+r.ncpu)+
+    tile((r.memAvailMB||0)+' МБ','Свободно ОЗУ',r.memAvailMB<60?'bad':(r.memAvailMB<120?'warn':'ok'),'занято '+used+' из '+tot+' МБ')+
+    tile(r.load||'—','Нагрузка роутера','',r.load?'за 1 / 5 / 15 мин':'');
+  $('rs-p').innerHTML='<div class="h">Процесс</div><div class="h n">Память</div><div class="h n">Процессор</div><div class="h">Доля ОЗУ</div>'+
+    ps.map(p=>'<div>'+esc(p.title)+' <span class="hint" style="display:inline">pid '+esc(p.pid)+'</span></div><div class="n">'+p.rssMB+' МБ</div><div class="n">'+pc(p).toFixed(1)+'%</div><div><div class="mbar"><i style="width:'+(tot?Math.min(100,p.rssMB*100/tot):0).toFixed(1)+'%"></i></div></div>').join('');
+  const g=r.go||{};
+  $('rs-g').innerHTML=row('Панель работает',dur(r.uptimeSec||0))+row('Go: куча / всего у ОС',g.heapMB+' МБ / '+g.sysMB+' МБ')+row('Go: потоков / сборок мусора',g.goroutines+' / '+g.gc)+
+    row('Файл панели',r.binMB+' МБ')+row('Журналы (/opt/var/log)',r.logsKB>=1024?(r.logsKB/1024).toFixed(1)+' МБ':r.logsKB+' КБ')+
+    (r.optTotalMB?row('Место на /opt',(r.optFreeMB>=1024?(r.optFreeMB/1024).toFixed(1)+' ГБ':r.optFreeMB+' МБ')+' свободно из '+(r.optTotalMB>=1024?(r.optTotalMB/1024).toFixed(1)+' ГБ':r.optTotalMB+' МБ')):'');
+}
+
 /* ---------- журнал сторожей: события ---------- */
 let wdF={lvl:'all',obj:'',q:''},wdData=null,wdKey='',wdBusy=false;
 const LV={bad:['r','проблема'],fix:['y','сторож исправил'],ok:['g','всё хорошо'],info:['','сведения']};
@@ -957,6 +987,7 @@ setInterval(()=>{if(!$('app').hidden&&view==='mh'&&!busy&&!$('mh-dlg').open)mhLo
 setInterval(()=>{if(!$('app').hidden&&view==='mh'&&!busy&&!$('mh-dlg').open&&(mh.speedJob||{}).running)mhLoad()},1500); // во время проверки скорости — чаще
 
 setInterval(()=>{if(!$('app').hidden&&!busy)refresh()},15000);
+setInterval(()=>{if(!$('app').hidden&&view==='set')rsLoad()},15000);
 setInterval(()=>{if(!$('app').hidden&&!busy&&(last.xkeenJob||{}).running)refresh()},3000); // пока идёт команда XKeen — чаще
 </script>
 </body>

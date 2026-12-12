@@ -580,6 +580,9 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "/api/status":
 		jsonOut(w, 200, status())
 
+	case "/api/resources":
+		jsonOut(w, 200, resourcesStatus())
+
 	case "/api/wdlog":
 		jsonOut(w, 200, wdLogEvents(r.URL.Query().Get("key"), 400))
 
@@ -1030,6 +1033,7 @@ func main() {
 	go deviceLoop()
 	go func() { time.Sleep(20 * time.Second); mhBoot() }()
 	go logTrimLoop()
+	go resLoop()
 	go func() { // доступные версии для показа (кэш 6 ч): только запросы версий, без скачивания
 		time.Sleep(45 * time.Second)
 		for {
