@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MasterDNS</title>
+<title>RNKeenPanel</title>
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--fg:#1d2330;--mut:#6b7280;--line:#e3e6eb;--acc:#2563eb;--ok:#16a34a;--bad:#dc2626;--warn:#d97706}
 @media (prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1b2029;--fg:#e6e8ec;--mut:#9aa3b2;--line:#2a313d;--acc:#4f8bff;--ok:#22c55e;--bad:#f05252;--warn:#f59e0b}}
@@ -48,7 +48,7 @@ details summary{cursor:pointer;color:var(--mut);font-size:14px}
 <body>
 <main>
 <section id="login" class="card" hidden>
-  <h1>MasterDNS</h1>
+  <h1>RNKeenPanel</h1>
   <div class="sub">Вход — логин и пароль администратора роутера</div>
   <form id="lf">
     <label>Логин</label><input id="lu" autocomplete="username" value="admin">
@@ -60,12 +60,26 @@ details summary{cursor:pointer;color:var(--mut);font-size:14px}
 
 <section id="app" hidden>
   <div class="top">
-    <div><h1>MasterDNS <span class="badge" id="ver"></span></h1><div class="sub">Резервный канал через DNS — работает при белых списках, скорость низкая</div></div>
+    <div><h1>RNKeenPanel <span class="badge" id="ver"></span></h1><div class="sub">Резервные каналы на роутере. MasterDNS — через DNS, работает при белых списках, скорость низкая</div></div>
     <button id="out">Выйти</button>
   </div>
 
   <div class="card">
-    <h2>Состояние</h2>
+    <h2>Подписка</h2>
+    <div class="grid" id="dv"></div>
+    <div id="dv-pair">
+      <input id="pcode" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="12" style="max-width:220px;margin-top:10px;text-transform:uppercase">
+      <p class="hint">Личный кабинет → подписка → «Роутер с RNKeenPanel» → «Привязать роутер». Код действует 10 минут. После привязки панель сама берёт настройки с сайта.</p>
+      <button class="p" id="b-pair">Привязать</button>
+    </div>
+    <button id="b-dref" hidden>Обновить с сайта</button>
+    <button id="b-dsite" hidden>Брать MasterDNS с сайта</button>
+    <button id="b-dun" hidden>Отвязать</button>
+    <div id="dm" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>MasterDNS</h2>
     <div class="grid" id="st"><div>Загрузка…</div><div></div></div>
     <button class="p" id="b-start">Запустить</button>
     <button id="b-stop">Остановить</button>
@@ -78,6 +92,8 @@ details summary{cursor:pointer;color:var(--mut);font-size:14px}
     <h2>Компоненты</h2>
     <div class="grid" id="cmp"></div>
     <button class="p" id="b-inst">Установить MasterDNS</button>
+    <button id="b-ft">Установить FreeTurn</button>
+    <button id="b-qw">Установить qwdtt</button>
     <button id="b-panel" hidden>Обновить панель</button>
     <button id="b-chk">Проверить обновления</button>
     <label class="chk"><input type="checkbox" id="autoupd"> <span>Автообновление (раз в сутки)<br><span class="hint warn">Версия клиента должна подходить к серверу. Если сервер не обновлялся, новый клиент может не подключиться — тогда выключите и нажмите «Установить» после обновления сервера.</span></span></label>
@@ -86,9 +102,9 @@ details summary{cursor:pointer;color:var(--mut);font-size:14px}
   </div>
 
   <div class="card">
-    <h2>Ссылка из личного кабинета</h2>
+    <h2>Ссылка MasterDNS вручную</h2>
     <textarea id="link" class="pw" placeholder="masterdns://v1/..." autocomplete="off" spellcheck="false"></textarea>
-    <p class="hint">Вставьте ссылку целиком. Она содержит домен, шифрование и ключ. Сохранённый ключ здесь никогда не показывается.</p>
+    <p class="hint">Запасной путь, если роутер не привязан к подписке. Вставьте ссылку из личного кабинета целиком: в ней домен, шифрование и ключ. Сохранённый ключ здесь никогда не показывается. Если роутер привязан, ручная ссылка отключает обновление MasterDNS с сайта — вернуть можно кнопкой «Брать MasterDNS с сайта».</p>
     <button class="p" id="b-link">Сохранить и подключить</button>
     <div id="lkm" class="msg"></div>
   </div>
@@ -121,6 +137,7 @@ details summary{cursor:pointer;color:var(--mut);font-size:14px}
       <p class="hint">По одному в строке, IP или IP:порт. При белых списках обычно проходят Яндекс DNS (77.88.8.8, 77.88.8.1) или DNS оператора.</p>
       <button class="p" id="b-res">Сохранить</button>
       <button id="b-yandex">Яндекс DNS</button>
+      <label class="chk"><input type="checkbox" id="burst"> <span>Проверка резолверов пачкой<br><span class="hint">После проверки MTU клиент шлёт каждому резолверу пачку запросов и отбраковывает те, что теряют больше 20%. На LTE и мобильных сетях она иногда отбраковывает все резолверы, хотя туннель бы работал, — тогда выключите. Настройка сохраняется и при обновлении ссылки с сайта.</span></span></label>
       <div id="rm" class="msg"></div>
     </details>
   </div>
@@ -185,6 +202,10 @@ async function refresh(){
   const u=s.updates||{};
   let c='';
   c+=row('MasterDNS', s.binary?dot('g')+'бинарник установлен · '+esc(s.binary)+(u.masterdnsNew?' <span class="warn">· доступна '+esc(u.masterdns)+'</span>':(u.masterdns?' · последняя':'')):dot('r')+'не установлен');
+  const cl=s.clients||{};
+  const crow=(name,x)=>{x=x||{};return row(name, x.installed?dot(x.running?'g':'y')+'установлен · '+esc(x.installed)+(x.running?' · работает':'')+(x.new?' <span class="warn">· доступна '+esc(x.latest)+'</span>':(x.latest&&x.latest===x.installed?' · последняя':''))+(x.blocked?' <span class="warn">· '+esc(x.blocked)+'</span>':''):dot('r')+'не установлен'+(x.latest?' · доступна '+esc(x.latest):(name==='qwdtt'?' · сборка появится в релизе панели':'')))};
+  c+=crow('FreeTurn',cl.freeturn);
+  c+=crow('qwdtt',cl.qwdtt);
   c+=row('Панель', esc(s.panel)+(u.panelNew?' <span class="warn">· доступна '+esc(u.panel)+'</span>':''));
   c+=row('Архитектура', esc(s.arch));
   if(u.checked)c+=row('Проверено', esc(u.checked)+(u.error?' · <span style="color:var(--bad)">'+esc(u.error)+'</span>':''));
@@ -192,6 +213,8 @@ async function refresh(){
   $('b-inst').hidden=!!s.binary&&!u.masterdnsNew;
   $('b-inst').textContent=s.binary?'Обновить MasterDNS до '+(u.masterdns||''):'Установить MasterDNS';
   $('b-panel').hidden=!u.panelNew;
+  const cb=(id,name,x)=>{x=x||{};const b=$(id);b.hidden=!!x.installed&&!x.new;b.textContent=x.installed?'Обновить '+name+' до '+(x.latest||''):'Установить '+name+(x.latest?' '+x.latest:'');b.disabled=busy||(!x.installed&&!x.latest&&name==='qwdtt')||!!(x.blocked&&!x.installed)};
+  cb('b-ft','FreeTurn',cl.freeturn); cb('b-qw','qwdtt',cl.qwdtt);
 
   const p=s.proxy||{},w=s.watch||{};
   let x='';
@@ -204,11 +227,32 @@ async function refresh(){
   $('px').innerHTML=x;
   $('b-pxc').hidden=!!p.name; $('b-pxd').hidden=!p.name;
 
+  const d=s.device||{};
+  let v='';
+  if(d.paired){
+    v+=row('Роутер', dot('g')+'привязан'+(d.deviceName?' · '+esc(d.deviceName):'')+(d.pairedAt?' · '+esc(d.pairedAt):''));
+    const sb=d.subscription;
+    if(sb)v+=row('Подписка', (sb.active?'активна':dot('r')+'неактивна')+(sb.expiresAt?' · до '+esc(new Date(sb.expiresAt).toLocaleDateString('ru-RU')):''));
+    if(d.subNote)v+=row('', '<span class="warn">'+esc(d.subNote)+'</span>');
+    v+=row('MasterDNS', d.masterdns&&d.masterdns.manual?'<span class="warn">настроен вручную — с сайта не обновляется</span>':esc(d.masterdns&&d.masterdns.note||'с сайта'));
+    const f=d.freeturn;
+    if(f)v+=row('FreeTurn', f.enabled?'включён на сайте · '+(f.locations||[]).map(l=>esc(l.name||l.code)+(l.online?'':' (недоступна)')).join(', ')+' · подключение появится в следующей версии панели':(f.quotaBlocked?'квота исчерпана':'выключен'));
+    const q=d.qwdtt;
+    if(q)v+=row('qwdtt', q.enabled?'включён на сайте'+(q.lockedNode?' · нода '+esc(q.lockedNode):'')+' · подключение появится в следующей версии панели':(q.quotaBlocked?'квота исчерпана':'выключен'));
+    v+=row('Сайт', 'проверено '+esc(d.lastPoll||'—')+(d.lastError?' · <span style="color:var(--bad)">'+esc(d.lastError)+'</span>':''));
+  }else{
+    v+=row('Роутер', d.unpaired?'<span class="warn">'+esc(d.unpaired)+'</span>':'не привязан — настройки вводятся вручную');
+  }
+  $('dv').innerHTML=v;
+  $('dv-pair').hidden=!!d.paired; $('b-dref').hidden=!d.paired; $('b-dun').hidden=!d.paired;
+  $('b-dsite').hidden=!(d.paired&&d.masterdns&&d.masterdns.manual);
+
   const st=s.settings||{};
   $('reqlogin').checked=!!st.requireLogin; $('autoupd').checked=!!st.autoUpdate; $('wd').checked=!!st.watchdog;
   if(document.activeElement!==$('wdi'))$('wdi').value=st.watchInterval||60;
   $('out').hidden=!st.requireLogin; $('ver').textContent=s.panel||'';
   if(document.activeElement!==$('res'))$('res').value=(s.resolvers||[]).join('\n');
+  $('burst').checked=s.burstTest!==false; $('burst').disabled=!s.configured;
   if($('logd').open){try{const l=await api('/api/log');$('log').textContent=(l.lines||[]).join('\n')}catch(e){}}
 }
 $('lf').onsubmit=async e=>{e.preventDefault();
@@ -266,7 +310,13 @@ async function install(what){
 }
 $('b-inst').onclick=()=>install('masterdns');
 $('b-panel').onclick=()=>install('panel');
-$('b-chk').onclick=()=>act($('um'),async()=>{const u=await api('/api/updates',{force:true});return{ok:!u.error,message:u.error||'Проверено: MasterDNS '+(u.masterdns||'?')+(u.panel?', панель '+u.panel:'')}},'Проверяю GitHub…');
+$('b-ft').onclick=()=>install('freeturn');
+$('b-qw').onclick=()=>install('qwdtt');
+$('b-chk').onclick=()=>act($('um'),async()=>{const u=await api('/api/updates',{force:true});const s=await api('/api/status'),c=s.clients||{};return{ok:!u.error,message:u.error||'Проверено: MasterDNS '+(u.masterdns||'?')+(u.panel?', панель '+u.panel:'')+', FreeTurn '+((c.freeturn||{}).latest||'?')+', qwdtt '+((c.qwdtt||{}).latest||'нет сборки')}},'Проверяю GitHub…');
+$('b-pair').onclick=()=>act($('dm'),async()=>{const c=$('pcode').value.trim();if(!c)throw new Error('введите код');const j=await api('/api/device',{action:'pair',code:c});$('pcode').value='';return j},'Привязываю и получаю настройки… (до минуты)');
+$('b-dref').onclick=()=>act($('dm'),()=>api('/api/device',{action:'refresh'}),'Запрашиваю сайт…');
+$('b-dsite').onclick=()=>{if(confirm('Заменить ручные настройки MasterDNS настройками с сайта?'))act($('dm'),()=>api('/api/device',{action:'usesite'}),'Получаю настройки с сайта…')};
+$('b-dun').onclick=()=>{if(confirm('Отвязать роутер от подписки? Текущие настройки останутся, но перестанут обновляться с сайта.'))act($('dm'),()=>api('/api/device',{action:'unpair'}),'Отвязываю…')};
 $('b-link').onclick=()=>act($('lkm'),async()=>{const v=$('link').value.trim();if(!v)throw new Error('вставьте ссылку');const j=await api('/api/link',{link:v});$('link').value='';return j});
 $('b-key').onclick=()=>act($('km'),async()=>{const v=$('key').value.trim();if(!v)throw new Error('вставьте ключ');const j=await api('/api/key',{key:v});$('key').value='';return j});
 $('b-res').onclick=()=>act($('rm'),()=>api('/api/resolvers',{list:$('res').value}));
@@ -275,6 +325,7 @@ $('b-pxc').onclick=()=>act($('pm'),()=>api('/api/proxy',{action:'create'}),'Со
 $('b-pxd').onclick=()=>{if(confirm('Удалить Proxy-соединение MasterDNS? Оно будет убрано и из политик.'))act($('pm'),()=>api('/api/proxy',{action:'delete'}),'Удаляю…')};
 $('b-wdi').onclick=()=>{const n=parseInt($('wdi').value,10);if(!(n>=15&&n<=3600)){msg($('pm'),'err','Интервал — от 15 до 3600 секунд');return}setOpt($('pm'),{watchInterval:n})};
 $('wd').onchange=e=>setOpt($('pm'),{watchdog:e.target.checked});
+$('burst').onchange=e=>act($('rm'),()=>api('/api/action',{action:e.target.checked?'burst-on':'burst-off'}));
 $('autoupd').onchange=e=>setOpt($('um'),{autoUpdate:e.target.checked});
 $('reqlogin').onchange=e=>{const on=e.target.checked;
   if(!on&&!confirm('Открывать панель без пароля для всех устройств домашней сети?')){e.target.checked=true;return}

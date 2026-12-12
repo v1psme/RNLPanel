@@ -301,11 +301,13 @@ func watchdogLoop() {
 			if _, err := ndm("interface " + p.Name + " down"); err == nil {
 				os.WriteFile(wdMarker, []byte(now), 0600)
 				event(fmt.Sprintf("туннель не работает (%d проверок подряд) — %s выключено, политика перейдёт на следующий канал", fails, p.Name))
+				queueEvent("client_down", "masterdns", fmt.Sprintf("%d failed probes, %s down", fails, p.Name))
 			}
 		case !p.Up && downByUs && oks >= wdOKMin:
 			if _, err := ndm("interface " + p.Name + " up"); err == nil {
 				os.Remove(wdMarker)
 				event("туннель снова работает — " + p.Name + " включено")
+				queueEvent("client_up", "masterdns", p.Name+" up")
 			}
 		}
 	}

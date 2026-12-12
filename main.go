@@ -1,4 +1,5 @@
-// masterdns-ui — лёгкая веб-панель для клиента MasterDNS на роутере Keenetic/Entware.
+// RNKeenPanel (бывш. masterdns-ui; процесс пока называется masterdns-ui) — лёгкая веб-панель на роутере Keenetic/Entware:
+// MasterDNS сейчас, FreeTurn и qwdtt — по плану. Настройки берёт с сайта по токену устройства или из вставленной ссылки.
 //
 // Вход без пароля из LAN; в настройках можно требовать логин/пароль администратора роутера (проверяет сам Keenetic через /auth).
 // Позволяет вставить ссылку masterdns:// или ключ, править резолверы, управлять службой,
@@ -41,7 +42,6 @@ import (
 
 const (
 	dir      = "/opt/etc/masterdns"
-	cfgPath  = dir + "/client_config.toml"
 	resPath  = dir + "/client_resolvers.txt"
 	svcPath  = "/opt/etc/init.d/S97masterdns"
 	logPath  = "/opt/var/log/masterdns.log"
@@ -49,6 +49,9 @@ const (
 	uiPath   = dir + "/ui.json"
 	socksPrt = "18000"
 )
+
+// var, чтобы тесты могли подменить путь
+var cfgPath = dir + "/client_config.toml"
 
 //go:embed index.html
 var indexHTML []byte
@@ -234,7 +237,7 @@ func fixLocal(txt string) string {
 	txt = cfgSet(txt, "LISTEN_PORT", socksPrt)
 	txt = cfgSet(txt, "PROTOCOL_TYPE", `"SOCKS5"`)
 	txt = cfgSet(txt, "RESOLVERS_FILE_PATH", `"client_resolvers.txt"`)
-	return txt
+	return applyOverrides(txt)
 }
 
 func checkKey(key, method string) error {
@@ -256,6 +259,8 @@ func checkKey(key, method string) error {
 func writeCfg(txt string) error {
 	if old, err := os.ReadFile(cfgPath); err == nil {
 		os.WriteFile(cfgPath+".bak", old, 0600)
+		adoptOverrides(string(old)) // правки, сделанные в конфиге руками, не теряем
+		txt = applyOverrides(txt)
 	}
 	tmp := cfgPath + ".tmp"
 	if err := os.WriteFile(tmp, []byte(txt), 0600); err != nil {
@@ -442,7 +447,7 @@ func waitResult() (bool, string) {
 			return true, "Туннель поднят: " + after(v, "testing:") + " резолверов. " + strings.ReplaceAll(after(lastMatch(l, "Selected Synced"), "]"), "Selected Synced ", "")
 		}
 		if lastMatch(l, "No valid connections found") != "" {
-			return false, "Сервер отверг все проверки — проверьте ключ/ссылку и резолверы. Если домен новый — подождите несколько минут: DNS мог запомнить, что его нет; клиент продолжает попытки."
+			return false, "Сервер отверг все проверки — проверьте ключ/ссылку и резолверы. Если домен новый — подождите несколько минут: DNS мог запомнить, что его нет; клиент продолжает попытки." + burstHint(l)
 		}
 	}
 	return false, "Нет итога за 60 с — смотрите журнал."
@@ -461,6 +466,30 @@ func restartAndWait() (bool, string) {
 	mtuMu.Unlock()
 	svc("start")
 	return waitResult()
+}
+
+// parseMasterDNSLink — masterdns://v1/<base64url TOML> → текст конфига (проверенный).
+func parseMasterDNSLink(link string) (string, error) {
+	link = strings.Join(strings.Fields(link), "")
+	if !strings.HasPrefix(link, "masterdns://v1/") {
+		return "", errors.New("ссылка должна начинаться с masterdns://v1/")
+	}
+	b64 := strings.TrimRight(strings.TrimPrefix(link, "masterdns://v1/"), "=")
+	raw, err := base64.RawURLEncoding.DecodeString(b64)
+	if err != nil {
+		raw, err = base64.RawStdEncoding.DecodeString(b64)
+	}
+	if err != nil {
+		return "", errors.New("ссылка повреждена или обрезана — скопируйте целиком")
+	}
+	t := string(raw)
+	if cfgGet(t, "DOMAINS") == "" || !keyLineRe.MatchString(t) {
+		return "", errors.New("это не ссылка MasterDNS (нет DOMAINS/ENCRYPTION_KEY)")
+	}
+	if err := checkKey(cfgGet(t, "ENCRYPTION_KEY"), cfgGet(t, "DATA_ENCRYPTION_METHOD")); err != nil {
+		return "", err
+	}
+	return t, nil
 }
 
 // ---------- API ----------
@@ -493,6 +522,9 @@ func status() resp {
 	if len(errs) > 3 {
 		errs = errs[len(errs)-3:]
 	}
+	if h := burstHint(l); h != "" {
+		errs = append(errs, strings.TrimSpace(h))
+	}
 	valid, mtu := mtuResult(pid)
 	socks, w, set := socksUp(), watchState(), getSettings()
 	st := resp{
@@ -517,6 +549,10 @@ func status() resp {
 		"panel":      version,
 		"arch":       runtime.GOARCH,
 		"updates":    cachedUpdates(),
+		"device":     deviceStatus(),
+		"burstTest":  burstTestEnabled(t),
+		"overrides":  overridesStatus(),
+		"clients":    clientsStatus(),
 	}
 	if pid != "" {
 		st["rssMB"] = rssMB(pid)
@@ -542,26 +578,8 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 400, resp{"error": "неверный запрос"})
 			return
 		}
-		link := strings.Join(strings.Fields(in.Link), "")
-		if !strings.HasPrefix(link, "masterdns://v1/") {
-			jsonOut(w, 400, resp{"error": "ссылка должна начинаться с masterdns://v1/"})
-			return
-		}
-		b64 := strings.TrimRight(strings.TrimPrefix(link, "masterdns://v1/"), "=")
-		raw, err := base64.RawURLEncoding.DecodeString(b64)
+		t, err := parseMasterDNSLink(in.Link)
 		if err != nil {
-			raw, err = base64.RawStdEncoding.DecodeString(b64)
-		}
-		if err != nil {
-			jsonOut(w, 400, resp{"error": "ссылка повреждена или обрезана — скопируйте целиком"})
-			return
-		}
-		t := string(raw)
-		if cfgGet(t, "DOMAINS") == "" || !keyLineRe.MatchString(t) {
-			jsonOut(w, 400, resp{"error": "это не ссылка MasterDNS (нет DOMAINS/ENCRYPTION_KEY)"})
-			return
-		}
-		if err := checkKey(cfgGet(t, "ENCRYPTION_KEY"), cfgGet(t, "DATA_ENCRYPTION_METHOD")); err != nil {
 			jsonOut(w, 400, resp{"error": err.Error()})
 			return
 		}
@@ -572,6 +590,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ensureResolvers()
+		markManual("masterdns")
 		ok, msg := restartAndWait()
 		jsonOut(w, 200, resp{"ok": ok, "message": "Ссылка сохранена. " + msg})
 
@@ -598,6 +617,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 500, resp{"error": err.Error()})
 			return
 		}
+		markManual("masterdns")
 		ok, msg := restartAndWait()
 		jsonOut(w, 200, resp{"ok": ok, "message": "Ключ сохранён. " + msg})
 
@@ -651,6 +671,13 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		case "enable":
 			os.Chmod(svcPath, 0755)
 			jsonOut(w, 200, resp{"ok": true, "message": "Автозапуск включён."})
+		case "burst-on", "burst-off":
+			ok, msg, err := setBurstTest(in.Action == "burst-on")
+			if err != nil {
+				jsonOut(w, 400, resp{"error": err.Error()})
+				return
+			}
+			jsonOut(w, 200, resp{"ok": ok, "message": msg})
 		case "disable":
 			svc("stop")
 			os.Chmod(svcPath, 0644)
@@ -755,6 +782,9 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		readJSON(r, &in)
 		jsonOut(w, 200, checkUpdates(in.Force))
 
+	case "/api/device":
+		handleDevice(w, r)
+
 	case "/api/progress":
 		jsonOut(w, 200, getProgress())
 
@@ -771,6 +801,14 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			msg, err = installMasterDNS()
 		case "panel":
 			msg, restart, err = updatePanel()
+		case "freeturn":
+			msg, err = installClient(ftSpec)
+		case "qwdtt":
+			msg, err = installClient(qwSpec)
+		case "freeturn-remove":
+			msg, err = removeClient(ftSpec)
+		case "qwdtt-remove":
+			msg, err = removeClient(qwSpec)
 		default:
 			err = errors.New("неизвестный компонент")
 		}
@@ -864,6 +902,7 @@ func main() {
 		return
 	}
 	loadSettings()
+	adoptOverridesFromDisk()
 	setTimezone()
 	if *noauth && !strings.HasPrefix(*listen, "127.0.0.1:") {
 		log.Fatal("-noauth-loopback допустим только с -listen 127.0.0.1:порт")
@@ -899,8 +938,10 @@ func main() {
 		handleAPI(w, r)
 	})
 	srv := &http.Server{Addr: *listen, Handler: checkHost(mux), ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 300 * time.Second, IdleTimeout: 60 * time.Second}
+	loadDevice()
 	go watchdogLoop()
 	go autoUpdateLoop()
-	log.Printf("masterdns-ui %s on http://%s", version, *listen)
+	go deviceLoop()
+	log.Printf("RNKeenPanel (masterdns-ui) %s on http://%s", version, *listen)
 	log.Fatal(srv.ListenAndServe())
 }

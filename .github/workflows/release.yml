@@ -4,11 +4,20 @@ on:
     tags: ['v*']
 permissions:
   contents: write
+env:
+  # клиент qwdtt: апстримный go_client (GPL-3.0), версия должна совпадать с сервером на amster
+  QWDTT_TAG: v1.5.1
+  QWDTT_COMMIT: 81179e5476d5a761872479383e82a7404f64beb0
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SpaceNeuroX/proxy-turn-vk-android
+          ref: ${{ env.QWDTT_TAG }}
+          path: qwdtt-src
       - uses: actions/setup-go@v5
         with:
           go-version: '1.22'
@@ -20,9 +29,33 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -trimpath -ldflags "$LD" -o dist/masterdns-ui-linux-mipsle .
           CGO_ENABLED=0 GOOS=linux GOARCH=mips   GOMIPS=softfloat go build -trimpath -ldflags "$LD" -o dist/masterdns-ui-linux-mips .
           CGO_ENABLED=0 GOOS=linux GOARCH=arm    GOARM=7          go build -trimpath -ldflags "$LD" -o dist/masterdns-ui-linux-arm .
+          # переименование в RNKeenPanel: те же байты под новым именем; старые имена нужны стоящим панелям v0.3.x
+          for f in dist/masterdns-ui-linux-*; do cp "$f" "dist/rnkeenpanel-linux-${f##*-linux-}"; done
           cp install.sh dist/
-          cd dist && sha256sum masterdns-ui-linux-* install.sh > SHA256SUMS
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - name: Build qwdtt client
+        run: |
+          test "$(git -C qwdtt-src rev-parse HEAD)" = "$QWDTT_COMMIT"
+          cp build/qwdtt/go.mod build/qwdtt/go.sum qwdtt-src/go_client/
+          cd qwdtt-src/go_client
+          D="$GITHUB_WORKSPACE/dist"
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64                 go build -trimpath -ldflags "-s -w" -o $D/qwdtt-client-linux-arm64 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o $D/qwdtt-client-linux-mipsle .
+          CGO_ENABLED=0 GOOS=linux GOARCH=mips   GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o $D/qwdtt-client-linux-mips .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm    GOARM=7          go build -trimpath -ldflags "-s -w" -o $D/qwdtt-client-linux-arm .
+          echo "${QWDTT_TAG#v}" > $D/qwdtt-version.txt
+      - name: Build qwdtt server (amster)
+        # тот же Go, что у сервера на amster: sha256 должен совпасть с работающим (30f0122a… для v1.5.1)
+        run: |
+          cd qwdtt-src
+          GOTOOLCHAIN=go1.25.14 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o $GITHUB_WORKSPACE/dist/qwdtt-server-linux-amd64 ./server
+      - name: Checksums
+        run: |
+          cd dist && sha256sum masterdns-ui-linux-* rnkeenpanel-linux-* qwdtt-client-linux-* qwdtt-server-linux-amd64 qwdtt-version.txt install.sh > SHA256SUMS
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --notes "qwdtt-client-linux-*, qwdtt-server-linux-amd64: сборка go_client и server из https://github.com/SpaceNeuroX/proxy-turn-vk-android (GPL-3.0), тег $QWDTT_TAG, коммит $QWDTT_COMMIT, go.mod/go.sum — build/qwdtt в этом репозитории."

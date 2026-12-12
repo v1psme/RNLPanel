@@ -44,6 +44,7 @@ type asset struct {
 type release struct {
 	Tag    string  `json:"tag_name"`
 	Assets []asset `json:"assets"`
+	Source string  `json:"-"` // "зеркало" или "GitHub" — для сообщений
 }
 
 // transport4 — только IPv4: IPv6-маршрут роутера может вести в неработающее Proxy-соединение,
@@ -60,10 +61,10 @@ var transport4 = &http.Transport{
 
 var gh = &http.Client{Timeout: 3 * time.Minute, Transport: transport4}
 
-func latestRelease(r string) (*release, error) {
+func ghLatestRelease(r string) (*release, error) {
 	req, _ := http.NewRequest("GET", "https://api.github.com/repos/"+r+"/releases/latest", nil)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "masterdns-ui")
+	req.Header.Set("User-Agent", "RNKeenPanel/"+version)
 	resp, err := gh.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("GitHub недоступен: %v", err)
@@ -72,7 +73,7 @@ func latestRelease(r string) (*release, error) {
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("GitHub ответил %d для %s", resp.StatusCode, r)
 	}
-	var rel release
+	rel := release{Source: "GitHub"}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); err != nil {
 		return nil, err
 	}
@@ -95,7 +96,7 @@ func (r *release) sum(a *asset) (string, error) {
 	}
 	for _, n := range []string{"SHA256SUMS", "SHA256SUMS.txt", "sha256sums.txt"} {
 		if s := r.find(n); s != nil {
-			resp, err := gh.Get(s.URL)
+			resp, err := fetch(s.URL)
 			if err != nil {
 				return "", err
 			}
@@ -222,18 +223,21 @@ func checkUpdates(force bool) Updates {
 	}
 	u := Updates{PanelRepo: repo, checkedAt: time.Now(), Checked: time.Now().Format("02.01 15:04")}
 	var errs []string
-	if r, err := latestRelease(mdnsRepo); err == nil {
+	if r, err := latestRelease(mdnsRepo, mdnsAssetName()); err == nil {
 		u.MasterDNS = r.Tag
 	} else {
 		errs = append(errs, "MasterDNS: "+err.Error())
 	}
 	if repo != "" {
-		if r, err := latestRelease(repo); err == nil {
+		if r, err := latestRelease(repo, panelAssetName()); err == nil {
 			u.Panel = r.Tag
 			u.PanelNew = semverNewer(r.Tag, version)
 		} else {
 			errs = append(errs, "панель: "+err.Error())
 		}
+	}
+	if cu := checkClientUpdates(); cu.Error != "" {
+		errs = append(errs, cu.Error)
 	}
 	u.Error = strings.Join(errs, "; ")
 	updMu.Lock()
@@ -281,7 +285,7 @@ func (p progReader) Read(b []byte) (int, error) {
 // ---------- установка MasterDNS ----------
 
 func download(a *asset, want string, handle func(io.Reader) error) error {
-	resp, err := gh.Get(a.URL)
+	resp, err := fetch(a.URL)
 	if err != nil {
 		return fmt.Errorf("загрузка %s: %v", a.Name, err)
 	}
@@ -308,7 +312,7 @@ func download(a *asset, want string, handle func(io.Reader) error) error {
 func installMasterDNS() (string, error) {
 	setPhase("check", 0)
 	defer setPhase("", 0)
-	rel, err := latestRelease(mdnsRepo)
+	rel, err := latestRelease(mdnsRepo, mdnsAssetName())
 	if err != nil {
 		return "", err
 	}
@@ -378,7 +382,7 @@ func installMasterDNS() (string, error) {
 	os.MkdirAll(dir, 0700)
 	ensureResolvers()
 	ensureService()
-	msg := "MasterDNS " + rel.Tag + " установлен."
+	msg := "MasterDNS " + rel.Tag + " установлен (" + rel.Source + ")."
 	if wasRunning {
 		ok, m := restartAndWait()
 		msg += " " + m
@@ -401,7 +405,7 @@ func updatePanel() (string, bool, error) {
 	if repo == "" {
 		return "", false, errors.New("в этой сборке не задан репозиторий панели")
 	}
-	rel, err := latestRelease(repo)
+	rel, err := latestRelease(repo, panelAssetName())
 	if err != nil {
 		return "", false, err
 	}
@@ -444,7 +448,7 @@ func updatePanel() (string, bool, error) {
 	if err := os.Rename(tmp, self); err != nil {
 		return "", false, err
 	}
-	log.Printf("panel updated %s -> %s, restarting", version, rel.Tag)
+	log.Printf("panel updated %s -> %s (%s), restarting", version, rel.Tag, rel.Source)
 	go func() { time.Sleep(time.Second); os.Exit(0) }() // служба перезапустит через 5 с
 	return "Панель обновлена до " + rel.Tag + ", перезапускается.", true, nil
 }

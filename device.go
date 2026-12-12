@@ -1,0 +1,699 @@
+// Привязка роутера к подписке на сайте и получение настроек по токену устройства (API v1, PLAN раздел 6).
+//
+// Токен и последний конфиг с сайта содержат секреты: файлы 600 в каталоге 700, наружу через API панели
+// не отдаются, в журнал не пишутся. Ручная вставка ссылки остаётся запасным путём и помечает настройку
+// «вручную» — сайт её не перезаписывает, пока пользователь не нажмёт «Брать с сайта».
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+var ( // переменные — чтобы тесты могли подменить каталог
+	rnDir       = "/opt/etc/rnkeenpanel"
+	devPath     = rnDir + "/device.json"
+	siteCfgPath = rnDir + "/site-config.json"
+)
+
+const (
+	defaultSite  = "https://rednetline.com"
+	defaultPoll  = 900
+	minPoll      = 60
+	eventsMax    = 200
+	eventsBatch  = 50
+	eventsPeriod = 60 * time.Second
+)
+
+// Device — /opt/etc/rnkeenpanel/device.json (600).
+type Device struct {
+	Salt             string          `json:"salt"`
+	ID               string          `json:"deviceId"`
+	Site             string          `json:"site,omitempty"`
+	Token            string          `json:"token,omitempty"`
+	SubscriptionID   string          `json:"subscriptionId,omitempty"`
+	DeviceName       string          `json:"deviceName,omitempty"`
+	PairedAt         string          `json:"pairedAt,omitempty"`
+	Poll             int             `json:"pollSeconds,omitempty"`
+	ETag             string          `json:"etag,omitempty"`
+	Manual           map[string]bool `json:"manual,omitempty"` // "masterdns": настройки введены вручную
+	Unpaired         string          `json:"unpaired,omitempty"`
+	LastPanelVersion string          `json:"lastPanelVersion,omitempty"`
+}
+
+// SiteConfig — ответ GET /api/device/config.
+type SiteConfig struct {
+	Version      int    `json:"version"`
+	Rev          string `json:"rev"`
+	PollSeconds  int    `json:"pollSeconds"`
+	Subscription struct {
+		ID        string `json:"id"`
+		Active    bool   `json:"active"`
+		ExpiresAt string `json:"expiresAt"`
+	} `json:"subscription"`
+	MasterDNS *struct {
+		Enabled bool    `json:"enabled"`
+		Link    *string `json:"link"`
+		ReadyAt *string `json:"readyAt"`
+	} `json:"masterdns"`
+	FreeTurn *struct {
+		Enabled         bool    `json:"enabled"`
+		QuotaBlocked    bool    `json:"quotaBlocked"`
+		DefaultProvider *string `json:"defaultProvider"`
+		Providers       struct {
+			Workspace *struct {
+				Links []string `json:"links"`
+			} `json:"workspace"`
+			VK *struct {
+				Links []string `json:"links"`
+			} `json:"vk"`
+		} `json:"providers"`
+		Locations []struct {
+			Code   string `json:"code"`
+			NameRu string `json:"nameRu"`
+			Online bool   `json:"online"`
+			Link   string `json:"link"`
+		} `json:"locations"`
+		MinClientVersion *string `json:"minClientVersion"`
+		MaxClientVersion *string `json:"maxClientVersion"`
+	} `json:"freeturn"`
+	QWDTT *struct {
+		Enabled    bool    `json:"enabled"`
+		LockedNode *string `json:"lockedNode"`
+		Nodes      []struct {
+			Code    string `json:"code"`
+			NameRu  string `json:"nameRu"`
+			Blocked bool   `json:"blocked"`
+		} `json:"nodes"`
+	} `json:"qwdtt"`
+}
+
+type siteEvent struct {
+	TS     string `json:"ts"`
+	Type   string `json:"type"`
+	Client string `json:"client"`
+	Detail string `json:"detail,omitempty"`
+}
+
+var (
+	devMu    sync.Mutex
+	dev      Device
+	devState struct {
+		lastPoll, lastErr, subNote, mdnsNote string
+		nextPoll                             time.Time
+		cfg                                  *SiteConfig
+	}
+	pollMu  sync.Mutex // один запрос конфига за раз
+	devWake = make(chan struct{}, 1)
+
+	evMu     sync.Mutex
+	evQueue  []siteEvent
+	evLastAt time.Time
+
+	site = &http.Client{Timeout: 30 * time.Second, Transport: transport4}
+)
+
+// ---------- хранение ----------
+
+func writeSecret(path string, b []byte) error {
+	if err := os.MkdirAll(rnDir, 0700); err != nil {
+		return err
+	}
+	os.Chmod(rnDir, 0700)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0600); err != nil {
+		return err
+	}
+	os.Chmod(tmp, 0600)
+	return os.Rename(tmp, path)
+}
+
+// saveDevice — вызывать под devMu.
+func saveDevice() error {
+	b, _ := json.MarshalIndent(dev, "", " ")
+	return writeSecret(devPath, b)
+}
+
+func ndmField(cmd, field string) string {
+	out, err := ndm(cmd)
+	if err != nil {
+		return ""
+	}
+	m := regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(field) + `:\s*(.+?)\s*$`).FindStringSubmatch(out)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// loadDevice читает device.json и один раз создаёт стабильный deviceId:
+// sha256(серийный номер + соль), чтобы переустановка панели не занимала новый слот устройства.
+func loadDevice() {
+	devMu.Lock()
+	defer devMu.Unlock()
+	if b, err := os.ReadFile(devPath); err == nil {
+		json.Unmarshal(b, &dev)
+	}
+	changed := false
+	if dev.Salt == "" {
+		dev.Salt = randHex(16)
+		changed = true
+	}
+	if dev.ID == "" {
+		sum := sha256.Sum256([]byte(ndmField("show defaults", "serial") + ":" + dev.Salt))
+		dev.ID = hex.EncodeToString(sum[:])[:32]
+		changed = true
+	}
+	if dev.LastPanelVersion != version {
+		if dev.LastPanelVersion != "" && dev.Token != "" {
+			queueEvent("panel_updated", "panel", version)
+		}
+		dev.LastPanelVersion = version
+		changed = true
+	}
+	if changed {
+		if err := saveDevice(); err != nil {
+			log.Printf("device.json: %v", err)
+		}
+	}
+	if b, err := os.ReadFile(siteCfgPath); err == nil {
+		var c SiteConfig
+		if json.Unmarshal(b, &c) == nil {
+			devState.cfg = &c
+		}
+	}
+}
+
+func siteBase() string {
+	if dev.Site != "" {
+		return strings.TrimRight(dev.Site, "/")
+	}
+	return defaultSite
+}
+
+func isManual(what string) bool {
+	devMu.Lock()
+	defer devMu.Unlock()
+	return dev.Manual[what]
+}
+
+// markManual — пользователь сам ввёл настройки; сайт их больше не перезаписывает.
+func markManual(what string) {
+	devMu.Lock()
+	defer devMu.Unlock()
+	if dev.Manual == nil {
+		dev.Manual = map[string]bool{}
+	}
+	if !dev.Manual[what] {
+		dev.Manual[what] = true
+		saveDevice()
+	}
+}
+
+// ---------- HTTP к сайту ----------
+
+type siteErr struct {
+	Status     int
+	Code, Text string
+	RetryAfter time.Duration
+}
+
+func (e *siteErr) Error() string {
+	if e.Text != "" {
+		return e.Text
+	}
+	if e.Code != "" {
+		return fmt.Sprintf("сайт ответил %d (%s)", e.Status, e.Code)
+	}
+	return fmt.Sprintf("сайт ответил %d", e.Status)
+}
+
+func siteCall(method, path, token, etag string, body any) (int, []byte, http.Header, error) {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	devMu.Lock()
+	base, id := siteBase(), dev.ID
+	devMu.Unlock()
+	req, err := http.NewRequest(method, base+path, rd)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	req.Header.Set("User-Agent", "RNKeenPanel/"+version)
+	req.Header.Set("X-Device-Id", id)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	r, err := site.Do(req)
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("сайт недоступен: %v", err)
+	}
+	defer r.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if r.StatusCode >= 400 {
+		e := &siteErr{Status: r.StatusCode}
+		var j struct{ Error, Message string }
+		if json.Unmarshal(b, &j) == nil {
+			e.Code, e.Text = j.Error, j.Message
+		}
+		if s, err := strconv.Atoi(r.Header.Get("Retry-After")); err == nil && s > 0 {
+			e.RetryAfter = time.Duration(s) * time.Second
+		}
+		return r.StatusCode, b, r.Header, e
+	}
+	return r.StatusCode, b, r.Header, nil
+}
+
+// ---------- привязка ----------
+
+var codeRe = regexp.MustCompile(`^[A-Z0-9]{8}$`)
+
+func normCode(s string) (string, error) {
+	s = strings.ToUpper(strings.Map(func(r rune) rune {
+		if r == '-' || r == ' ' {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(s)))
+	if !codeRe.MatchString(s) {
+		return "", errors.New("код — 8 символов вида XXXX-XXXX из личного кабинета")
+	}
+	return s[:4] + "-" + s[4:], nil
+}
+
+func pairDevice(code string) (string, error) {
+	c, err := normCode(code)
+	if err != nil {
+		return "", err
+	}
+	devMu.Lock()
+	id := dev.ID
+	devMu.Unlock()
+	name := ndmField("show version", "description")
+	if name == "" {
+		name = "Keenetic"
+	}
+	_, b, _, err := siteCall("POST", "/api/device/pair", "", "", map[string]string{
+		"code": c, "deviceId": id, "name": name, "model": ndmField("show version", "hw_id"),
+		"serial": ndmField("show defaults", "serial"), "panelVersion": version, "arch": runtime.GOARCH,
+	})
+	if err != nil {
+		var se *siteErr
+		if errors.As(err, &se) {
+			switch se.Code {
+			case "invalid_code":
+				return "", errors.New("код не подошёл: неверный, уже использован или прошло 10 минут — получите новый в личном кабинете")
+			case "device_limit":
+				return "", errors.New("к подписке привязано максимальное число роутеров — отвяжите лишний в личном кабинете")
+			case "subscription_inactive":
+				return "", errors.New("подписка неактивна")
+			}
+			if se.Status == 429 {
+				return "", errors.New("слишком много неверных кодов, попробуйте через 10 минут")
+			}
+		}
+		return "", err
+	}
+	var j struct {
+		Token, SubscriptionID, DeviceName string
+		PollSeconds                       int
+	}
+	if json.Unmarshal(b, &j) != nil || j.Token == "" {
+		return "", errors.New("сайт вернул неожиданный ответ")
+	}
+	devMu.Lock()
+	dev.Token, dev.SubscriptionID, dev.DeviceName = j.Token, j.SubscriptionID, j.DeviceName
+	dev.Poll, dev.ETag, dev.Unpaired = j.PollSeconds, "", ""
+	dev.PairedAt = time.Now().Format("02.01.2006 15:04")
+	dev.Manual = nil // после привязки настройки берутся с сайта
+	err = saveDevice()
+	devMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	log.Printf("paired to subscription %s as %q", j.SubscriptionID, j.DeviceName)
+	msg := "Роутер привязан к подписке."
+	if m, err := pollConfig(); err != nil {
+		msg += " Настройки пока не получены: " + err.Error()
+	} else if m != "" {
+		msg += " " + m
+	}
+	return msg, nil
+}
+
+func unpairDevice() string {
+	devMu.Lock()
+	tok := dev.Token
+	devMu.Unlock()
+	note := ""
+	if tok != "" {
+		if _, _, _, err := siteCall("DELETE", "/api/device/self", tok, "", nil); err != nil {
+			var se *siteErr
+			if !errors.As(err, &se) || se.Status != 401 {
+				note = " Сайт не ответил (" + err.Error() + ") — удалите роутер и в личном кабинете."
+			}
+		}
+	}
+	devMu.Lock()
+	dev.Token, dev.SubscriptionID, dev.DeviceName, dev.PairedAt, dev.ETag, dev.Unpaired = "", "", "", "", "", ""
+	saveDevice()
+	devState.cfg, devState.lastErr, devState.subNote, devState.mdnsNote = nil, "", "", ""
+	devMu.Unlock()
+	os.Remove(siteCfgPath)
+	evMu.Lock()
+	evQueue = nil
+	evMu.Unlock()
+	return "Роутер отвязан. Текущие настройки MasterDNS остались, дальше они меняются только вручную." + note
+}
+
+// ---------- конфигурация ----------
+
+// pollConfig запрашивает конфиг и применяет его. Возвращает короткий итог для пользователя.
+func pollConfig() (string, error) {
+	pollMu.Lock()
+	defer pollMu.Unlock()
+	devMu.Lock()
+	tok, etag := dev.Token, dev.ETag
+	devMu.Unlock()
+	if tok == "" {
+		return "", errors.New("роутер не привязан")
+	}
+	code, b, h, err := siteCall("GET", "/api/device/config", tok, etag, nil)
+	now := time.Now().Format("02.01 15:04:05")
+	devMu.Lock()
+	devState.lastPoll = now
+	devMu.Unlock()
+	if err != nil {
+		var se *siteErr
+		devMu.Lock()
+		defer devMu.Unlock()
+		if errors.As(err, &se) {
+			switch {
+			case se.Status == 401:
+				dev.Token, dev.ETag = "", ""
+				dev.Unpaired = "Роутер отвязан от подписки на сайте (" + now + "). Работает на последних настройках; чтобы снова получать их с сайта, привяжите заново."
+				saveDevice()
+				devState.lastErr = ""
+				log.Print("device token revoked by site")
+				return "", errors.New(dev.Unpaired)
+			case se.Status == 403:
+				devState.subNote = "Подписка неактивна — настройки с сайта не обновляются."
+				devState.lastErr = ""
+				return "", errors.New(devState.subNote)
+			case se.RetryAfter > 0:
+				devState.nextPoll = time.Now().Add(se.RetryAfter)
+			}
+		}
+		devState.lastErr = err.Error()
+		return "", err
+	}
+	devMu.Lock()
+	devState.lastErr, devState.subNote = "", ""
+	devMu.Unlock()
+	if code == http.StatusNotModified {
+		return "Изменений на сайте нет.", nil
+	}
+	var c SiteConfig
+	if err := json.Unmarshal(b, &c); err != nil || c.Version != 1 {
+		devMu.Lock()
+		devState.lastErr = "сайт прислал конфиг неизвестного формата"
+		devMu.Unlock()
+		queueEvent("config_error", "panel", "unknown config format")
+		return "", errors.New("сайт прислал конфиг неизвестного формата — обновите панель")
+	}
+	if err := writeSecret(siteCfgPath, b); err != nil {
+		return "", err
+	}
+	devMu.Lock()
+	devState.cfg = &c
+	if e := h.Get("ETag"); e != "" {
+		dev.ETag = e
+	} else if c.Rev != "" {
+		dev.ETag = `"` + c.Rev + `"`
+	}
+	if c.PollSeconds > 0 {
+		dev.Poll = c.PollSeconds
+	}
+	saveDevice()
+	devMu.Unlock()
+	return applySiteConfig(&c), nil
+}
+
+// applySiteConfig применяет блоки конфига. FreeTurn и qwdtt пока только показываются:
+// их клиенты появятся в следующих версиях панели, и сайт отдаёт их выключенными.
+func applySiteConfig(c *SiteConfig) string {
+	var out []string
+	note := ""
+	m := c.MasterDNS
+	switch {
+	case m == nil:
+		note = "MasterDNS нет в подписке."
+	case !m.Enabled:
+		note = "MasterDNS выключен на сайте."
+	case m.Link == nil || *m.Link == "":
+		note = "MasterDNS готовится на сайте."
+		if m.ReadyAt != nil {
+			if t, err := time.Parse(time.RFC3339, *m.ReadyAt); err == nil {
+				note = "MasterDNS будет готов в " + t.Local().Format("15:04") + "."
+				devMu.Lock()
+				devState.nextPoll = t.Add(10 * time.Second)
+				devMu.Unlock()
+			}
+		}
+	case isManual("masterdns"):
+		note = "MasterDNS настроен вручную — настройки с сайта не применяются."
+	default:
+		t, err := parseMasterDNSLink(*m.Link)
+		if err != nil {
+			note = "Ссылка MasterDNS с сайта не подошла: " + err.Error()
+			queueEvent("config_error", "masterdns", err.Error())
+			break
+		}
+		cur, _ := os.ReadFile(cfgPath)
+		adoptOverrides(string(cur)) // ручные правки конфига не считаем расхождением с сайтом
+		if fixLocal(string(cur)) == fixLocal(t) {
+			note = "MasterDNS: настройки совпадают с сайтом."
+			break
+		}
+		mu.Lock()
+		err = writeCfg(fixLocal(t))
+		var ok bool
+		var msg string
+		if err == nil {
+			ensureResolvers()
+			ok, msg = restartAndWait()
+		}
+		mu.Unlock()
+		if err != nil {
+			note = "Не удалось записать настройки MasterDNS: " + err.Error()
+			queueEvent("config_error", "masterdns", err.Error())
+			break
+		}
+		note = "MasterDNS: новые настройки с сайта применены. " + msg
+		queueEvent("config_applied", "masterdns", c.Rev)
+		if !ok {
+			queueEvent("config_error", "masterdns", "tunnel did not come up after applying site config")
+		}
+		event("применены настройки MasterDNS с сайта")
+	}
+	devMu.Lock()
+	devState.mdnsNote = note
+	devMu.Unlock()
+	out = append(out, note)
+	return strings.Join(out, " ")
+}
+
+// ---------- события ----------
+
+func queueEvent(typ, client, detail string) {
+	if len(detail) > 500 {
+		detail = detail[:500]
+	}
+	evMu.Lock()
+	defer evMu.Unlock()
+	evQueue = append(evQueue, siteEvent{TS: time.Now().Format(time.RFC3339), Type: typ, Client: client, Detail: detail})
+	if len(evQueue) > eventsMax {
+		evQueue = evQueue[len(evQueue)-eventsMax:]
+	}
+}
+
+func sendEvents() {
+	devMu.Lock()
+	tok := dev.Token
+	devMu.Unlock()
+	evMu.Lock()
+	if tok == "" || len(evQueue) == 0 || time.Since(evLastAt) < eventsPeriod {
+		evMu.Unlock()
+		return
+	}
+	n := len(evQueue)
+	if n > eventsBatch {
+		n = eventsBatch
+	}
+	batch := append([]siteEvent(nil), evQueue[:n]...)
+	evLastAt = time.Now()
+	evMu.Unlock()
+	if _, _, _, err := siteCall("POST", "/api/device/events", tok, "", map[string]any{"events": batch}); err != nil {
+		var se *siteErr
+		if errors.As(err, &se) && se.Status == 400 {
+			log.Printf("events rejected by site: %v", err) // негодную пачку выбрасываем, иначе она застрянет навсегда
+		} else {
+			return
+		}
+	}
+	evMu.Lock()
+	if len(evQueue) >= n {
+		evQueue = evQueue[n:]
+	}
+	evMu.Unlock()
+}
+
+// ---------- цикл ----------
+
+func deviceLoop() {
+	time.Sleep(20 * time.Second) // дать роутеру поднять интернет после загрузки
+	for {
+		devMu.Lock()
+		paired := dev.Token != ""
+		poll := dev.Poll
+		next := devState.nextPoll
+		devMu.Unlock()
+		if paired {
+			if time.Now().After(next) {
+				if _, err := pollConfig(); err != nil {
+					log.Printf("site config: %v", err)
+				}
+				devMu.Lock()
+				if !devState.nextPoll.After(time.Now()) {
+					if poll < minPoll {
+						poll = defaultPoll
+					}
+					devState.nextPoll = time.Now().Add(time.Duration(poll) * time.Second)
+				}
+				devMu.Unlock()
+			}
+			sendEvents()
+		}
+		select {
+		case <-time.After(30 * time.Second):
+		case <-devWake:
+		}
+	}
+}
+
+// ---------- для API панели (без секретов) ----------
+
+func deviceStatus() resp {
+	devMu.Lock()
+	defer devMu.Unlock()
+	st := resp{
+		"paired":     dev.Token != "",
+		"deviceId":   dev.ID,
+		"site":       siteBase(),
+		"deviceName": dev.DeviceName,
+		"pairedAt":   dev.PairedAt,
+		"unpaired":   dev.Unpaired,
+		"lastPoll":   devState.lastPoll,
+		"lastError":  devState.lastErr,
+		"subNote":    devState.subNote,
+		"masterdns":  resp{"manual": dev.Manual["masterdns"], "note": devState.mdnsNote},
+	}
+	c := devState.cfg
+	if c == nil || dev.Token == "" {
+		return st
+	}
+	st["subscription"] = resp{"id": c.Subscription.ID, "active": c.Subscription.Active, "expiresAt": c.Subscription.ExpiresAt}
+	if f := c.FreeTurn; f != nil {
+		var locs []resp
+		for _, l := range f.Locations {
+			locs = append(locs, resp{"code": l.Code, "name": l.NameRu, "online": l.Online})
+		}
+		ws, vk := 0, 0
+		if f.Providers.Workspace != nil {
+			ws = len(f.Providers.Workspace.Links)
+		}
+		if f.Providers.VK != nil {
+			vk = len(f.Providers.VK.Links)
+		}
+		st["freeturn"] = resp{"enabled": f.Enabled, "quotaBlocked": f.QuotaBlocked, "locations": locs, "workspaceLinks": ws, "vkLinks": vk}
+	}
+	if q := c.QWDTT; q != nil {
+		var nodes []resp
+		for _, n := range q.Nodes {
+			nodes = append(nodes, resp{"code": n.Code, "name": n.NameRu, "blocked": n.Blocked})
+		}
+		quota := c.FreeTurn != nil && c.FreeTurn.QuotaBlocked
+		st["qwdtt"] = resp{"enabled": q.Enabled, "quotaBlocked": quota, "lockedNode": q.LockedNode, "nodes": nodes}
+	}
+	return st
+}
+
+func handleDevice(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Action, Code string }
+	if readJSON(r, &in) != nil {
+		jsonOut(w, 400, resp{"error": "неверный запрос"})
+		return
+	}
+	switch in.Action {
+	case "pair":
+		msg, err := pairDevice(in.Code)
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		jsonOut(w, 200, resp{"ok": true, "message": msg})
+	case "refresh":
+		msg, err := pollConfig()
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		jsonOut(w, 200, resp{"ok": true, "message": msg})
+	case "usesite":
+		devMu.Lock()
+		delete(dev.Manual, "masterdns")
+		dev.ETag = "" // получить конфиг целиком, а не 304
+		saveDevice()
+		devMu.Unlock()
+		msg, err := pollConfig()
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		jsonOut(w, 200, resp{"ok": true, "message": msg})
+	case "unpair":
+		jsonOut(w, 200, resp{"ok": true, "message": unpairDevice()})
+	default:
+		jsonOut(w, 400, resp{"error": "неизвестное действие"})
+	}
+}
