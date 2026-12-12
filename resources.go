@@ -21,6 +21,8 @@ var resProcs = []procSpec{
 	{"masterdns", "MasterDNS", "masterdns-clien"},
 	{"mihomo", "Mihomo", "rn-mihomo"},
 	{"xray", "XKeen (xray)", "xray"},
+	{"qwdtt", "qwdtt", "rn-qwdtt"},
+	{"freeturn", "FreeTurn", "rn-freeturn"},
 }
 
 type procSample struct {

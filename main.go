@@ -560,6 +560,7 @@ func status() resp {
 		"watchdogs":  watchdogsStatus(),
 		"overrides":  overridesStatus(),
 		"clients":    clientsStatus(),
+		"qwrun":      qwRunStatus(),
 	}
 	if pid != "" {
 		st["rssMB"] = rssMB(pid)
@@ -579,6 +580,24 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/status":
 		jsonOut(w, 200, status())
+
+	case "/api/qwdtt-run":
+		var in qwInput
+		if r.Method != http.MethodPost || readJSON(r, &in) != nil {
+			jsonOut(w, 400, resp{"error": "неверный запрос"})
+			return
+		}
+		out, err := handleQWRun(in)
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		log.Printf("qwdtt %s from %s", in.Action, clientIP(r))
+		if m, ok := out.(string); ok {
+			jsonOut(w, 200, resp{"ok": true, "message": m})
+		} else {
+			jsonOut(w, 200, out)
+		}
 
 	case "/api/resources":
 		jsonOut(w, 200, resourcesStatus())
@@ -890,6 +909,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		case "freeturn-remove":
 			msg, err = removeClient(ftSpec)
 		case "qwdtt-remove":
+			qwRemove()
 			msg, err = removeClient(qwSpec)
 		default:
 			err = errors.New("неизвестный компонент")
@@ -1034,6 +1054,7 @@ func main() {
 	go func() { time.Sleep(20 * time.Second); mhBoot() }()
 	go logTrimLoop()
 	go resLoop()
+	go qwLoop()
 	go func() { // доступные версии для показа (кэш 6 ч): только запросы версий, без скачивания
 		time.Sleep(45 * time.Second)
 		for {

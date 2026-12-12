@@ -100,7 +100,9 @@ type SiteConfig struct {
 		Nodes      []struct {
 			Code    string `json:"code"`
 			NameRu  string `json:"nameRu"`
+			Host    string `json:"host"`
 			Blocked bool   `json:"blocked"`
+			Link    string `json:"link"` // qwdtt://… с паролем — секрет
 		} `json:"nodes"`
 	} `json:"qwdtt"`
 }

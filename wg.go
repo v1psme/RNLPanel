@@ -1,0 +1,269 @@
+// WireGuard-интерфейсы Keenetic для каналов панели (qwdtt, FreeTurn): создание и обновление по конфигу
+// клиента, точка входа — локальный порт клиента на 127.0.0.1.
+//
+// Интерфейс считается нашим, только если записан в состоянии канала и его описание начинается с «RN ».
+// Ключи передаются в ndmc и нигде не логируются.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// WGConf — разобранный wg-quick конфиг ([Interface] + один [Peer]).
+type WGConf struct {
+	PrivateKey, Address, PublicKey, PresharedKey string
+	MTU, Keepalive                               int
+}
+
+var wgKeyRe = regexp.MustCompile(`^[A-Za-z0-9+/]{42,43}=$`)
+
+func parseWGConf(text string) (WGConf, error) {
+	var c WGConf
+	sec := ""
+	for _, l := range strings.Split(text, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		if strings.HasPrefix(l, "[") {
+			sec = strings.ToLower(strings.Trim(l, "[]"))
+			continue
+		}
+		k, v, ok := strings.Cut(l, "=")
+		if !ok {
+			continue
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		switch sec + "." + strings.ToLower(k) {
+		case "interface.privatekey":
+			c.PrivateKey = v
+		case "interface.address":
+			c.Address = strings.TrimSpace(strings.Split(v, ",")[0])
+		case "interface.mtu":
+			c.MTU, _ = strconv.Atoi(v)
+		case "peer.publickey":
+			if c.PublicKey == "" {
+				c.PublicKey = v
+			}
+		case "peer.presharedkey":
+			c.PresharedKey = v
+		case "peer.persistentkeepalive":
+			c.Keepalive, _ = strconv.Atoi(v)
+		}
+	}
+	if !wgKeyRe.MatchString(c.PrivateKey) || !wgKeyRe.MatchString(c.PublicKey) {
+		return c, errors.New("в конфиге WireGuard нет ключей")
+	}
+	if c.PresharedKey != "" && !wgKeyRe.MatchString(c.PresharedKey) {
+		return c, errors.New("неверный PresharedKey")
+	}
+	ip := net.ParseIP(strings.Split(c.Address, "/")[0])
+	if ip == nil || ip.To4() == nil {
+		return c, errors.New("в конфиге WireGuard нет IPv4-адреса")
+	}
+	c.Address = ip.String()
+	if c.MTU < 576 || c.MTU > 1500 {
+		c.MTU = 1280
+	}
+	if c.Keepalive <= 0 || c.Keepalive > 120 {
+		c.Keepalive = 25
+	}
+	return c, nil
+}
+
+type ndmWG struct {
+	Name, Desc, Address string
+	Peers               []string
+	Endpoint            string
+}
+
+var wgIfaceRe = regexp.MustCompile(`^interface (Wireguard\d+)$`)
+
+// parseWGs — WireGuard-интерфейсы из running-config.
+func parseWGs(rc string) []ndmWG {
+	var out []ndmWG
+	var cur *ndmWG
+	for _, l := range strings.Split(rc, "\n") {
+		if m := wgIfaceRe.FindStringSubmatch(strings.TrimSpace(l)); m != nil && !strings.HasPrefix(l, " ") {
+			out = append(out, ndmWG{Name: m[1]})
+			cur = &out[len(out)-1]
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		if l == "!" {
+			cur = nil
+			continue
+		}
+		t := strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(t, "description "):
+			cur.Desc = strings.Trim(strings.TrimPrefix(t, "description "), `"`)
+		case strings.HasPrefix(t, "ip address "):
+			cur.Address = strings.Fields(t)[2]
+		case strings.HasPrefix(t, "wireguard peer "):
+			cur.Peers = append(cur.Peers, strings.Fields(t)[2])
+		case strings.HasPrefix(t, "endpoint ") && cur.Endpoint == "":
+			cur.Endpoint = strings.Fields(t)[1]
+		}
+	}
+	return out
+}
+
+func freeWGName(list []ndmWG) string {
+	used := map[string]bool{}
+	for _, w := range list {
+		used[w.Name] = true
+	}
+	for n := 0; ; n++ {
+		if name := fmt.Sprintf("Wireguard%d", n); !used[name] {
+			return name
+		}
+	}
+}
+
+const wgDescPfx = "RN "
+
+// ensureWG — создать или обновить WireGuard-интерфейс канала. name — уже известный интерфейс ("" — новый).
+// Возвращает имя интерфейса.
+func ensureWG(name, desc string, c WGConf, port int) (string, error) {
+	rc, err := ndm("show running-config")
+	if err != nil {
+		return name, errors.New("не удалось прочитать конфигурацию Keenetic")
+	}
+	list := parseWGs(rc)
+	var cur *ndmWG
+	for i := range list {
+		if list[i].Name == name && strings.HasPrefix(list[i].Desc, wgDescPfx) {
+			cur = &list[i]
+		}
+	}
+	isNew := cur == nil
+	if isNew {
+		name = freeWGName(list)
+	}
+	ep := "127.0.0.1:" + strconv.Itoa(port)
+	steps := []struct {
+		cmd    string
+		opt    bool
+		secret bool
+	}{}
+	add := func(cmd string, opt, secret bool) {
+		steps = append(steps, struct {
+			cmd    string
+			opt    bool
+			secret bool
+		}{cmd, opt, secret})
+	}
+	if isNew {
+		add("interface "+name, false, false)
+		add("interface "+name+" security-level public", true, false)
+		add("interface "+name+" ip tcp adjust-mss pmtu", true, false)
+	}
+	add("interface "+name+` description "`+desc+`"`, true, false)
+	add("interface "+name+" ip address "+c.Address+" 255.255.255.255", false, false)
+	add("interface "+name+" ip mtu "+strconv.Itoa(c.MTU), true, false)
+	add("interface "+name+" wireguard private-key "+c.PrivateKey, false, true)
+	if cur != nil {
+		for _, p := range cur.Peers {
+			if p != c.PublicKey {
+				add("no interface "+name+" wireguard peer "+p, true, false)
+			}
+		}
+	}
+	pp := "interface " + name + " wireguard peer " + c.PublicKey
+	add(pp, false, false)
+	add(pp+" endpoint "+ep, false, false)
+	add(pp+" keepalive-interval "+strconv.Itoa(c.Keepalive), true, false)
+	add(pp+" allow-ips 0.0.0.0 0.0.0.0", false, false)
+	if c.PresharedKey != "" {
+		add(pp+" preshared-key "+c.PresharedKey, false, true)
+	}
+	add(pp+" connect", true, false)
+	if isNew {
+		add("interface "+name+" ip global auto", true, false)
+	}
+	add("interface "+name+" up", false, false)
+	for _, s := range steps {
+		if out, err := ndm(s.cmd); err != nil && !s.opt {
+			shown := s.cmd
+			if s.secret {
+				shown = strings.Join(strings.Fields(s.cmd)[:4], " ") + " ***"
+			}
+			if isNew {
+				ndm("no interface " + name)
+			}
+			return "", fmt.Errorf("Keenetic не принял «%s»: %s", shown, strings.TrimSpace(redactKeys(out)))
+		}
+	}
+	ndm("system configuration save")
+	log.Printf("wg: %s %s (%s → %s)", map[bool]string{true: "created", false: "updated"}[isNew], name, desc, ep)
+	return name, nil
+}
+
+var b64KeyRe = regexp.MustCompile(`[A-Za-z0-9+/]{42,43}=`)
+
+func redactKeys(s string) string { return b64KeyRe.ReplaceAllString(s, "***") }
+
+// dropWG — удалить наш WireGuard-интерфейс (только с описанием «RN …»).
+func dropWG(name string) {
+	if name == "" {
+		return
+	}
+	rc, err := ndm("show running-config")
+	if err != nil {
+		return
+	}
+	for _, w := range parseWGs(rc) {
+		if w.Name == name && strings.HasPrefix(w.Desc, wgDescPfx) {
+			ndm("interface " + name + " down")
+			ndm("no interface " + name)
+			ndm("system configuration save")
+			log.Printf("wg: %s removed", name)
+		}
+	}
+}
+
+func setWGUp(name string, up bool) {
+	if name != "" {
+		ndm("interface " + name + map[bool]string{true: " up", false: " down"}[up])
+	}
+}
+
+// wgStats — состояние интерфейса: подключён ли, сколько секунд с рукопожатия, байты.
+func wgStats(name string) resp {
+	out, err := ndm("show interface " + name)
+	if err != nil || name == "" {
+		return nil
+	}
+	r := resp{"name": name, "kernel": "nwg" + strings.TrimPrefix(name, "Wireguard")}
+	for _, l := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(l), ":")
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		switch k {
+		case "connected":
+			r["connected"] = v == "yes"
+		case "state":
+			r["state"] = v
+		case "last-handshake":
+			if n, err := strconv.Atoi(v); err == nil {
+				r["handshake"] = n
+			}
+		case "rxbytes":
+			r["rx"], _ = strconv.ParseInt(v, 10, 64)
+		case "txbytes":
+			r["tx"], _ = strconv.ParseInt(v, 10, 64)
+		}
+	}
+	return r
+}
