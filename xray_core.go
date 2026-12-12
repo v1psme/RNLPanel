@@ -308,7 +308,7 @@ func mirrorVersions(repo string) []string {
 		return nil
 	}
 	for _, t := range m {
-		if !sameRepo(t.Repo, repo) {
+		if !t.toolIs(repo) {
 			continue
 		}
 		var out []string

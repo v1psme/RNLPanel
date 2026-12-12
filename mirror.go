@@ -28,6 +28,7 @@ type mirrorFile struct {
 
 type mirrorTool struct {
 	Repo     string                  `json:"repo"`
+	Aliases  []string                `json:"aliases"` // прежние имена репозитория
 	Latest   string                  `json:"latest"`
 	Pinned   []string                `json:"pinned"`
 	Versions map[string][]mirrorFile `json:"versions"`
@@ -95,7 +96,7 @@ func mirrorRelease(r string, need []string) *release {
 		return nil
 	}
 	for name, t := range m {
-		if !sameRepo(t.Repo, r) || t.Latest == "" {
+		if !t.toolIs(r) || t.Latest == "" {
 			continue
 		}
 		rel := &release{Tag: t.Latest, Source: "зеркало"}
@@ -158,3 +159,16 @@ func canonRepo(r string) string {
 
 // sameRepo — один и тот же репозиторий с учётом переименований.
 func sameRepo(a, b string) bool { return canonRepo(a) == canonRepo(b) }
+
+// toolIs — запись зеркала относится к репозиторию r (по имени, прежним именам из манифеста или repoAliases).
+func (t mirrorTool) toolIs(r string) bool {
+	if t.toolIs(r) {
+		return true
+	}
+	for _, a := range t.Aliases {
+		if sameRepo(a, r) {
+			return true
+		}
+	}
+	return false
+}

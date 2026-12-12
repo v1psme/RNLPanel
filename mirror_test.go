@@ -76,3 +76,10 @@ func TestSameRepo(t *testing.T) {
 		t.Fatal("sameRepo")
 	}
 }
+
+func TestToolAliases(t *testing.T) {
+	m := mirrorTool{Repo: "v1psme/NewName", Aliases: []string{"v1psme/OldName"}}
+	if !m.toolIs("v1psme/oldname") || !m.toolIs("v1psme/NewName") || m.toolIs("x/y") {
+		t.Fatal("aliases")
+	}
+}
