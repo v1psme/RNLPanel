@@ -2,7 +2,9 @@
 //
 // Обрезка на месте (copytruncate): процессы пишут в журналы через O_APPEND (>> в sh), поэтому файл
 // нельзя подменять переименованием — писатель продолжил бы писать в удалённый файл. Обрезаются только
-// журналы панели и её компонентов; журналы сторожей xkeen-repo — их владельца, не трогаем.
+// журналы панели и её компонентов, а из журналов сторожей xkeen-repo — только xkeen-watchdog и tunnel-probe
+// (согласовано с xkeen-repo 12.12; proxy-watchdog и freeturn-watchdog обрезают себя сами переименованием —
+// их не трогаем) и не в тот момент, когда xkeen-watchdog.sh работает.
 package main
 
 import (
@@ -57,9 +59,18 @@ func trimLog(path string, max, keep int64) (bool, error) {
 	return true, nil
 }
 
+var trimmedWdLogs = []string{
+	"/opt/var/log/xkeen-watchdog.log",
+	"/opt/var/log/tunnel-probe.log",
+}
+
 func logTrimLoop() {
 	for {
-		for _, p := range trimmedLogs {
+		list := trimmedLogs
+		if !procRunning("xkeen-watchdog.sh") {
+			list = append(append([]string{}, trimmedLogs...), trimmedWdLogs...)
+		}
+		for _, p := range list {
 			if ok, err := trimLog(p, logMax, logKeep); ok {
 				log.Printf("log %s trimmed to %d KB", p, logKeep>>10)
 			} else if err != nil {
