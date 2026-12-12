@@ -102,6 +102,17 @@ details>summary::-webkit-details-marker{display:none}
 #login{max-width:380px;margin:70px auto}
 #login label{display:block;font-size:12px;color:var(--mut);margin:12px 0 4px}
 .empty{color:var(--mut);padding:30px 0;text-align:center}
+.evsum{font-size:13px;margin-bottom:10px}.evsum b{font-family:var(--mono)}.evsum b.cr{color:var(--bad)}.evsum b.cy{color:var(--warn)}.evsum b.cg{color:var(--ok)}
+.evf{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.evf select{width:auto;max-width:260px}.evf input{width:200px;flex:1;min-width:140px}
+.evl{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:12px}
+.ev .to{padding-left:14px}
+.ev{display:grid;grid-template-columns:170px 1fr;gap:10px;padding:9px 12px;border-top:1px solid var(--line);font-size:13px}
+.ev:first-child{border-top:0}
+.ev.bad{background:color-mix(in srgb,var(--bad) 5%,transparent)}
+.ev .et{font:12px var(--mono);color:var(--mut);white-space:nowrap}
+.ev .cnt{font-weight:700;color:var(--fg)}
+.ev .em{color:var(--ok);font-size:12.5px;margin-top:2px}
+.ev .eh{color:var(--mut);font-size:12px;margin-top:2px}
 .seg{display:inline-flex;background:var(--tile);border:1px solid var(--tile-line);border-radius:10px;padding:3px;gap:2px}
 .seg a{padding:6px 14px;border-radius:8px;font-weight:600;font-size:13px;color:var(--mut);cursor:pointer}
 .seg a.on{background:var(--card);color:var(--fg);box-shadow:0 1px 2px rgba(0,0,0,.08)}
@@ -634,16 +645,25 @@ async function refresh(){
     const card=$('wdc');
     if(card.dataset.k!==sw.key){
       card.dataset.k=sw.key;
-      card.innerHTML='<div class="ph"><h2 id="wd-h"></h2></div><div class="tiles" id="wd-t"></div><h3>Последние события</h3><div class="grid" id="wd-g"></div><details class="log" open data-src="wd:'+esc(sw.key)+'"><summary><span class="h">Журнал</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>';
+      card.innerHTML='<div class="ph"><h2 id="wd-h"></h2></div><div class="tiles" id="wd-t"></div>'+
+        '<h3>События</h3><div class="evsum" id="wd-sum"></div>'+
+        '<div class="evf"><div class="seg" id="wd-lv"><a data-l="all">Все</a><a data-l="bad">Проблемы</a><a data-l="fix">Действия</a><a data-l="ok">Всё хорошо</a></div>'+
+        '<select id="wd-obj"></select><input id="wd-q" placeholder="Поиск по тексту"></div>'+
+        '<div id="wd-ev" class="evl"><div class="hint">Загружаю…</div></div>'+
+        '<details class="log" data-src="wd:'+esc(sw.key)+'"><summary><span class="h">Исходный журнал</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>';
       bindLog(card.querySelector('details.log'));
-      if(view==='wd')loadLog(card.querySelector('details.log'));
+      card.querySelectorAll('#wd-lv a').forEach(a=>a.onclick=()=>{wdF.lvl=a.dataset.l;wdRender()});
+      $('wd-obj').onchange=e=>{wdF.obj=e.target.value;wdRender()};
+      $('wd-q').oninput=e=>{wdF.q=e.target.value.toLowerCase();wdRender()};
+      wdF={lvl:'all',obj:'',q:''};wdData=null;
     }
+    if(view==='wd')wdLoad(sw.key);
     $('wd-h').innerHTML=esc(sw.title)+' <span class="tag n">'+esc(sw.version)+'</span>';
     $('wd-t').innerHTML=tile(({ok:'Работает',warn:'Замечания',bad:'Не работает',off:'Отключён'})[sw.state],'Состояние',{ok:'ok',warn:'warn',bad:'bad',off:''}[sw.state],sw.note||'')+
       tile(sw.version.split(' ')[0],'Версия','',(sw.version.match(/\(([0-9a-f]+)\)/)||[])[1]||'')+
       tile(({active:'Включён',off:'Закомментирован',absent:'Нет строки'})[sw.cron],'Cron',sw.cron==='active'?'ok':'')+
       tile(wdd.crond?'Работает':'Не работает','crond',wdd.crond?'ok':'bad');
-    $('wd-g').innerHTML=(sw.lines||[]).length?sw.lines.map(x=>{const m=x.match(/^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(.*)$/);return m?row(esc(m[1]),esc(m[2])):row('',esc(x))}).join(''):row('—','событий нет');
+
   }
 
   /* Подписка */
@@ -789,6 +809,27 @@ $('reqlogin').onchange=e=>{const on=e.target.checked;
   setOpt($('sm'),{requireLogin:on})};
 setView(view); setCh(ch);
 api('/api/status').then(()=>show(true)).catch(()=>show(false));
+/* ---------- журнал сторожей: события ---------- */
+let wdF={lvl:'all',obj:'',q:''},wdData=null,wdKey='',wdBusy=false;
+const LV={bad:['r','проблема'],fix:['y','сторож исправил'],ok:['g','всё хорошо'],info:['','сведения']};
+async function wdLoad(key){if(wdBusy)return;wdBusy=true;try{const d=await api('/api/wdlog?key='+encodeURIComponent(key));if(key!==wdSel)return;wdData=d;wdKey=key;wdRender()}catch(e){$('wd-ev')&&($('wd-ev').innerHTML='<div class="hint">'+esc(e.message)+'</div>')}finally{wdBusy=false}}
+const wdT=t=>{if(!t)return '';const d=new Date(t.replace(' ','T')),n=new Date();return (d.toDateString()===n.toDateString()?'':d.toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'})+' ')+t.slice(11,16)};
+function wdRender(){
+  const d=wdData;if(!d||!$('wd-ev'))return;
+  const dy=d.day||{};
+  $('wd-sum').innerHTML='<span>За сутки:</span><b class="cr">'+(dy.bad||0)+'</b> проблем · <b class="cy">'+(dy.fix||0)+'</b> исправлений · <b class="cg">'+(dy.ok||0)+'</b> «всё хорошо»'+
+    (d.lastProblem?' <span class="hint" style="display:inline;margin-left:10px">последняя проблема: '+wdT(d.lastProblem)+'</span>':'')+(d.lastOK?' <span class="hint" style="display:inline;margin-left:10px">последнее «OK»: '+wdT(d.lastOK)+'</span>':'');
+  document.querySelectorAll('#wd-lv a').forEach(a=>a.classList.toggle('on',a.dataset.l===wdF.lvl));
+  const objs=Object.entries(d.objects||{}).sort((a,b)=>b[1]-a[1]);
+  const sel=$('wd-obj');if(sel.dataset.k!==wdKey+objs.length){sel.dataset.k=wdKey+objs.length;sel.innerHTML='<option value="">Все объекты</option>'+objs.map(([o,n])=>'<option value="'+esc(o)+'">'+esc(o)+' ('+n+')</option>').join('');sel.value=wdF.obj}
+  const ev=(d.events||[]).filter(e=>(wdF.lvl==='all'||e.level===wdF.lvl)&&(!wdF.obj||e.object===wdF.obj)&&(!wdF.q||(e.text+' '+(e.more||[]).join(' ')+' '+e.object).toLowerCase().includes(wdF.q)));
+  $('wd-ev').innerHTML=ev.length?ev.slice(0,200).map(e=>{const lv=LV[e.level]||LV.info;
+    return '<div class="ev '+e.level+'"><div class="et">'+dot(lv[0])+wdT(e.first)+(e.count>1?' <span class="cnt">×'+e.count+'</span><br><span class="to">по '+wdT(e.last)+'</span>':'')+'</div>'+
+      '<div class="eb"><span class="tag n">'+esc(e.object)+'</span> '+esc(e.text.replace(/^(Proxy\d+ «[^»]*»|freeturn|qwdtt|wdtt|xkeen):\s*/,'').replace(/^ERROR:\s*/,''))+
+      ((e.more||[]).filter(x=>!/^Доступные:?$/.test(x)).length?'<div class="em">→ '+(e.more||[]).filter(x=>!/^Доступные:?$/.test(x)).map(esc).join(' · ')+'</div>':'')+
+      (e.hint?'<div class="eh">'+esc(e.hint)+'</div>':'')+'</div></div>'}).join('')+(ev.length>200?'<div class="hint">Показаны 200 из '+ev.length+' — уточните фильтр.</div>':''):'<div class="hint" style="padding:10px 0">'+((d.events||[]).length?'Под фильтр ничего не подходит.':'Журнал пуст — сторож пишет только когда что-то не так.')+'</div>';
+}
+
 /* ---------- Mihomo ---------- */
 let mh={}, mhSeg=localStorage.getItem('rn-mhseg')==='sub'?'sub':'tun', mhEdit=null, mhKind='';
 const mhOpen=new Set();
