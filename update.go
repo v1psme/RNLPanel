@@ -16,6 +16,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -514,3 +515,52 @@ case "$1" in
   status)  pidof masterdns-client >/dev/null && echo alive || echo dead ;;
 esac
 `
+
+// ghReleaseByTag — релиз GitHub по тегу (с digest ассетов для проверки sha256).
+func ghReleaseByTag(r, tag string) (*release, error) {
+	req, _ := http.NewRequest("GET", "https://api.github.com/repos/"+r+"/releases/tags/"+url.PathEscape(tag), nil)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "RNKeenPanel/"+version)
+	resp, err := gh.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("GitHub недоступен: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("GitHub ответил %d для %s %s", resp.StatusCode, r, tag)
+	}
+	rel := release{Source: "GitHub"}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); err != nil {
+		return nil, err
+	}
+	return &rel, nil
+}
+
+// ghStableTags — последние n стабильных тегов релизов (без черновиков и предварительных).
+func ghStableTags(r string, n int) []string {
+	req, _ := http.NewRequest("GET", "https://api.github.com/repos/"+r+"/releases?per_page=30", nil)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "RNKeenPanel/"+version)
+	resp, err := gh.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	var list []struct {
+		Tag        string `json:"tag_name"`
+		Draft      bool   `json:"draft"`
+		Prerelease bool   `json:"prerelease"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&list) != nil {
+		return nil
+	}
+	var out []string
+	for _, x := range list {
+		if !x.Draft && !x.Prerelease && semverRe.MatchString(x.Tag) && len(out) < n {
+			out = append(out, x.Tag)
+		}
+	}
+	return out
+}
+
+var semverRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)

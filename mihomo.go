@@ -663,9 +663,18 @@ func mhAssetName(goarch, tag string) string {
 }
 
 // mhRelease — одобренная версия из зеркала, иначе последняя (зеркало или GitHub).
-func mhRelease() (*release, *asset, error) {
+func mhRelease(ver string) (*release, *asset, error) {
 	var rel *release
-	if _, pin := showOnlyVersions(mhRepo); pin != "" {
+	if ver != "" {
+		// выбранная версия: из зеркала подписки, иначе с GitHub (только стабильные релизы)
+		if rel = mirrorReleaseTag(mhRepo, ver, mhAssetName(runtime.GOARCH, ver)); rel == nil {
+			r, err := ghReleaseByTag(mhRepo, ver)
+			if err != nil {
+				return nil, nil, err
+			}
+			rel = r
+		}
+	} else if _, pin := showOnlyVersions(mhRepo); pin != "" {
 		rel = mirrorReleaseTag(mhRepo, pin, mhAssetName(runtime.GOARCH, pin))
 	}
 	if rel == nil {
@@ -686,8 +695,8 @@ func mhRelease() (*release, *asset, error) {
 	return rel, a, nil
 }
 
-func mhInstall() (string, error) {
-	rel, a, err := mhRelease()
+func mhInstall(ver string) (string, error) {
+	rel, a, err := mhRelease(ver)
 	if err != nil {
 		return "", err
 	}
@@ -728,6 +737,16 @@ func mhInstall() (string, error) {
 	nv := mhVerRe.FindString(string(out))
 	if nv == "" {
 		return "", errors.New("скачанный Mihomo не запускается на этом роутере")
+	}
+	// новая версия должна принять текущий конфиг — иначе оставляем установленную
+	if _, err := os.Stat(mhDir() + "/config.yaml"); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		out, err := exec.CommandContext(ctx, tmp, "-t", "-d", mhDir(), "-f", mhDir()+"/config.yaml").CombinedOutput()
+		cancel()
+		if err != nil {
+			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+			return "", fmt.Errorf("Mihomo %s не принял ваш конфиг — оставлена текущая версия: %s", nv, lines[len(lines)-1])
+		}
 	}
 	was := mhRunning()
 	if was {
@@ -1195,7 +1214,7 @@ func mhStatus() resp {
 	st := resp{"installed": installed == nil, "running": mhRunning(), "version": mhVersion(),
 		"apiPort": mhAPIAddr, "portBase": mhPortBase}
 	cu := cachedClientUpdates()
-	st["latest"], st["pinned"] = cu.Mihomo, cu.MihomoPinned
+	st["latest"], st["pinned"], st["versions"] = cu.Mihomo, cu.MihomoPinned, cu.MihomoVersions
 	if pid := pidOf("rn-mihomo"); pid != "" {
 		st["rssMB"] = rssMB(pid)
 	}
@@ -1325,9 +1344,10 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		mhInput
-		Action string `json:"action"`
-		Name   string `json:"name"`
-		Size   int    `json:"size"`
+		Action  string `json:"action"`
+		Name    string `json:"name"`
+		Version string `json:"version"`
+		Size    int    `json:"size"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		jsonOut(w, 400, resp{"error": "неверный запрос"})
@@ -1340,7 +1360,7 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 		switch in.Action {
 		case "install", "update":
 			mu.Lock()
-			msg, err = mhInstall()
+			msg, err = mhInstall(in.Version)
 			mu.Unlock()
 		case "uninstall":
 			msg, err = mhUninstall()

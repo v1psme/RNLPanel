@@ -423,16 +423,7 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
               <button class="o" id="b-xkstop" hidden>Остановить</button>
               <button id="b-xkre" hidden>Перезапустить</button>
               <button id="b-xks">Замерить скорость</button>
-              <dialog id="xc-dlg" class="vdlg"><form method="dialog">
-                <div class="vhead"><h2>Обновления Xray</h2><button value="cancel" class="ic" title="Закрыть">✕</button></div>
-                <div class="vbox">
-                  <div class="vnote"><span class="vi">!</span><div>Важно: старые версии могут не поддерживать текущие настройки.<br><span id="xc-warn" hidden>Новую версию сначала проверьте на одном роутере. Если XKeen с ней не подключится, панель сама вернёт прежнее ядро.</span></div></div>
-                  <div class="vlist" id="xc-list"></div>
-                </div>
-                <p class="hint">Сейчас установлена <b id="xc-cur"></b>. Перед заменой новое ядро проверяется на вашем конфиге, старое сохраняется в /opt/var/backup-mig. На время перезапуска (до 1–1,5 мин) канал XKeen пропадёт.</p>
-                <div id="xc-m" class="msg"></div>
-                <div style="text-align:right;margin-top:10px"><button value="cancel" class="o">Отмена</button><button class="p" id="xc-go">Установить</button></div>
-              </form></dialog>
+              
             </div>
           </div>
           <div class="tiles" id="xk-t"></div>
@@ -456,6 +447,7 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
         <div class="acts">
           <button class="p" id="b-mhi" hidden>Установить Mihomo</button>
           <button class="p" id="b-mhu" hidden>Обновить</button>
+          <button id="b-mhv" hidden>Версии</button>
           <button id="b-mhstart" hidden>Запустить</button>
           <button class="o" id="b-mhstop" hidden>Остановить</button>
           <button id="b-mhre" hidden>Перезапустить</button>
@@ -607,6 +599,16 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
   </div>
 </section>
 </main>
+<dialog id="xc-dlg" class="vdlg"><form method="dialog">
+                <div class="vhead"><h2 id="xc-title">Обновления Xray</h2><button value="cancel" class="ic" title="Закрыть">✕</button></div>
+                <div class="vbox">
+                  <div class="vnote"><span class="vi">!</span><div>Важно: старые версии могут не поддерживать текущие настройки.<br><span id="xc-warn" hidden></span></div></div>
+                  <div class="vlist" id="xc-list"></div>
+                </div>
+                <p class="hint">Сейчас установлена <b id="xc-cur"></b>. <span id="xc-hint"></span></p>
+                <div id="xc-m" class="msg"></div>
+                <div style="text-align:right;margin-top:10px"><button value="cancel" class="o">Отмена</button><button class="p" id="xc-go">Установить</button></div>
+              </form></dialog>
 <script>
 const $=id=>document.getElementById(id);
 async function api(path,body){
@@ -927,15 +929,22 @@ function xkOp(action,question){
 $('b-xki').onclick=()=>xkOp('install','Установить XKeen штатным способом (xkeen -i auto)? Скачаются XKeen и ядро xray, настроятся правила роутера. Это займёт несколько минут.');
 $('b-xku').onclick=()=>xkOp('update','Обновить XKeen? Сначала сохраню копию для отката. На время перезапуска (до 1–1,5 мин на слабых роутерах) интернет у устройств через XKeen пропадёт.');
 $('xk').addEventListener('click',e=>{const b=e.target.closest('button[data-x]');if(b)$(b.dataset.x).click()});
-$('b-xkc').onclick=()=>{const x=xkCore||{},vs=x.coreVersions||[];if(!vs.length){alert('Список версий ещё не получен — нажмите «Проверить обновления» в «Настройках».');return}
-  const cur=mnv(x.coreVersion);
-  $('xc-list').innerHTML=vs.map((v,i)=>'<label class="vrow'+(mnv(v)===cur?' cur':'')+'"><span class="vchip '+(i===0?'new':(mnv(v)===cur?'inst':''))+'">'+esc(v)+'</span>'+(i===0?'<span class="vtag">новая</span>':'')+(mnv(v)===cur?'<span class="vtag">установлена</span>':'')+'<input type="radio" name="xcv" value="'+esc(v)+'"'+(i===0?' checked':'')+'><i></i></label>').join('');
+// общее окно выбора версии (ядро xray, Mihomo)
+let verCtx=null;
+function openVer(o){if(!(o.versions||[]).length){alert('Список версий ещё не получен — нажмите «Проверить обновления» в «Настройках».');return}
+  verCtx=o;const cur=mnv(o.cur);
+  $('xc-title').textContent=o.title;$('xc-hint').textContent=o.hint;$('xc-cur').textContent=o.cur||'—';
+  $('xc-list').innerHTML=o.versions.map((v,i)=>'<label class="vrow'+(mnv(v)===cur?' cur':'')+'"><span class="vchip '+(i===0?'new':(mnv(v)===cur?'inst':''))+'">'+esc(v)+'</span>'+(i===0?'<span class="vtag">новая</span>':'')+(mnv(v)===cur?'<span class="vtag">установлена</span>':'')+'<input type="radio" name="xcv" value="'+esc(v)+'"'+(i===0?' checked':'')+'><i></i></label>').join('');
   $('xc-list').querySelectorAll('input').forEach(r=>r.onchange=xcWarn);
-  $('xc-cur').textContent=x.coreVersion||'—';$('xc-m').className='msg';xcWarn();$('xc-dlg').showModal()};
+  $('xc-m').className='msg';xcWarn();$('xc-dlg').showModal()}
 const xcSel=()=>(document.querySelector('#xc-list input:checked')||{}).value||'';
-function xcWarn(){const x=xkCore||{};$('xc-warn').hidden=!(xcSel()&&mnv(xcSel())!==mnv(x.coreVersion))}
-$('xc-go').onclick=e=>{e.preventDefault();const v=xcSel(),x=xkCore||{};if(!v){msg($('xc-m'),'err','Выберите версию.');return}if(mnv(v)===mnv(x.coreVersion)){msg($('xc-m'),'err','Эта версия уже установлена.');return}
-  $('xc-dlg').close();xkOp('core:'+v)};
+function xcWarn(){const o=verCtx||{};const ch=xcSel()&&mnv(xcSel())!==mnv(o.cur);$('xc-warn').hidden=!ch;$('xc-warn').textContent=o.warn||''}
+$('xc-go').onclick=e=>{e.preventDefault();const v=xcSel(),o=verCtx||{};if(!v){msg($('xc-m'),'err','Выберите версию.');return}if(mnv(v)===mnv(o.cur)){msg($('xc-m'),'err','Эта версия уже установлена.');return}
+  $('xc-dlg').close();o.onPick(v)};
+$('b-xkc').onclick=()=>{const x=xkCore||{};openVer({title:'Обновления Xray',versions:x.coreVersions,cur:x.coreVersion,
+  warn:'Новую версию сначала проверьте на одном роутере. Если XKeen с ней не подключится, панель сама вернёт прежнее ядро.',
+  hint:'Перед заменой новое ядро проверяется на вашем конфиге, старое сохраняется в /opt/var/backup-mig. На время перезапуска (до 1–1,5 мин) канал XKeen пропадёт.',
+  onPick:v=>xkOp('core:'+v)})};
 
 $('b-xkstart').onclick=()=>xkOp('start');
 $('b-xkstop').onclick=()=>xkOp('stop','Остановить XKeen? Устройства, которые ходят через XKeen, останутся без этого канала. Сторож xkeen-watchdog запустит XKeen снова в течение 10 минут.');
@@ -1177,10 +1186,12 @@ async function mhLoad(){if(view!=='mh')return;try{mh=await api('/api/mihomo');mh
 function mhRender(){
   const v=mh,inst=v.installed,target=v.pinned||v.latest;
   $('mh-ver').textContent=v.version||(inst?'?':'не установлен');
-  $('b-mhi').hidden=!!inst; $('b-mhu').hidden=!(inst&&target&&mnv(target)!==mnv(v.version)); $('b-mhu').textContent='Обновить до '+mnv(target);
+  const mvs=v.versions||[],newest=mvs[0]||target;
+  $('b-mhi').hidden=!!inst; $('b-mhu').hidden=!(inst&&newest&&mnv(newest)!==mnv(v.version)); $('b-mhu').textContent='Обновить до '+mnv(newest);
+  $('b-mhv').hidden=!(inst&&mvs.length>1);
   $('b-mhstart').hidden=!inst||v.running; $('b-mhstop').hidden=!inst||!v.running; $('b-mhre').hidden=!inst||!v.running; $('b-mhdel').hidden=!inst;
   $('mh-t').innerHTML=tile(inst?(v.running?'Работает':'Остановлен'):'Не установлен','Состояние',inst?(v.running?'ok':'warn'):'bad')+
-    tile(v.version||'—','Версия','',target?(mnv(target)===mnv(v.version)?'актуальная':'доступна '+mnv(target)):'')+
+    tile(v.version||'—','Версия',newest&&mnv(newest)!==mnv(v.version)?'warn':'',newest?(mnv(newest)===mnv(v.version)?'обновлений нет':'доступно обновление '+mnv(newest)):'')+
     tile(v.rssMB?v.rssMB+' МБ':'—','Память')+tile(v.running?String(v.connections||0):'—','Соединений');
   const items=v.items||[],tun=items.filter(i=>i.kind==='single'||i.kind==='inline'),sub=items.filter(i=>i.kind==='url'||i.kind==='file'),agg=items.filter(i=>i.kind==='agg');
   $('mh-nt').textContent=tun.length; $('mh-ns').textContent=sub.length+agg.length;
@@ -1284,7 +1295,11 @@ $('mh-save').onclick=async e=>{
 $('mh-dlg').addEventListener('close',()=>{$('mh-links').value='';$('mh-url').value='';$('mh-hdr').value=''}); // ссылки — секреты, не держим в форме
 const mhAct=(a,q,w)=>{if(q&&!confirm(q))return;mact(()=>api('/api/mihomo',{action:a}),w)};
 $('b-mhi').onclick=()=>mhAct('install','Установить Mihomo (~20 МБ)? Ядро скачается с зеркала подписки или с GitHub с проверкой контрольной суммы.','Скачиваю и устанавливаю Mihomo… (до пары минут)');
-$('b-mhu').onclick=()=>mhAct('update','Обновить Mihomo? Туннели на несколько секунд прервутся.','Обновляю Mihomo…');
+const mhPick=()=>openVer({title:'Обновления Mihomo',versions:mh.versions,cur:mh.version,
+  warn:'Перед заменой новая версия проверит ваш конфиг; если не примет — останется текущая. Туннели на несколько секунд прервутся.',
+  hint:'Версии — из зеркала подписки (без подписки — с GitHub), с проверкой контрольной суммы.',
+  onPick:ver=>mact(()=>api('/api/mihomo',{action:'update',version:ver}),'Устанавливаю Mihomo '+mnv(ver)+'…')});
+$('b-mhu').onclick=mhPick; $('b-mhv').onclick=mhPick;
 $('b-mhstart').onclick=()=>mhAct('start','','Запускаю…');
 $('b-mhstop').onclick=()=>mhAct('stop','Остановить Mihomo? Все его туннели перестанут работать.','Останавливаю…');
 $('b-mhre').onclick=()=>mhAct('restart','','Перезапускаю…');
