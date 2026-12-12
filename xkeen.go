@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 var (
@@ -176,9 +177,9 @@ func lastLines(path string, n int) []string {
 	b, _ := io.ReadAll(f)
 	var out []string
 	for _, l := range strings.Split(string(b), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			if len(l) > 300 {
-				l = l[:300] + "…"
+		if l = strings.TrimSpace(unescapeHexBytes(l)); l != "" {
+			if r := []rune(l); len(r) > 300 {
+				l = string(r[:300]) + "…"
 			}
 			out = append(out, l)
 		}
@@ -363,4 +364,28 @@ func speedText(r SpeedResult) string {
 		t += ", выход " + r.ExitIP
 	}
 	return t
+}
+
+var hexEscRe = regexp.MustCompile(`(?:\\x[0-9a-fA-F]{2})+`)
+
+// unescapeHexBytes — «\xd0\xa1…» (так ndmc печатает не-ASCII описания соединений, а сторожа пишут их
+// в журнал как есть) обратно в текст; не-UTF-8 последовательности остаются как были.
+func unescapeHexBytes(l string) string {
+	if !strings.Contains(l, `\x`) {
+		return l
+	}
+	return hexEscRe.ReplaceAllStringFunc(l, func(m string) string {
+		b := make([]byte, 0, len(m)/4)
+		for i := 0; i+3 < len(m)+1 && i+4 <= len(m); i += 4 {
+			v, err := strconv.ParseUint(m[i+2:i+4], 16, 8)
+			if err != nil {
+				return m
+			}
+			b = append(b, byte(v))
+		}
+		if !utf8.Valid(b) {
+			return m
+		}
+		return string(b)
+	})
 }
