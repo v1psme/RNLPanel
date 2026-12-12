@@ -406,6 +406,8 @@ var (
 	mtuSt mtuState
 )
 
+var coverageRe = regexp.MustCompile(`Configured: (\d+) .*Distinct Qualified Endpoints: (\d+)`)
+
 func mtuResult(pid string) (valid, mtu string) {
 	if pid == "" {
 		return "", ""
@@ -434,6 +436,9 @@ func mtuResult(pid string) (valid, mtu string) {
 		l = strings.TrimSpace(l)
 		if strings.Contains(l, "Total valid resolvers after MTU testing:") {
 			mtuSt.valid = after(l, "testing:")
+		} else if m := coverageRe.FindStringSubmatch(l); m != nil && mtuSt.valid == "" {
+			// периодическая сводка клиента: строка о проверке MTU могла уйти при обрезке журнала
+			mtuSt.valid = m[2] + " of " + m[1]
 		} else if strings.Contains(l, "Selected Synced") {
 			mtuSt.mtu = strings.ReplaceAll(after(l, "]"), "Selected Synced ", "")
 		}
