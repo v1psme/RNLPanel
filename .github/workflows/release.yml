@@ -46,6 +46,15 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=mips   GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o $D/qwdtt-client-linux-mips .
           CGO_ENABLED=0 GOOS=linux GOARCH=arm    GOARM=7          go build -trimpath -ldflags "-s -w" -o $D/qwdtt-client-linux-arm .
           echo "${QWDTT_TAG#v}" > $D/qwdtt-version.txt
+      - name: Build qwdtt client for old MIPS (Go 1.25)
+        # MT7628 / MIPS 24KEc (KN-1212 и т.п.): бинарники на Go 1.26 падают при старте, на 1.25 работают.
+        # Панель ставит «-old», если основная сборка не запускается.
+        run: |
+          cd qwdtt-src/go_client
+          sed -i 's/^go 1\.2[6-9].*/go 1.25/; /^toolchain/d' go.mod
+          D="$GITHUB_WORKSPACE/dist"
+          GOTOOLCHAIN=go1.25.14 GOFLAGS=-mod=mod CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o $D/qwdtt-client-linux-mipsle-old .
+          GOTOOLCHAIN=go1.25.14 GOFLAGS=-mod=mod CGO_ENABLED=0 GOOS=linux GOARCH=mips   GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o $D/qwdtt-client-linux-mips-old .
       - name: Build qwdtt server (amster)
         # тот же Go, что у сервера на amster: sha256 должен совпасть с работающим (30f0122a… для v1.5.1)
         run: |

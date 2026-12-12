@@ -194,27 +194,17 @@ func installClient(c clientSpec) (string, error) {
 	if a == nil {
 		return "", fmt.Errorf("в релизе %s нет сборки для этого роутера (%s)", rel.Tag, assetName)
 	}
-	sum, err := rel.sum(a)
-	if err != nil {
-		return "", err
-	}
 	tmp := c.Bin + ".new"
-	err = download(a, sum, func(r io.Reader) error {
-		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0755)
-		if err != nil {
-			return err
+	if err := fetchAndCheck(rel, a, tmp); err != nil {
+		// старые MIPS (MT7628 / 24KEc): сборки на новом Go там падают — пробуем сборку «-old» на старом Go
+		old := oldBuild(rel, c, assetName)
+		if old == nil {
+			return "", err
 		}
-		defer f.Close()
-		_, err = io.Copy(f, r)
-		return err
-	})
-	if err != nil {
-		os.Remove(tmp)
-		return "", err
-	}
-	if err := runsHere(tmp); err != nil {
-		os.Remove(tmp)
-		return "", err
+		log.Printf("%s: %s не запускается (%v), пробую %s", c.Key, assetName, err, old.Name)
+		if err2 := fetchAndCheck(rel, old, tmp); err2 != nil {
+			return "", fmt.Errorf("%v; сборка для старых роутеров тоже не подошла: %v", err, err2)
+		}
 	}
 	wasRunning := pidOf(c.Proc) != ""
 	if err := os.Rename(tmp, c.Bin); err != nil {
@@ -296,4 +286,46 @@ func showOnlyVersions(r string) (latest, pinned string) {
 		return rel.Tag, ""
 	}
 	return "", ""
+}
+
+// fetchAndCheck — скачать ассет с проверкой sha256 в tmp и убедиться, что он запускается здесь.
+func fetchAndCheck(rel *release, a *asset, tmp string) error {
+	sum, err := rel.sum(a)
+	if err != nil {
+		return err
+	}
+	err = download(a, sum, func(r io.Reader) error {
+		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0755)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = io.Copy(f, r)
+		return err
+	})
+	if err == nil {
+		err = runsHere(tmp)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
+}
+
+// oldBuild — сборка «<имя>-old» (qwdtt на старом Go для MIPS без новых возможностей ядра/CPU).
+// Если её нет в зеркале — тот же релиз панели с GitHub.
+func oldBuild(rel *release, c clientSpec, name string) *asset {
+	if c.Key != "qwdtt" || (runtime.GOARCH != "mipsle" && runtime.GOARCH != "mips") {
+		return nil
+	}
+	if a := rel.find(name + "-old"); a != nil {
+		return a
+	}
+	if gr, err := ghReleaseByTag(repo, rel.Tag); err == nil {
+		if a := gr.find(name + "-old"); a != nil {
+			*rel = *gr // контрольная сумма берётся из того же релиза
+			return rel.find(name + "-old")
+		}
+	}
+	return nil
 }
