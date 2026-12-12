@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <path d="M16 2L4 8v6c0 6.627 4.732 12.828 12 14 7.268-1.172 12-7.373 12-14V8L16 2z" fill="#5B5BD6" fill-opacity="0.3" stroke="#5B5BD6" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M16 5L7 9.5v5c0 5.523 3.943 10.69 9 11.667V5z" fill="#5B5BD6" fill-opacity="0.2"/>
+  <text x="16" y="21" text-anchor="middle" font-size="14" font-weight="700" fill="#5B5BD6">R</text>
+  <path d="M10 18c2-2 4-3 6-3s4 1 6 3" stroke="#5B5BD6" stroke-width="1.2" stroke-linecap="round" opacity="0.7"/>
+  <path d="M11 21c1.5-1.5 3-2 5-2s3.5.5 5 2" stroke="#5B5BD6" stroke-width="1" stroke-linecap="round" opacity="0.5"/>
+</svg>

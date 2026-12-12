@@ -56,6 +56,9 @@ var cfgPath = dir + "/client_config.toml"
 //go:embed index.html
 var indexHTML []byte
 
+//go:embed favicon.svg
+var faviconSVG []byte // значок RedNetLine
+
 var (
 	authURL  string
 	mu       sync.Mutex // одна операция с конфигом/службой за раз
@@ -967,6 +970,13 @@ func main() {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
 		w.Write(indexHTML)
 	})
+	fav := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "max-age=86400")
+		w.Write(faviconSVG)
+	}
+	mux.HandleFunc("/favicon.svg", fav)
+	mux.HandleFunc("/favicon.ico", fav)
 	mux.HandleFunc("/login", handleLogin)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		if !*noauth && loginRequired() && !authed(r) {
