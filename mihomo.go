@@ -413,6 +413,8 @@ func mhDesc(label string) string {
 
 // mhEnsureProxy — создать Proxy-соединение для туннеля, если его ещё нет (или оно пропало).
 func mhEnsureProxy(it *MhItem) error {
+	ndmCreateMu.Lock()
+	defer ndmCreateMu.Unlock()
 	rc, err := ndm("show running-config")
 	if err != nil {
 		return errors.New("не удалось прочитать конфигурацию Keenetic")
@@ -425,7 +427,15 @@ func mhEnsureProxy(it *MhItem) error {
 			return nil
 		}
 	}
-	name := freeProxyName(list)
+	used := map[string]bool{}
+	for _, p := range list {
+		used[p.Name] = true
+	}
+	name, err := pickFreeIface("Proxy", used)
+	if err != nil {
+		it.ProxyErr = err.Error()
+		return err
+	}
 	steps := []struct {
 		cmd string
 		opt bool

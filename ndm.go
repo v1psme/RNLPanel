@@ -30,7 +30,10 @@ const (
 
 var wdWake = make(chan struct{}, 1)
 
-func ndm(cmd string) (string, error) {
+// ndm — команда ndmc (переменная, чтобы тесты могли подменить Keenetic).
+var ndm = ndmExec
+
+func ndmExec(cmd string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "ndmc", "-c", cmd).CombinedOutput()

@@ -572,7 +572,15 @@ func xkEnsureServiceWG(policyNew bool) (bool, error) {
 		}
 	}
 	if wg == "" {
-		wg = freeWGName(wgs)
+		ndmCreateMu.Lock()
+		defer ndmCreateMu.Unlock()
+		used := map[string]bool{}
+		for _, w := range wgs {
+			used[w.Name] = true
+		}
+		if wg, err = pickFreeIface("Wireguard", used); err != nil {
+			return false, err
+		}
 		for _, c := range []string{"interface " + wg, "interface " + wg + " description " + xkServiceWGDesc, "interface " + wg + " security-level public",
 			"interface " + wg + " ip address 9.9.9.9 255.255.255.0", "interface " + wg + " ip mtu 1324", "interface " + wg + " ip tcp adjust-mss pmtu",
 			"interface " + wg + " ip global auto", "interface " + wg + " up"} {

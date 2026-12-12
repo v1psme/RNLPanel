@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // WGConf — разобранный wg-quick конфиг ([Interface] + один [Peer]).
@@ -134,6 +135,8 @@ const wgDescPfx = "RN "
 // ensureWG — создать или обновить WireGuard-интерфейс канала. name — уже известный интерфейс ("" — новый).
 // Возвращает имя интерфейса.
 func ensureWG(name, desc string, c WGConf, port int) (string, error) {
+	ndmCreateMu.Lock()
+	defer ndmCreateMu.Unlock()
 	rc, err := ndm("show running-config")
 	if err != nil {
 		return name, errors.New("не удалось прочитать конфигурацию Keenetic")
@@ -147,7 +150,16 @@ func ensureWG(name, desc string, c WGConf, port int) (string, error) {
 	}
 	isNew := cur == nil
 	if isNew {
-		name = freeWGName(list)
+		used := map[string]bool{}
+		for _, w := range list {
+			used[w.Name] = true
+		}
+		if name, err = pickFreeIface("Wireguard", used); err != nil {
+			return "", err
+		}
+	} else if d := ifaceDesc(name); !strings.HasPrefix(d, wgDescPfx) {
+		// защита: писать можно только в интерфейс панели
+		return "", fmt.Errorf("%s сейчас не интерфейс панели (описание «%s») — не трогаю", name, d)
 	}
 	ep := "127.0.0.1:" + strconv.Itoa(port)
 	steps := []struct {
@@ -266,4 +278,46 @@ func wgStats(name string) resp {
 		}
 	}
 	return r
+}
+
+// ndmCreateMu — создание интерфейсов и политик панелью идёт строго по одному: иначе две параллельные
+// операции могут выбрать один и тот же «свободный» номер.
+var ndmCreateMu sync.Mutex
+
+// ifaceFree — свободен ли номер интерфейса по живому `show interface` (а не по разбору running-config,
+// который может прийти неполным). Сомнительный ответ считается «занят».
+func ifaceFree(name string) bool {
+	out, err := ndm("show interface " + name)
+	if strings.Contains(out, "id: "+name) {
+		return false
+	}
+	return err != nil && strings.Contains(out, "argument parse error")
+}
+
+// pickFreeIface — первый номер prefixN, которого нет ни в running-config, ни в живом списке интерфейсов.
+func pickFreeIface(prefix string, used map[string]bool) (string, error) {
+	for n, tries := 0, 0; tries < 16 && n < 128; n++ {
+		name := fmt.Sprintf("%s%d", prefix, n)
+		if used[name] {
+			continue
+		}
+		tries++
+		if ifaceFree(name) {
+			return name, nil
+		}
+		log.Printf("ndm: %s есть в Keenetic, хотя его не было в running-config — пропускаю", name)
+		used[name] = true
+	}
+	return "", fmt.Errorf("не удалось найти свободный номер %s — интерфейсы не созданы", prefix)
+}
+
+// ifaceDesc — описание интерфейса по живому `show interface` ("" — нет описания или интерфейса).
+func ifaceDesc(name string) string {
+	out, _ := ndm("show interface " + name)
+	for _, l := range strings.Split(out, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), ":"); ok && k == "description" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }

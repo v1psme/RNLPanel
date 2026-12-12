@@ -279,7 +279,13 @@ func qwRemove() (string, error) {
 }
 
 // qwApplyConf — если клиент выдал новый wg-turn.conf, создать/обновить WireGuard. wait — подождать его появления.
+var qwApplyMu sync.Mutex
+
 func qwApplyConf(wait bool) {
+	if !qwApplyMu.TryLock() { // уже применяется (запуск и фоновая проверка не должны идти параллельно)
+		return
+	}
+	defer qwApplyMu.Unlock()
 	p := qwDir() + "/run/wg-turn.conf"
 	tries := 1
 	if wait {
