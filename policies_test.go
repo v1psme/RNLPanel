@@ -56,7 +56,7 @@ func TestParsePolicies(t *testing.T) {
 	if len(pols) != 2 || pols[0].Desc != "wg0" || len(pols[0].Permits) != 2 || pols[0].Permits[1] != "Wireguard2" || len(pols[0].All) != 4 || pols[0].Hosts != 1 {
 		t.Fatalf("%+v", pols)
 	}
-	if !pols[1].Protected || pols[0].Protected {
+	if !pols[1].Protected || pols[0].Protected || isProtectedPolicy("xkeen", "") || !isProtectedPolicy("Policy7", "XKeen") {
 		t.Fatal("protected")
 	}
 	if hosts["78:df:72:12:f7:7d"] != "Policy0" {
@@ -74,5 +74,13 @@ func TestParseHotspot(t *testing.T) {
 	}
 	if h[1].Name != "" || h[1].Hostname != "phone" || h[1].Active {
 		t.Fatalf("%+v", h[1])
+	}
+}
+
+func TestServiceIfaces(t *testing.T) {
+	pols := []PolicyInfo{{Name: "Policy5", Desc: "xkeen", Permits: []string{"Wireguard9"}, Protected: true}, {Name: "Policy0", Permits: []string{"Proxy1"}}}
+	m := serviceIfaces(pols, map[string]string{"Wireguard9": "4xKeen", "Proxy1": "xkeenSock5", "Wireguard0": "central"})
+	if m["Wireguard9"] == "" || m["Proxy1"] == "" || m["Wireguard0"] != "" {
+		t.Fatal(m)
 	}
 }

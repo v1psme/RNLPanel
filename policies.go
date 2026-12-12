@@ -36,8 +36,41 @@ var (
 	polNameRe  = regexp.MustCompile(`^Policy\d+$`)
 )
 
-func isProtectedPolicy(name, desc string) bool {
-	return strings.EqualFold(name, "xkeen") || strings.EqualFold(desc, "xkeen")
+// isProtectedPolicy — политика XKeen узнаётся только по описанию «xkeen»: Keenetic может переименовать её
+// в PolicyN, а XKeen сам находит её по описанию.
+func isProtectedPolicy(_, desc string) bool {
+	return strings.EqualFold(strings.TrimSpace(desc), "xkeen")
+}
+
+const (
+	xkServiceWGDesc = "4xKeen"
+	xkSockDesc      = "xkeenSock5"
+)
+
+// serviceIfaces — служебные интерфейсы XKeen: каналы политики xkeen (на парке — один WireguardN «4xKeen»)
+// и Proxy «xkeenSock5». Значение — пояснение для панели.
+func serviceIfaces(pols []PolicyInfo, descs map[string]string) map[string]string {
+	m := map[string]string{}
+	for _, p := range pols {
+		if p.Protected {
+			for _, n := range p.Permits {
+				note := "служебный канал XKeen"
+				if descs[n] != xkServiceWGDesc {
+					note += " (описание не «4xKeen» — проверьте)"
+				}
+				m[n] = note
+			}
+		}
+	}
+	for n, d := range descs {
+		if d == xkServiceWGDesc && m[n] == "" {
+			m[n] = "служебный канал XKeen"
+		}
+		if d == xkSockDesc {
+			m[n] = "служебный прокси XKeen — не удалять из очереди"
+		}
+	}
+	return m
 }
 
 // parsePolicies — политики из running-config (порядок permit сохраняется) и привязки устройств.
@@ -234,13 +267,20 @@ func policiesStatus() (resp, error) {
 	}
 	pols, bind := parsePolicies(rc)
 	descs := ifaceDescs(rc)
+	svc := serviceIfaces(pols, descs)
+	nx := 0
+	for _, p := range pols {
+		if p.Protected {
+			nx++
+		}
+	}
 	seen := map[string]bool{}
 	var ifaces []resp
 	for _, p := range pols {
 		for _, n := range p.All {
 			if !seen[n] {
 				seen[n] = true
-				ifaces = append(ifaces, resp{"name": n, "desc": descs[n], "panel": panelOwned(n, descs[n])})
+				ifaces = append(ifaces, resp{"name": n, "desc": descs[n], "panel": panelOwned(n, descs[n]), "service": svc[n]})
 			}
 		}
 	}
@@ -253,7 +293,11 @@ func policiesStatus() (resp, error) {
 			hosts[i].Policy = ""
 		}
 	}
-	return resp{"policies": pols, "ifaces": ifaces, "hosts": hosts, "autoPolicy": polLoad().AutoPolicy}, nil
+	st := resp{"policies": pols, "ifaces": ifaces, "hosts": hosts, "autoPolicy": polLoad().AutoPolicy}
+	if nx > 1 {
+		st["warn"] = fmt.Sprintf("Политик с описанием «xkeen» — %d. Должна быть одна, иначе XKeen берёт неверную метку.", nx)
+	}
+	return st, nil
 }
 
 // panelOwned — канал создан панелью (для пометки в списке).
@@ -351,6 +395,26 @@ func policyAction(in polInput) (string, error) {
 		known := map[string]bool{}
 		for _, n := range p.All {
 			known[n] = true
+		}
+		descs := ifaceDescs(rc)
+		svc := serviceIfaces(pols, descs)
+		had := map[string]bool{}
+		for _, n := range p.Permits {
+			had[n] = true
+		}
+		for _, n := range in.Permits {
+			if svc[n] != "" && descs[n] != xkSockDesc && !had[n] {
+				return "", fmt.Errorf("%s — служебный канал XKeen, в другие политики его добавлять нельзя", n)
+			}
+		}
+		for _, n := range p.Permits {
+			keep := false
+			for _, x := range in.Permits {
+				keep = keep || x == n
+			}
+			if !keep && descs[n] == xkSockDesc {
+				return "", fmt.Errorf("%s (xkeenSock5) — служебный прокси XKeen, убирать его из очереди нельзя", n)
+			}
 		}
 		want := map[string]bool{}
 		for _, n := range in.Permits {

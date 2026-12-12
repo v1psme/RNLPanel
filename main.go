@@ -561,6 +561,7 @@ func status() resp {
 		"overrides":  overridesStatus(),
 		"clients":    clientsStatus(),
 		"qwrun":      qwRunStatus(),
+		"ftrun":      ftRunStatus(),
 	}
 	if pid != "" {
 		st["rssMB"] = rssMB(pid)
@@ -593,6 +594,24 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("qwdtt %s from %s", in.Action, clientIP(r))
+		if m, ok := out.(string); ok {
+			jsonOut(w, 200, resp{"ok": true, "message": m})
+		} else {
+			jsonOut(w, 200, out)
+		}
+
+	case "/api/freeturn-run":
+		var in ftInput
+		if r.Method != http.MethodPost || readJSON(r, &in) != nil {
+			jsonOut(w, 400, resp{"error": "неверный запрос"})
+			return
+		}
+		out, err := handleFTRun(in)
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		log.Printf("freeturn %s from %s", in.Action, clientIP(r))
 		if m, ok := out.(string); ok {
 			jsonOut(w, 200, resp{"ok": true, "message": m})
 		} else {
@@ -930,6 +949,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		case "qwdtt":
 			msg, err = installClient(qwSpec)
 		case "freeturn-remove":
+			ftRemove()
 			msg, err = removeClient(ftSpec)
 		case "qwdtt-remove":
 			qwRemove()
@@ -1078,6 +1098,7 @@ func main() {
 	go logTrimLoop()
 	go resLoop()
 	go qwLoop()
+	go ftLoop()
 	go func() { // доступные версии для показа (кэш 6 ч): только запросы версий, без скачивания
 		time.Sleep(45 * time.Second)
 		for {

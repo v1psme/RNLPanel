@@ -86,10 +86,21 @@ type SiteConfig struct {
 			} `json:"workspace"`
 		} `json:"providers"`
 		Locations []struct {
-			Code   string `json:"code"`
-			NameRu string `json:"nameRu"`
-			Online bool   `json:"online"`
-			Link   string `json:"link"`
+			Code      string `json:"code"`
+			NameRu    string `json:"nameRu"`
+			Online    bool   `json:"online"`
+			Link      string `json:"link"`
+			Peer      string `json:"peer"`
+			LocalPort int    `json:"localPort"`
+			ClientID  string `json:"clientId"`
+			WG        *struct {
+				Address       string  `json:"address"`
+				PrivateKey    string  `json:"privateKey"`
+				PeerPublicKey string  `json:"peerPublicKey"`
+				PresharedKey  *string `json:"presharedKey"`
+				MTU           int     `json:"mtu"`
+				Keepalive     *int    `json:"keepalive"`
+			} `json:"wg"`
 		} `json:"locations"`
 		MinClientVersion *string `json:"minClientVersion"`
 		MaxClientVersion *string `json:"maxClientVersion"`

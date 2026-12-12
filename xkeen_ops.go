@@ -157,6 +157,11 @@ func runXKeenAction(action string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		// политика xkeen — до первого запуска XKeen, чтобы он сразу нашёл её метку (как new_router.sh)
+		createdPolicy, perr := xkEnsurePolicy()
+		if perr != nil {
+			return "", perr
+		}
 		// geoipset=off: на парке он не нужен, меняет хук netfilter и ест память на mipsel
 		args := []string{"-i", "auto", "cores=xray", "geo=on", "geoipset=off", "cron=off", "autostart=on"}
 		if _, pin := showOnlyVersions("XTLS/Xray-core"); pin != "" {
@@ -164,6 +169,12 @@ func runXKeenAction(action string) (string, error) {
 		}
 		if err := runLogged(8*time.Minute, xkeenBin, args...); err != nil {
 			return "", fmt.Errorf("xkeen -i auto: %v", err)
+		}
+		if changed, err := xkEnsureServiceWG(createdPolicy); err != nil {
+			jobLog("служебный WireGuard XKeen: %v", err)
+		} else if changed {
+			jobLog("перезапуск XKeen, чтобы он взял метку политики")
+			runLogged(8*time.Minute, xkeenBin, "-restart")
 		}
 		msg, err := verifyXKeen("XKeen " + ver + " установлен")
 		const fleet = " Это ещё не рабочий узел парка: политика xkeen, соединение для Policy0, ключи и сторожа настраиваются отдельно (new_router.sh)."
@@ -501,4 +512,99 @@ func fileSig(p string) string {
 		return "нет"
 	}
 	return fmt.Sprintf("%d байт, md5 %s", len(b), fileMD5(p))
+}
+
+// xkEnsurePolicy — политика с описанием «xkeen», если её нет (true — создана сейчас).
+// Существующую не трогаем, ищем только по описанию.
+func xkEnsurePolicy() (bool, error) {
+	rc, err := ndm("show running-config")
+	if err != nil {
+		return false, errors.New("не удалось прочитать конфигурацию Keenetic")
+	}
+	pols, _ := parsePolicies(rc)
+	for _, p := range pols {
+		if p.Protected {
+			jobLog("политика xkeen уже есть (%s) — не трогаю", p.Name)
+			return false, nil
+		}
+	}
+	name := "xkeen"
+	for _, p := range pols {
+		if p.Name == name {
+			name = freePolicyName(pols)
+		}
+	}
+	for _, c := range []string{"ip policy " + name, "ip policy " + name + " description xkeen", "system configuration save"} {
+		if out, err := ndm(c); err != nil {
+			return false, fmt.Errorf("Keenetic не принял «%s»: %s", c, strings.TrimSpace(out))
+		}
+	}
+	jobLog("создана политика %s (описание xkeen)", name)
+	return true, nil
+}
+
+func freePolicyName(pols []PolicyInfo) string {
+	used := map[string]bool{}
+	for _, p := range pols {
+		used[p.Name] = true
+	}
+	n := 0
+	for used[fmt.Sprintf("Policy%d", n)] {
+		n++
+	}
+	return fmt.Sprintf("Policy%d", n)
+}
+
+// xkEnsureServiceWG — служебный WireguardN «4xKeen» (9.9.9.9/24, MTU 1324, без пиров), если его нет; в только
+// что созданной (или пустой) политике xkeen он становится единственным каналом. true — что-то изменено.
+func xkEnsureServiceWG(policyNew bool) (bool, error) {
+	rc, err := ndm("show running-config")
+	if err != nil {
+		return false, errors.New("не удалось прочитать конфигурацию Keenetic")
+	}
+	changed := false
+	wg := ""
+	wgs := parseWGs(rc)
+	for _, w := range wgs {
+		if w.Desc == xkServiceWGDesc {
+			wg = w.Name
+		}
+	}
+	if wg == "" {
+		wg = freeWGName(wgs)
+		for _, c := range []string{"interface " + wg, "interface " + wg + " description " + xkServiceWGDesc, "interface " + wg + " security-level public",
+			"interface " + wg + " ip address 9.9.9.9 255.255.255.0", "interface " + wg + " ip mtu 1324", "interface " + wg + " ip tcp adjust-mss pmtu",
+			"interface " + wg + " ip global auto", "interface " + wg + " up"} {
+			if out, err := ndm(c); err != nil {
+				ndm("no interface " + wg)
+				return false, fmt.Errorf("Keenetic не принял «%s»: %s", c, strings.TrimSpace(out))
+			}
+		}
+		jobLog("создан служебный %s «4xKeen»", wg)
+		changed = true
+		rc, _ = ndm("show running-config")
+	} else {
+		jobLog("служебный %s «4xKeen» уже есть — не трогаю", wg)
+	}
+	pols, _ := parsePolicies(rc)
+	for _, p := range pols {
+		if !p.Protected || (!policyNew && len(p.Permits) > 0) {
+			continue
+		}
+		cmds := []string{"ip policy " + p.Name + " permit global " + wg}
+		for _, n := range p.All {
+			if n != wg {
+				cmds = append(cmds, "no ip policy "+p.Name+" permit global "+n)
+			}
+		}
+		for _, c := range cmds {
+			ndm(c)
+		}
+		jobLog("политика %s: единственный канал — %s", p.Name, wg)
+		changed = true
+	}
+	if changed {
+		ndm("system configuration save")
+	}
+	return changed, nil
 }

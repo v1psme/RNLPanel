@@ -116,6 +116,7 @@ details>summary::-webkit-details-marker{display:none}
 .prow.first{border-color:var(--acc);background:var(--sel)}
 .hrow{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:13px}
 .hrow button{margin:0;padding:3px 10px}
+ol.howto{margin:6px 0 6px 18px;padding:0;font-size:13px;line-height:1.5}ol.howto li{margin:3px 0}ol.howto code,p.hint code{font:12px var(--mono);background:var(--tile);padding:0 4px;border-radius:4px}
 .evsum{font-size:13px;margin-bottom:10px}.evsum b{font-family:var(--mono)}.evsum b.cr{color:var(--bad)}.evsum b.cy{color:var(--warn)}.evsum b.cg{color:var(--ok)}
 .evf{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.evf select{width:auto;max-width:260px}.evf input{width:200px;flex:1;min-width:140px}
 .evl{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:12px}
@@ -267,6 +268,58 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
             <div class="acts"><button class="p" id="b-ft">Установить FreeTurn</button><button class="d" id="b-ftr" hidden>Удалить</button></div>
           </div>
           <div class="tiles" id="ft-t"></div>
+          <h3>Работа на роутере</h3>
+          <div class="tiles" id="ft-rt"></div>
+          <div class="grid" id="ft-rg" style="margin-top:12px"></div>
+          <div class="mtool" style="margin-top:10px">
+            <select id="ft-loc" title="Локация"></select>
+            <button class="p" id="b-ftstart">Запустить</button><button class="o" id="b-ftstop" hidden>Остановить</button>
+            <button id="b-fttest" hidden>Тест соединения</button><select id="ft-tsize" hidden><option value="1048576">1 МБ</option><option value="4194304">4 МБ</option><option value="131072">128 КБ</option></select>
+            <button id="b-ftset">Настройки</button><button class="d" id="b-ftdel" hidden>Убрать WireGuard</button>
+          </div>
+          <div class="grid" id="ft-tr" style="margin-top:10px" hidden></div>
+          <p class="hint">FreeTurn работает через обычные звонки VK от вашего личного аккаунта VK: куки и ссылки на звонки вводятся в «Настройках» и хранятся только на этом роутере. WireGuard в Keenetic панель создаёт сама (точка входа 127.0.0.1:9101) — его остаётся поставить в политику.</p>
+          <dialog id="ft-dlg"><form method="dialog">
+            <h2>FreeTurn: аккаунт VK и звонки</h2>
+            <p class="warn" style="font-size:12.5px;margin:4px 0 10px">Используйте только свой личный аккаунт VK. Один аккаунт — на один роутер; общий аккаунт на несколько человек VK может заблокировать. Куки и ссылки хранятся только на этом роутере и никуда не передаются.</p>
+            <h3 style="margin-top:4px">1. Сессия VK (куки)</h3>
+            <div class="hint" id="fs-ch" style="margin:0 0 6px"></div>
+            <details class="sec" style="margin:0 0 8px;border:0;padding:0" open><summary>Как получить куки — пошагово</summary>
+              <ol class="howto">
+                <li>На <b>компьютере</b> откройте браузер (Chrome, Edge, Яндекс или Firefox) и войдите на <b>vk.com</b> в свой аккаунт — как обычно, с паролем и кодом.</li>
+                <li>Оставаясь на странице vk.com, нажмите <b>F12</b> (на Mac — <b>Cmd + Option + I</b>). Откроется панель разработчика.</li>
+                <li>Вверху панели выберите вкладку <b>«Сеть»</b> (Network).</li>
+                <li>Обновите страницу клавишей <b>F5</b> — в списке появятся запросы.</li>
+                <li>Нажмите на самый первый запрос в списке (обычно называется <b>vk.com</b>, <b>feed</b> или <b>im</b>).</li>
+                <li>Справа откройте <b>«Заголовки»</b> (Headers) и пролистайте до раздела <b>«Заголовки запроса»</b> (Request Headers).</li>
+                <li>Найдите строку <b>Cookie:</b> — длинный текст вида <code>remixlang=0; remixsid=…; …</code>. Нажмите на неё правой кнопкой → <b>«Копировать значение»</b> (Copy value). Или выделите весь текст после «Cookie:» и скопируйте.</li>
+                <li>Вставьте скопированное в поле ниже и нажмите «Сохранить». В тексте обязательно должно быть <code>remixsid</code> — это и есть вход в аккаунт.</li>
+              </ol>
+              <p class="hint">Не выходите из VK на компьютере кнопкой «Выйти» — это обнулит сессию и на роутере. Просто закройте вкладку. Если VK попросит войти заново — повторите шаги и вставьте новые куки. Подойдёт и файл <b>vk_session.json</b> из приложения turn-proxy-android: вставьте его содержимое целиком.</p>
+            </details>
+            <label>Куки VK (строка Cookie или vk_session.json) <textarea id="fs-cookies" class="pw" rows="3" autocomplete="off" spellcheck="false" placeholder="remixlang=0; remixstid=…; remixsid=…; …"></textarea></label>
+            <h3>2. Ссылки на звонки VK</h3>
+            <details class="sec" style="margin:0 0 8px;border:0;padding:0"><summary>Как сделать ссылку на звонок</summary>
+              <ol class="howto">
+                <li>В VK (в приложении или на vk.com) откройте <b>Звонки</b> → <b>«Создать звонок»</b> (или «Ссылка на звонок»).</li>
+                <li>Скопируйте ссылку вида <code>https://vk.com/call/join/…</code>.</li>
+                <li>Вставьте её ниже. Можно несколько — по одной в строке: больше ссылок — больше одновременных потоков.</li>
+                <li>Звонок создавайте с <b>того же аккаунта</b>, чьи куки вставлены выше.</li>
+              </ol>
+            </details>
+            <label>Ссылки на звонки <textarea id="fs-links" class="pw" rows="3" autocomplete="off" spellcheck="false" placeholder="https://vk.com/call/join/…"></textarea><span class="hint" id="fs-lh"></span></label>
+            <details class="sec" style="margin-top:12px"><summary>Дополнительно</summary>
+              <label>Потоков <input id="fs-n" type="number" min="1" max="64"><span class="hint" id="fs-nh"></span></label>
+              <label>Потоков на один кеш кредов <input id="fs-spc" type="number" min="1" max="50"></label>
+              <label>Транспорт до TURN <select id="fs-tt"><option value="">как в подписке</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
+              <label>Тип устройства для VK <select id="fs-plat"><option value="desktop">компьютер</option><option value="mobile">телефон</option></select></label>
+              <label>DNS клиента <select id="fs-dns"><option value="">как в подписке</option><option value="auto">auto</option><option value="plain">plain</option><option value="doh">DoH</option></select></label>
+              <label class="chk" style="color:var(--fg)"><span class="sw"><input type="checkbox" id="fs-ar"><i></i></span><span>Автопереподключение<br><span class="hint" style="margin:0">Перезапуск клиента, если WireGuard не делает рукопожатие больше 3 минут или клиент упал, — или по интервалу.</span></span></label>
+              <label>Интервал <select id="fs-rh"><option value="0">Только при сбое</option><option value="1">Каждый час</option><option value="6">Каждые 6 ч</option><option value="12">Каждые 12 ч</option><option value="24">Раз в сутки</option></select></label>
+            </details>
+            <div id="fs-m" class="msg"></div>
+            <div style="text-align:right;margin-top:10px"><button class="d" id="fs-clr" style="float:left">Удалить сессию VK</button><button value="cancel" class="o">Отмена</button><button class="p" id="fs-save">Сохранить</button></div>
+          </form></dialog>
           <h3>Подписка</h3>
           <div class="grid" id="ft-g"></div>
           <p class="hint">Клиент берётся из релизов автора (hackdiaz-dev/free-turn-proxy) или с зеркала подписки, с проверкой контрольной суммы. Версия должна подходить к серверу, поэтому автообновления у клиента нет. Подключение через Keenetic появится в следующей версии панели.</p>
@@ -653,6 +706,23 @@ async function refresh(){
   /* FreeTurn / qwdtt */
   const f=d.freeturn,q=d.qwdtt;
   $('ft-t').innerHTML=clientTiles(cl.freeturn,f);
+  { const r=s.ftrun||{},wg=r.wg||{},inst=!!(cl.freeturn||{}).installed,hs=wg.handshake;
+    $('ft-rt').innerHTML=tile(r.enabled?(r.running?'Работает':'Запускается'):'Выключен','Клиент',r.enabled?(r.running?'ok':'warn'):'')+
+      tile(r.cookies?'Сохранена':'Нет','Сессия VK',r.cookies?'ok':'warn',r.cookiesAt?'от '+r.cookiesAt:'«Настройки» → куки')+
+      tile(String(r.links||0),'Ссылок на звонки',r.links?'ok':'warn')+
+      tile(r.iface?(hs>0?(hs<60?hs+' с назад':Math.round(hs/60)+' мин назад'):'нет'):'—','Рукопожатие '+(r.iface||''),r.iface?(hs>0&&hs<180?'ok':'bad'):'',wg.rx!=null?'↓ '+fmtB(wg.rx)+' · ↑ '+fmtB(wg.tx):'');
+    let g='';
+    if(r.name||r.peer)g+=row('Локация',esc(r.name||'')+(r.peer?' · '+esc(r.peer):''));
+    if((r.linksMasked||[]).length)g+=row('Звонки',(r.linksMasked||[]).map(esc).join('<br>'));
+    if(r.err)g+=row('Ошибка','<span style="color:var(--bad)">'+esc(r.err)+'</span>');
+    if(r.sourceErr)g+=row('Подписка','<span class="warn">'+esc(r.sourceErr)+'</span>');
+    $('ft-rg').innerHTML=g;
+    const locs=(f&&f.locations)||[],opts='<option value="">локация: автоматически</option>'+locs.map(l=>'<option value="'+esc(l.code)+'">'+esc(l.name||l.code)+(l.online?'':' (не в сети)')+'</option>').join('');
+    if($('ft-loc').dataset.o!==opts){$('ft-loc').innerHTML=opts;$('ft-loc').dataset.o=opts;$('ft-loc').value=r.location||''}
+    $('b-ftstart').hidden=!inst;$('b-ftstart').textContent=r.enabled?'Перезапустить':'Запустить';
+    $('b-ftstop').hidden=!r.enabled;$('b-ftdel').hidden=!r.iface;$('b-fttest').hidden=!r.iface;$('ft-tsize').hidden=!r.iface;
+    ftLast=r;
+  }
   $('qw-t').innerHTML=clientTiles(cl.qwdtt,q);
   { const r=s.qwrun||{},wg=r.wg||{},inst=!!(cl.qwdtt||{}).installed;
     const hs=wg.handshake,hsOK=hs!=null&&hs>0&&hs<180;
@@ -870,7 +940,32 @@ $('b-inst').onclick=()=>install('masterdns');
 $('b-panel').onclick=()=>install('panel');
 $('b-ft').onclick=()=>install('freeturn',$('ftm'));
 $('b-qw').onclick=()=>install('qwdtt',$('qwm'));
-let qwLast={};
+let qwLast={},ftLast={};
+const linkTest=async(path,el,last,size)=>{el.hidden=false;el.innerHTML=row('Тест','<span class="spin"></span>проверяю задержку, адрес выхода и скорость через '+esc(last.iface||'WireGuard')+'… (до 40 с)');
+  try{const r=await api(path,{action:'test',size});
+    el.innerHTML=row('Задержка',r.pingMs!=null?r.pingMs+' мс (средняя '+r.pingAvg+' мс, '+r.pings+' из 3)':'<span style="color:var(--bad)">'+esc(r.pingErr||'нет ответа')+'</span>')+row('Адрес выхода',esc(r.exit||'—'))+
+      row('Скорость',r.kbps!=null?'<b>'+fmtRate(r.kbps)+'</b> · '+fmtB(r.bytes)+', до первого байта '+r.ttfbMs+' мс':'<span style="color:var(--bad)">'+esc(r.speedErr||'—')+'</span>')+row('Через',esc(r.iface)+' · '+new Date().toLocaleTimeString('ru-RU'))}
+  catch(e){el.innerHTML=row('Тест','<span style="color:var(--bad)">'+esc(e.message)+'</span>')}};
+$('b-fttest').onclick=()=>linkTest('/api/freeturn-run',$('ft-tr'),ftLast,+$('ft-tsize').value);
+$('b-ftstart').onclick=()=>act($('ftm'),()=>api('/api/freeturn-run',{action:'start',location:$('ft-loc').value}),'Запускаю FreeTurn и создаю WireGuard…');
+$('b-ftstop').onclick=()=>{if(confirm('Остановить FreeTurn? Его WireGuard в Keenetic будет выключен.'))act($('ftm'),()=>api('/api/freeturn-run',{action:'stop'}),'Останавливаю…')};
+$('b-ftdel').onclick=()=>{if(confirm('Остановить FreeTurn и удалить его WireGuard из Keenetic? Из политик он тоже уйдёт.'))act($('ftm'),()=>api('/api/freeturn-run',{action:'remove'}),'Удаляю…')};
+$('b-ftset').onclick=()=>{const r=ftLast,st=r.settings||{};
+  $('fs-cookies').value='';$('fs-links').value='';
+  $('fs-ch').innerHTML=r.cookies?'<span style="color:var(--ok)">Сессия VK сохранена'+(r.cookiesAt?' '+esc(r.cookiesAt):'')+'</span>. Поле пустое — оставить как есть; вставьте новые куки, чтобы заменить.':'<span class="warn">Сессия VK не сохранена.</span>';
+  $('fs-lh').textContent=r.links?'Сохранено ссылок: '+r.links+' (здесь не показываются). Пусто — не менять; «-» — удалить все.':'Ссылок нет.';
+  $('fs-n').value=st.streams||'';$('fs-n').placeholder=r.linkStreams?'из подписки: '+r.linkStreams:'12';$('fs-nh').textContent='Больше потоков — выше скорость, но больше нагрузка на аккаунт VK.';
+  $('fs-spc').value=st.spc||'';$('fs-spc').placeholder=r.linkSPC?'из подписки: '+r.linkSPC:'';
+  $('fs-tt').value=st.transport||'';$('fs-plat').value=st.platform||'desktop';$('fs-dns').value=st.dnsMode||'';$('fs-ar').checked=!!st.autoRestart;$('fs-rh').value=String(st.restartH||0);
+  $('fs-m').className='msg';$('ft-dlg').showModal()};
+$('fs-save').onclick=async e=>{e.preventDefault();
+  const b={action:'save',streams:+$('fs-n').value||0,spc:+$('fs-spc').value||0,transport:$('fs-tt').value,platform:$('fs-plat').value,dnsMode:$('fs-dns').value,autoRestart:$('fs-ar').checked,restartH:+$('fs-rh').value};
+  if($('fs-cookies').value.trim())b.cookies=$('fs-cookies').value;
+  if($('fs-links').value.trim())b.links=$('fs-links').value;
+  msg($('fs-m'),'wait','Сохраняю…');
+  try{const j=await api('/api/freeturn-run',b);$('ft-dlg').close();msg($('ftm'),'ok',j.message);refresh()}catch(err){msg($('fs-m'),'err',err.message)}};
+$('fs-clr').onclick=async e=>{e.preventDefault();if(!confirm('Удалить сохранённую сессию VK с роутера?'))return;try{const j=await api('/api/freeturn-run',{action:'save',clearCookies:true});$('ft-dlg').close();msg($('ftm'),'ok',j.message);refresh()}catch(err){msg($('fs-m'),'err',err.message)}};
+$('ft-dlg').addEventListener('close',()=>{$('fs-cookies').value='';$('fs-links').value=''});
 $('b-qwtest').onclick=async()=>{
   const el=$('qw-tr');el.hidden=false;el.innerHTML=row('Тест','<span class="spin"></span>проверяю задержку, адрес выхода и скорость через '+esc(qwLast.iface||'WireGuard')+'… (до 40 с)');
   try{const r=await api('/api/qwdtt-run',{action:'test',size:+$('qw-tsize').value});
@@ -942,11 +1037,11 @@ function polRender(){
   const p=ps.find(x=>x.name===polSel);if(!p){$('polc').innerHTML='<div class="empty">Создайте политику</div>';return}
   if(!polDraft)polDraft=p.permits.slice();
   const ro=p.protected,hosts=(pol.hosts||[]);
-  let h='<div class="ph"><h2>'+esc(p.desc||p.name)+' <span class="tag n">'+esc(p.name)+'</span>'+(ro?'<span class="tag x">XKeen</span>':'')+'</h2>'+(ro?'':'<div class="acts"><button class="d" id="b-poldel">Удалить политику</button></div>')+'</div>';
+  let h=(pol.warn?'<div class="msg err" style="display:block;margin:0 0 12px">'+esc(pol.warn)+'</div>':'')+(ro?'<div class="msg wait" style="display:block;margin:0 0 12px">Служебная политика XKeen — менять запрещено. Её ведёт сторож xkeen-watchdog; трафик самого XKeen помечается ею, устройства в неё не добавляются.</div>':'')+'<div class="ph"><h2>'+esc(p.desc||p.name)+' <span class="tag n">'+esc(p.name)+'</span>'+(ro?'<span class="tag x">XKeen</span>':'')+'</h2>'+(ro?'':'<div class="acts"><button class="d" id="b-poldel">Удалить политику</button></div>')+'</div>';
   if(!ro)h+='<div class="mtool"><input id="pol-desc" value="'+esc(p.desc||'')+'" style="max-width:300px"><button id="b-polren">Переименовать</button></div>';
   h+='<h3>Каналы по порядку</h3>';
-  h+=polDraft.length?polDraft.map((n,i)=>{const d=ifDesc(n);return '<div class="prow'+(i===0?' first':'')+'"'+(ro?'':' draggable="true" data-di="'+i+'"')+'><div class="n">'+(ro?'':'<span class="grip">⠿</span>')+(i+1)+'</div><div><b>'+esc(n)+'</b> <span class="hint" style="display:inline">'+esc(d.desc||'')+'</span>'+(d.panel?' <span class="tag v">'+esc(d.panel)+'</span>':'')+(i===0?' <span class="hint" style="display:inline">— основной</span>':'')+'</div>'+(ro?'<div></div>':'<div class="a"><button data-m="up" data-i="'+i+'"'+(i===0?' disabled':'')+'>↑</button><button data-m="down" data-i="'+i+'"'+(i===polDraft.length-1?' disabled':'')+'>↓</button><button class="d" data-m="rm" data-i="'+i+'">✕</button></div>')+'</div>'}).join(''):'<div class="hint">Каналов нет — у устройств этой политики не будет выхода в интернет. Добавьте хотя бы один канал.</div>';
-  if(!ro){const avail=(pol.ifaces||[]).filter(i=>!polDraft.includes(i.name));
+  h+=polDraft.length?polDraft.map((n,i)=>{const d=ifDesc(n);return '<div class="prow'+(i===0?' first':'')+'"'+(ro?'':' draggable="true" data-di="'+i+'"')+'><div class="n">'+(ro?'':'<span class="grip">⠿</span>')+(i+1)+'</div><div><b>'+esc(n)+'</b> <span class="hint" style="display:inline">'+esc(d.desc||'')+'</span>'+(d.panel?' <span class="tag v">'+esc(d.panel)+'</span>':'')+(d.service?' <span class="tag x" title="'+esc(d.service)+'">служебный — менять запрещено</span>':'')+(i===0?' <span class="hint" style="display:inline">— основной</span>':'')+'</div>'+(ro?'<div></div>':'<div class="a"><button data-m="up" data-i="'+i+'"'+(i===0?' disabled':'')+'>↑</button><button data-m="down" data-i="'+i+'"'+(i===polDraft.length-1?' disabled':'')+'>↓</button><button class="d" data-m="rm" data-i="'+i+'"'+(d.desc==='xkeenSock5'?' disabled title="служебный прокси XKeen — убирать нельзя"':'')+'>✕</button></div>')+'</div>'}).join(''):'<div class="hint">Каналов нет — у устройств этой политики не будет выхода в интернет. Добавьте хотя бы один канал.</div>';
+  if(!ro){const avail=(pol.ifaces||[]).filter(i=>!polDraft.includes(i.name)&&!(i.service&&i.desc!=='xkeenSock5'));
     h+='<div class="mtool"><select id="pol-add"><option value="">+ добавить канал…</option>'+avail.map(i=>'<option value="'+esc(i.name)+'">'+esc(i.name)+(i.desc?' — '+esc(i.desc):'')+(i.panel?' ['+esc(i.panel)+']':'')+'</option>').join('')+'</select>'+
       '<button class="p" id="b-polsave"'+(polDirty?'':' disabled')+'>Сохранить порядок</button>'+(polDirty?'<button class="o" id="b-polundo">Отменить</button>':'')+'</div>';
     h+='<label class="chk" style="margin-top:12px"><span class="sw"><input type="checkbox" id="pol-auto"'+(pol.autoPolicy===p.name?' checked':'')+'><i></i></span><span>Добавлять сюда новые каналы панели<br><span class="hint" style="margin:0">WireGuard qwdtt и FreeTurn, Proxy Mihomo — в конец списка, как только панель их создаст.</span></span></label>';}

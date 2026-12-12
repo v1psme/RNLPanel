@@ -53,6 +53,14 @@ type FreeTurnLink struct {
 	Name     string `json:"name"`
 	VK       string `json:"vk,omitempty"`
 	WG       string `json:"wg,omitempty"`
+	// параметры клиента из ссылки сайта
+	Transport string `json:"transport,omitempty"`
+	Mode      string `json:"mode,omitempty"`
+	N         int    `json:"n,omitempty"`
+	SPC       int    `json:"spc,omitempty"`
+	DNS       string `json:"dns,omitempty"`
+	CID       string `json:"cid,omitempty"`
+	MTU       int    `json:"mtu,omitempty"`
 }
 
 func parseFreeTurnLink(l string) (FreeTurnLink, error) {
