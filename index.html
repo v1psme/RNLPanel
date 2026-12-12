@@ -127,6 +127,14 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
 .kind{display:block;border:1px solid var(--line);border-radius:12px;padding:11px 14px;margin:8px 0;cursor:pointer}
 .kind:hover{border-color:var(--acc);background:var(--sel)}
 .kind b{display:block}.kind span{font-size:12.5px;color:var(--mut)}
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:6px}
+.modes a{border:1px solid var(--line);border-radius:10px;padding:9px 11px;cursor:pointer}
+.modes a.on{border-color:var(--acc);background:var(--sel)}
+.modes b{display:block;font-size:13px}.modes span{font-size:11.5px;color:var(--mut)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.mtool{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}.mtool button{margin:0;padding:4px 10px;font-size:12px}.mtool select{width:auto;padding:3px 6px;font-size:12px}
+.mem{grid-template-columns:1fr auto auto auto auto!important}
+.spd{font:600 12px var(--mono)}
 #mh-uses label{display:flex;gap:8px;align-items:center;color:var(--fg);font-size:13px;margin:6px 0}#mh-uses input{width:auto;margin:0}
 @media (max-width:700px){.mc .row2{grid-template-columns:1fr}}
 @media (max-width:900px){.split{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}.tiles>div:nth-child(3){border-left:0}.tiles>div:nth-child(n+3){border-top:1px solid var(--tile-line)}}
@@ -351,12 +359,28 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
           <label data-f="links">Ссылки — по одной в строке <textarea id="mh-links" class="pw" rows="5" placeholder="vless://…&#10;hysteria2://…"></textarea></label>
           <label data-f="url">Адрес подписки <input id="mh-url" class="pw" placeholder="https://…"></label>
           <label data-f="ua">User-Agent <input id="mh-ua" placeholder="clash.meta"></label>
-          <label data-f="refresh">Обновлять каждые, ч (0 — только вручную) <input id="mh-rh" type="number" min="0" max="168" value="24"></label>
+          <label data-f="refresh">Обновление списка серверов <select id="mh-rh"><option value="0">Только вручную</option><option value="1">Каждый час</option><option value="6">Каждые 6 ч</option><option value="12">Каждые 12 ч</option><option value="24">Раз в сутки</option><option value="168">Раз в неделю</option></select></label>
+          <label data-f="headers">Заголовки запроса — «Имя: значение» по строкам <textarea id="mh-hdr" class="pw" rows="3" placeholder="User-Agent: Happ/4.6.0&#10;X-HWID: …"></textarea><span class="hint" id="mh-hdrh"></span></label>
           <label data-f="path">Путь к файлу на роутере <input id="mh-path" placeholder="/opt/etc/sub.txt или /tmp/mnt/…"></label>
           <div data-f="uses"><span class="hint">Подписки и группы в составе</span><div id="mh-uses"></div></div>
-          <label data-f="mode">Режим <select id="mh-mode"><option value="url-test">Авто: быстрейший</option><option value="fallback">Авто: первый рабочий</option><option value="select">Ручной выбор</option></select></label>
+          <div data-f="mode"><span class="hint">Режим</span>
+            <div class="modes" id="mh-modes">
+              <a data-m="select"><b>Ручной выбор</b><span>Сервер переключается вручную из списка.</span></a>
+              <a data-m="url-test"><b>Автовыбор по пингу</b><span>Mihomo сам пингует серверы и держит самый быстрый.</span></a>
+              <a data-m="fallback"><b>Резерв</b><span>Первый рабочий сервер по порядку; при отказе — следующий.</span></a>
+            </div>
+            <input type="hidden" id="mh-mode">
+          </div>
+          <div data-f="auto" id="mh-autof">
+            <label>Адрес проверки задержки <input id="mh-turl" placeholder="https://www.gstatic.com/generate_204"></label>
+            <div class="two"><label>Интервал проверки, с <input id="mh-tint" type="number" min="10" max="86400" placeholder="60"></label>
+            <label id="mh-ttolw">Допуск, мс <input id="mh-ttol" type="number" min="0" max="5000" placeholder="50"></label></div>
+            <p class="hint" style="margin-top:4px">Допуск: не переключаться на другой сервер, если он быстрее меньше чем на столько мс.</p>
+          </div>
           <label data-f="filter">Фильтр серверов (регулярное выражение, необязательно) <input id="mh-filter" placeholder="NL|DE|Нидерланды"></label>
           <label data-f="filter">Исключить <input id="mh-excl" placeholder="trial|expire"></label>
+          <label data-f="iface">Исходящий интерфейс <select id="mh-iface"></select><span class="hint">Через какой выход роутера идут соединения к серверам (модем, отдельный WAN). По умолчанию — как у роутера.</span></label>
+          <label data-f="enabled" class="chk" style="color:var(--fg)"><span class="sw"><input type="checkbox" id="mh-en"><i></i></span><span>Включено<br><span class="hint" style="margin:0">Выключенное не работает, его Proxy-соединение в Keenetic отключается.</span></span></label>
           <p class="hint" id="mh-edhint" hidden>Поля со ссылками и адресом пустые: сохранённые не показываются. Оставьте пустыми, чтобы не менять.</p>
         </div>
         <div id="mh-dm" class="msg"></div>
@@ -799,17 +823,29 @@ function mhCard(i){
   const d=i.delay,mem=i.members||[],label=id=>((mh.items||[]).find(x=>x.id===id)||{}).label||id;
   const src=i.kind==='url'?esc(i.url)+(i.refreshHours?' · обновление каждые '+i.refreshHours+' ч':' · обновление вручную'):i.kind==='file'?esc(i.path)+(i.fetched?' · скопирован '+esc(i.fetched):''):i.kind==='agg'?'из: '+(i.uses||[]).map(u=>esc(label(u))).join(', '):(i.links+' '+(i.links===1?'ссылка':'ссылок'));
   const upd=i.updatedAt&&!/^0001/.test(i.updatedAt)?new Date(i.updatedAt).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
-  let h='<div class="mc" data-id="'+esc(i.id)+'"><div class="top"><b>'+esc(i.label)+'</b><span class="tag n">'+KIND[i.kind]+'</span>'+(d?'<span class="dl '+dlc(d)+'">'+d+' ms</span>':'')+
+  let h='<div class="mc" data-id="'+esc(i.id)+'"'+(i.enabled===false?' style="opacity:.6"':'')+'><div class="top"><b>'+esc(i.label)+'</b><span class="tag n">'+KIND[i.kind]+'</span>'+(i.enabled===false?'<span class="tag x">выключено</span>':'')+(d?'<span class="dl '+dlc(d)+'">'+d+' ms</span>':'')+
     '<div class="acts"><button data-a="test">Тест</button>'+(i.kind==='url'||i.kind==='file'?'<button data-a="refresh">Обновить</button>':'')+(i.proxyErr||!i.proxy?'<button data-a="refresh">Создать Proxy</button>':'')+'<button data-a="edit">Изменить</button><button class="d" data-a="del">Удалить</button></div></div>';
   h+='<div class="meta">'+(i.proxy?'<span>'+esc(i.proxy)+'</span>':'<span class="warn">нет Proxy-соединения'+(i.proxyErr?': '+esc(i.proxyErr):'')+'</span>')+'·<span>127.0.0.1:'+i.port+'</span>·<span>'+esc(i.modeName)+'</span>'+(i.filter?'·<span>фильтр '+esc(i.filter)+'</span>':'')+(i.exclude?'·<span>кроме '+esc(i.exclude)+'</span>':'')+'</div>';
   h+='<div class="row2"><div><span>Сейчас</span>'+(i.now?esc(i.now)+(i.nowType?' · '+esc(i.nowType):''):(mh.running?'—':'Mihomo не запущен'))+'</div>'+
     '<div><span>Серверов</span>'+mem.length+(upd?' · обновлено '+upd:'')+'</div>'+
     '<div><span>Трафик</span>↓ '+fmtB(i.download)+' · ↑ '+fmtB(i.upload)+'</div></div>';
   h+='<div class="hint" style="margin-top:6px">'+src+'</div>';
-  if(mem.length>1||(i.mode==='select'&&mem.length))h+='<details'+(mhOpen.has(i.id)?' open':'')+'><summary>Серверы ('+mem.length+')</summary><div class="mem">'+mem.map(m=>'<div>'+(m.name===i.now?'● ':'')+esc(m.name)+' <span class="hint" style="display:inline">'+esc(m.type)+'</span></div><div>'+(m.delay?'<span class="dl '+dlc(m.delay)+'">'+m.delay+' ms</span>':'<span class="hint" style="display:inline">—</span>')+'</div><div>'+(i.mode==='select'&&m.name!==i.now?'<button data-a="sel" data-n="'+esc(m.name)+'">Выбрать</button>':'')+'</div>').join('')+'</div></details>';
+  const sj=mh.speedJob||{},mine=sj.running&&sj.id===i.id;
+  if(mem.length){
+    h+='<details'+(mhOpen.has(i.id)||mine?' open':'')+'><summary>Серверы ('+mem.length+')</summary><div class="mtool"><button data-a="test">Проверить задержку</button>'+
+      (mine?'<button class="d" data-a="spstop">Остановить ('+sj.done+'/'+sj.total+')</button><span class="hint" style="margin:0">'+esc(sj.current||'')+'</span>':
+       '<button data-a="spall">Проверить скорость</button><select data-a="spsize">'+[[131072,'128 КБ'],[1048576,'1 МБ'],[4194304,'4 МБ']].map(x=>'<option value="'+x[0]+'"'+(x[0]===mhSize?' selected':'')+'>'+x[1]+'</option>').join('')+'</select>')+
+      '<span class="hint" style="margin:0">файл Cloudflare через каждый сервер по очереди</span></div><div class="mem">'+
+      mem.map(m=>{const sp=m.speed;return '<div>'+(m.name===i.now?'● ':'')+esc(m.name)+' <span class="hint" style="display:inline">'+esc(m.type)+'</span></div><div>'+(m.delay?'<span class="dl '+dlc(m.delay)+'">'+m.delay+' ms</span>':'<span class="hint" style="display:inline">—</span>')+'</div>'+
+        '<div class="spd" title="'+(sp?esc((sp.err?sp.err:'до первого байта '+sp.ms+' мс')+' · '+sp.at):'')+'">'+(sp?(sp.err?'<span style="color:var(--bad)">сбой</span>':fmtRate(sp.kbps)):(mine&&sj.current===m.name?'<span class="spin"></span>':''))+'</div>'+
+        '<div>'+(mine?'':'<button data-a="spone" data-n="'+esc(m.name)+'" title="Проверить скорость через этот сервер">⚡</button>')+'</div>'+
+        '<div>'+(i.mode==='select'&&m.name!==i.now?'<button data-a="sel" data-n="'+esc(m.name)+'">Выбрать</button>':'')+'</div>'}).join('')+'</div></details>';
+  }
   return h+'</div>';
 }
 const mact=(fn,w)=>act($('mhm'),fn,w).then(mhLoad);
+let mhSize=+localStorage.getItem('rn-mhsize')||1048576;
+const fmtRate=k=>k>=1000?(k/1000).toFixed(k>=10000?0:1)+' Мбит/с':k+' кбит/с';
 function mhClick(e){
   const b=e.target.closest('button[data-a]'),c=e.target.closest('.mc');if(!b||!c)return;
   const id=c.dataset.id,it=(mh.items||[]).find(x=>x.id===id);if(!it)return;
@@ -817,16 +853,25 @@ function mhClick(e){
     case 'test':mact(()=>api('/api/mihomo/test',{id}),'Проверяю серверы «'+it.label+'»… (до 10 с)');break;
     case 'refresh':mact(()=>api('/api/mihomo/refresh',{id}),'Обновляю «'+it.label+'»…');break;
     case 'sel':mact(()=>api('/api/mihomo/select',{id,name:b.dataset.n}),'Переключаю…');break;
+    case 'spall':mact(()=>api('/api/mihomo/speed',{id,size:mhSize}),'Запускаю проверку скорости…');break;
+    case 'spone':mact(()=>api('/api/mihomo/speed',{id,name:b.dataset.n,size:mhSize}),'Проверяю скорость через '+b.dataset.n+'…');break;
+    case 'spstop':mact(()=>api('/api/mihomo/speed',{id,action:'stop'}),'Останавливаю…');break;
     case 'edit':mhOpenDlg(it.kind,it);break;
     case 'del':if(confirm('Удалить «'+it.label+'»?'+(it.proxy?' Его Proxy-соединение '+it.proxy+' тоже будет удалено из Keenetic.':'')))mact(()=>api('/api/mihomo/delete',{id}),'Удаляю…');
   }
 }
-['mh-list','mh-agg'].forEach(x=>{$(x).onclick=mhClick;$(x).addEventListener('toggle',e=>{const c=e.target.closest&&e.target.closest('.mc');if(c&&e.target.tagName==='DETAILS'){e.target.open?mhOpen.add(c.dataset.id):mhOpen.delete(c.dataset.id)}},true)});
+['mh-list','mh-agg'].forEach(x=>{$(x).onclick=mhClick;$(x).onchange=e=>{if(e.target.dataset.a==='spsize'){mhSize=+e.target.value;localStorage.setItem('rn-mhsize',mhSize)}};$(x).addEventListener('toggle',e=>{const c=e.target.closest&&e.target.closest('.mc');if(c&&e.target.tagName==='DETAILS'){e.target.open?mhOpen.add(c.dataset.id):mhOpen.delete(c.dataset.id)}},true)});
 document.querySelectorAll('#mh-seg a').forEach(a=>a.onclick=()=>{mhSeg=a.dataset.k;localStorage.setItem('rn-mhseg',mhSeg);mhRender()});
 function mhOpenDlg(kind,it){
   mhEdit=it||null;$('mh-dm').className='msg';
-  ['mh-label','mh-links','mh-url','mh-path','mh-filter','mh-excl','mh-ua'].forEach(x=>$(x).value='');$('mh-rh').value=24;
-  if(it){$('mh-label').value=it.label;$('mh-filter').value=it.filter||'';$('mh-excl').value=it.exclude||'';$('mh-path').value=it.path||'';$('mh-ua').value=it.userAgent||'';if(it.refreshHours!=null)$('mh-rh').value=it.refreshHours}
+  ['mh-label','mh-links','mh-url','mh-path','mh-filter','mh-excl','mh-ua','mh-hdr','mh-turl','mh-tint','mh-ttol'].forEach(x=>$(x).value='');$('mh-rh').value='24';
+  $('mh-iface').innerHTML='<option value="">По умолчанию</option>'+(mh.ifaces||[]).map(n=>'<option>'+esc(n)+'</option>').join('');
+  $('mh-en').checked=true;$('mh-hdrh').textContent='';
+  if(it){$('mh-label').value=it.label;$('mh-filter').value=it.filter||'';$('mh-excl').value=it.exclude||'';$('mh-path').value=it.path||'';$('mh-ua').value=it.userAgent||'';
+    if(it.refreshHours!=null)$('mh-rh').value=String(it.refreshHours);
+    $('mh-turl').value=it.testUrl||'';$('mh-tint').value=it.intervalSec||'';$('mh-ttol').value=it.toleranceMs!=null?it.toleranceMs:'';
+    $('mh-iface').value=it.iface||'';$('mh-en').checked=it.enabled!==false;
+    if((it.headers||[]).length)$('mh-hdrh').textContent='Сохранено: '+it.headers.join(', ')+'. Пусто — не менять, «-» — убрать все.'}
   $('mh-edhint').hidden=!(it&&['single','inline','url'].includes(it.kind));
   $('mh-dt').textContent=it?'Изменить «'+it.label+'»':'Добавить';
   if(kind)mhKindSel(kind,it);else{$('mh-kinds').hidden=false;$('mh-fields').hidden=true;$('mh-save').hidden=true}
@@ -834,18 +879,24 @@ function mhOpenDlg(kind,it){
 }
 function mhKindSel(k,it){
   mhKind=k;$('mh-kinds').hidden=true;$('mh-fields').hidden=false;$('mh-save').hidden=false;
-  const show={links:k==='single'||k==='inline',url:k==='url',ua:k==='url',refresh:k==='url',path:k==='file',uses:k==='agg',mode:k!=='single',filter:k!=='single'};
+  const show={links:k==='single'||k==='inline',url:k==='url',ua:k==='url'&&!it,headers:k==='url',refresh:k==='url',path:k==='file',uses:k==='agg',mode:k!=='single',filter:k!=='single',auto:k!=='single',iface:k!=='agg',enabled:!!it};
   document.querySelectorAll('#mh-fields [data-f]').forEach(e=>e.hidden=!show[e.dataset.f]);
-  $('mh-mode').value=it?it.mode:(k==='single'?'select':'url-test');
+  mhSetMode(it?it.mode:(k==='single'?'select':'url-test'));
   if(!it)$('mh-dt').textContent={single:'Один сервер',inline:'Группа серверов',url:'Подписка по URL',file:'Подписка из файла',agg:'Сводная группа'}[k];
   if(k==='agg'){const src=(mh.items||[]).filter(x=>x.kind!=='agg'&&x.kind!=='single');$('mh-uses').innerHTML=src.length?src.map(x=>'<label><input type="checkbox" value="'+esc(x.id)+'"'+(it&&(it.uses||[]).includes(x.id)?' checked':'')+'> '+esc(x.label)+' <span class="hint" style="display:inline">'+KIND[x.kind]+'</span></label>').join(''):'<p class="hint">Сначала добавьте подписки или группы серверов.</p>'}
 }
 document.querySelectorAll('#mh-kinds .kind').forEach(a=>a.onclick=()=>mhKindSel(a.dataset.k));
+function mhSetMode(m){$('mh-mode').value=m;document.querySelectorAll('#mh-modes a').forEach(a=>a.classList.toggle('on',a.dataset.m===m));
+  $('mh-autof').hidden=m==='select'||mhKind==='single';$('mh-ttolw').hidden=m!=='url-test'}
+document.querySelectorAll('#mh-modes a').forEach(a=>a.onclick=()=>mhSetMode(a.dataset.m));
 $('b-mhadd').onclick=()=>mhOpenDlg('');
 $('b-mhagg').onclick=()=>mhOpenDlg('agg');
 $('mh-save').onclick=async e=>{
   e.preventDefault();
-  const body={kind:mhKind,label:$('mh-label').value,links:$('mh-links').value,url:$('mh-url').value,path:$('mh-path').value,userAgent:$('mh-ua').value,refreshHours:Math.max(0,+$('mh-rh').value||0),mode:$('mh-mode').value,filter:$('mh-filter').value,exclude:$('mh-excl').value};
+  const body={kind:mhKind,label:$('mh-label').value,links:$('mh-links').value,url:$('mh-url').value,path:$('mh-path').value,userAgent:$('mh-ua').value,refreshHours:+$('mh-rh').value||0,mode:$('mh-mode').value,filter:$('mh-filter').value,exclude:$('mh-excl').value,
+    testUrl:$('mh-turl').value.trim(),intervalSec:+$('mh-tint').value||0,toleranceMs:$('mh-ttol').value===''?50:+$('mh-ttol').value,iface:$('mh-iface').value};
+  if($('mh-hdr').value.trim())body.headers=$('mh-hdr').value;
+  if(mhEdit)body.enabled=$('mh-en').checked;
   if(mhKind==='agg')body.uses=[...document.querySelectorAll('#mh-uses input:checked')].map(x=>x.value);
   if(mhEdit)body.id=mhEdit.id;
   msg($('mh-dm'),'wait',mhEdit?'Сохраняю…':'Добавляю и создаю Proxy-соединение Keenetic…');$('mh-save').disabled=true;
@@ -853,7 +904,7 @@ $('mh-save').onclick=async e=>{
     if(!mhEdit){mhSeg=['url','file','agg'].includes(mhKind)?'sub':'tun';localStorage.setItem('rn-mhseg',mhSeg)}mhLoad()}
   catch(err){msg($('mh-dm'),'err',err.message)}finally{$('mh-save').disabled=false}
 };
-$('mh-dlg').addEventListener('close',()=>{$('mh-links').value='';$('mh-url').value=''}); // ссылки — секреты, не держим в форме
+$('mh-dlg').addEventListener('close',()=>{$('mh-links').value='';$('mh-url').value='';$('mh-hdr').value=''}); // ссылки — секреты, не держим в форме
 const mhAct=(a,q,w)=>{if(q&&!confirm(q))return;mact(()=>api('/api/mihomo',{action:a}),w)};
 $('b-mhi').onclick=()=>mhAct('install','Установить Mihomo (~20 МБ)? Ядро скачается с зеркала подписки или с GitHub с проверкой контрольной суммы.','Скачиваю и устанавливаю Mihomo… (до пары минут)');
 $('b-mhu').onclick=()=>mhAct('update','Обновить Mihomo? Туннели на несколько секунд прервутся.','Обновляю Mihomo…');
@@ -862,6 +913,7 @@ $('b-mhstop').onclick=()=>mhAct('stop','Остановить Mihomo? Все ег
 $('b-mhre').onclick=()=>mhAct('restart','','Перезапускаю…');
 $('b-mhdel').onclick=()=>mhAct('uninstall','Удалить Mihomo? Его Proxy-соединения в Keenetic будут удалены; туннели и подписки сохранятся и вернутся при повторной установке.','Удаляю…');
 setInterval(()=>{if(!$('app').hidden&&view==='mh'&&!busy&&!$('mh-dlg').open)mhLoad()},5000);
+setInterval(()=>{if(!$('app').hidden&&view==='mh'&&!busy&&!$('mh-dlg').open&&(mh.speedJob||{}).running)mhLoad()},1500); // во время проверки скорости — чаще
 
 setInterval(()=>{if(!$('app').hidden&&!busy)refresh()},15000);
 setInterval(()=>{if(!$('app').hidden&&!busy&&(last.xkeenJob||{}).running)refresh()},3000); // пока идёт команда XKeen — чаще

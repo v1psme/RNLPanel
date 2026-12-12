@@ -14,6 +14,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -29,6 +30,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,29 +47,39 @@ const (
 	mhPortMax  = 12999
 	mhDescPfx  = "Mihomo: "
 	mhTestURL  = "https://www.gstatic.com/generate_204"
+
+	mhSpeedGroup = "rn-speed"
+	mhSpeedPort  = 9191
+	mhSpeedURL   = "https://speed.cloudflare.com/__down?bytes="
 )
 
 var mhDir = func() string { return rnDir + "/mihomo" }
 
 // MhItem — туннель (single/inline), подписка (url/file) или сводная группа (agg).
 type MhItem struct {
-	ID           string   `json:"id"`
-	Kind         string   `json:"kind"` // single | inline | url | file | agg
-	Label        string   `json:"label"`
-	Links        []string `json:"links,omitempty"` // single/inline
-	URL          string   `json:"url,omitempty"`
-	Path         string   `json:"path,omitempty"`
-	UserAgent    string   `json:"userAgent,omitempty"`
-	RefreshHours int      `json:"refreshHours,omitempty"`
-	Mode         string   `json:"mode"` // select | url-test | fallback
-	Filter       string   `json:"filter,omitempty"`
-	Exclude      string   `json:"exclude,omitempty"`
-	Uses         []string `json:"uses,omitempty"` // agg: id подписок
-	Port         int      `json:"port"`
-	Proxy        string   `json:"proxy,omitempty"` // ProxyN Keenetic
-	ProxyErr     string   `json:"proxyErr,omitempty"`
-	Created      string   `json:"created"`
-	Fetched      string   `json:"fetched,omitempty"` // file: когда скопирован
+	ID           string            `json:"id"`
+	Kind         string            `json:"kind"` // single | inline | url | file | agg
+	Label        string            `json:"label"`
+	Links        []string          `json:"links,omitempty"` // single/inline
+	URL          string            `json:"url,omitempty"`
+	Path         string            `json:"path,omitempty"`
+	UserAgent    string            `json:"userAgent,omitempty"`
+	RefreshHours int               `json:"refreshHours,omitempty"`
+	Mode         string            `json:"mode"` // select | url-test | fallback
+	Filter       string            `json:"filter,omitempty"`
+	Exclude      string            `json:"exclude,omitempty"`
+	Uses         []string          `json:"uses,omitempty"`        // agg: id подписок
+	TestURL      string            `json:"testUrl,omitempty"`     // адрес проверки задержки (автовыбор)
+	IntervalSec  int               `json:"intervalSec,omitempty"` // как часто проверять (автовыбор)
+	ToleranceMs  int               `json:"toleranceMs,omitempty"` // допуск: не переключаться ради выигрыша меньше N мс
+	Headers      map[string]string `json:"headers,omitempty"`     // заголовки запроса подписки
+	Disabled     bool              `json:"disabled,omitempty"`
+	Iface        string            `json:"iface,omitempty"` // исходящий интерфейс серверов (interface-name)
+	Port         int               `json:"port"`
+	Proxy        string            `json:"proxy,omitempty"` // ProxyN Keenetic
+	ProxyErr     string            `json:"proxyErr,omitempty"`
+	Created      string            `json:"created"`
+	Fetched      string            `json:"fetched,omitempty"` // file: когда скопирован
 }
 
 type mhState struct {
@@ -119,26 +131,43 @@ func mhConfig(st mhState) ([]byte, error) {
 	hc := func() map[string]any {
 		return map[string]any{"enable": true, "url": mhTestURL, "interval": 300, "lazy": true}
 	}
+	var allProv []string
 	for _, it := range st.Items {
+		if it.Disabled {
+			continue
+		}
 		var use []string
+		var p map[string]any
 		switch it.Kind {
 		case "single", "inline", "file":
-			providers[it.provider()] = map[string]any{"type": "file", "path": "./providers/" + it.ID + ".txt", "health-check": hc()}
-			use = []string{it.provider()}
+			p = map[string]any{"type": "file", "path": "./providers/" + it.ID + ".txt", "health-check": hc()}
 		case "url":
-			p := map[string]any{"type": "http", "url": it.URL, "path": "./providers/" + it.ID + ".txt",
+			p = map[string]any{"type": "http", "url": it.URL, "path": "./providers/" + it.ID + ".txt",
 				"interval": max(it.RefreshHours, 0) * 3600, "health-check": hc()}
-			if it.UserAgent != "" {
-				p["header"] = map[string]any{"User-Agent": []string{it.UserAgent}}
+			h := map[string]any{}
+			for k, v := range it.Headers {
+				h[k] = []string{v}
 			}
-			providers[it.provider()] = p
-			use = []string{it.provider()}
+			if _, ok := it.Headers["User-Agent"]; !ok && it.UserAgent != "" {
+				h["User-Agent"] = []string{it.UserAgent}
+			}
+			if len(h) > 0 {
+				p["header"] = h
+			}
 		case "agg":
 			for _, u := range it.Uses {
-				if s := byID[u]; s != nil && s.Kind != "agg" {
+				if s := byID[u]; s != nil && s.Kind != "agg" && !s.Disabled {
 					use = append(use, s.provider())
 				}
 			}
+		}
+		if p != nil {
+			if it.Iface != "" {
+				p["override"] = map[string]any{"interface-name": it.Iface}
+			}
+			providers[it.provider()] = p
+			use = []string{it.provider()}
+			allProv = append(allProv, it.provider())
 		}
 		g := map[string]any{"name": it.group(), "type": it.Mode}
 		if len(use) > 0 {
@@ -153,14 +182,20 @@ func mhConfig(st mhState) ([]byte, error) {
 			g["exclude-filter"] = it.Exclude
 		}
 		if it.Mode != "select" {
-			g["url"], g["interval"], g["lazy"] = mhTestURL, 300, true
+			g["url"], g["interval"], g["lazy"] = firstNonEmpty(it.TestURL, mhTestURL), cmp.Or(it.IntervalSec, 60), true
 			if it.Mode == "url-test" {
-				g["tolerance"] = 50
+				g["tolerance"] = cmp.Or(it.ToleranceMs, 50)
 			}
 		}
 		groups = append(groups, g)
 		listeners = append(listeners, map[string]any{"name": it.inbound(), "type": "mixed", "listen": "127.0.0.1",
 			"port": it.Port, "udp": true, "proxy": it.group()})
+	}
+	// служебная группа и вход для проверки скорости: сервер выбирается панелью перед каждым замером
+	if len(allProv) > 0 {
+		groups = append(groups, map[string]any{"name": mhSpeedGroup, "type": "select", "use": allProv})
+		listeners = append(listeners, map[string]any{"name": "in-speed", "type": "mixed", "listen": "127.0.0.1",
+			"port": mhSpeedPort, "udp": false, "proxy": mhSpeedGroup})
 	}
 	cfg := map[string]any{
 		"allow-lan": false, "bind-address": "127.0.0.1", "mode": "rule", "log-level": "info", "ipv6": false,
@@ -293,7 +328,7 @@ func mhMaskURL(s string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-var mhModes = map[string]string{"select": "ручной выбор", "url-test": "авто: быстрейший", "fallback": "авто: первый рабочий"}
+var mhModes = map[string]string{"select": "ручной выбор", "url-test": "автовыбор по пингу", "fallback": "резерв: первый рабочий"}
 
 // mhFreePort — наименьший свободный порт 12000+ (не занят нашими туннелями и не слушается никем).
 func mhFreePort(st mhState, listening func(int) bool) (int, error) {
@@ -748,6 +783,12 @@ type mhInput struct {
 	Filter       string   `json:"filter"`
 	Exclude      string   `json:"exclude"`
 	Uses         []string `json:"uses"`
+	TestURL      *string  `json:"testUrl"`
+	IntervalSec  *int     `json:"intervalSec"`
+	ToleranceMs  *int     `json:"toleranceMs"`
+	Headers      *string  `json:"headers"` // «Имя: значение» по строкам
+	Enabled      *bool    `json:"enabled"`
+	Iface        *string  `json:"iface"`
 }
 
 func mhFill(it *MhItem, in mhInput, isNew bool) error {
@@ -767,6 +808,50 @@ func mhFill(it *MhItem, in mhInput, isNew bool) error {
 		return err
 	}
 	it.Filter, it.Exclude = strings.TrimSpace(in.Filter), strings.TrimSpace(in.Exclude)
+	if in.TestURL != nil {
+		u := strings.TrimSpace(*in.TestURL)
+		if u != "" {
+			if pu, err := url.Parse(u); err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "" || pu.User != nil {
+				return errors.New("адрес проверки — http(s)://… без логина и пароля")
+			}
+		}
+		if u == mhTestURL {
+			u = ""
+		}
+		it.TestURL = u
+	}
+	if in.IntervalSec != nil {
+		if v := *in.IntervalSec; v != 0 && (v < 10 || v > 86400) {
+			return errors.New("интервал проверки — от 10 до 86400 секунд")
+		}
+		it.IntervalSec = *in.IntervalSec
+	}
+	if in.ToleranceMs != nil {
+		if v := *in.ToleranceMs; v < 0 || v > 5000 {
+			return errors.New("допуск — от 0 до 5000 мс")
+		}
+		it.ToleranceMs = *in.ToleranceMs
+	}
+	if in.Iface != nil {
+		f := strings.TrimSpace(*in.Iface)
+		if f != "" && !mhIfaceOK(f) {
+			return fmt.Errorf("интерфейса %s на роутере нет", f)
+		}
+		it.Iface = f
+	}
+	if in.Enabled != nil {
+		it.Disabled = !*in.Enabled
+	}
+	if in.Headers != nil && it.Kind == "url" {
+		h, err := mhParseHeaders(*in.Headers)
+		if err != nil {
+			return err
+		}
+		it.Headers = h
+		if ua := h["User-Agent"]; ua != "" {
+			it.UserAgent = ua
+		}
+	}
 	switch it.Kind {
 	case "single", "inline":
 		if isNew || strings.TrimSpace(in.Links) != "" {
@@ -786,9 +871,8 @@ func mhFill(it *MhItem, in mhInput, isNew bool) error {
 			}
 			it.URL = strings.TrimSpace(in.URL)
 		}
-		it.UserAgent = strings.TrimSpace(in.UserAgent)
-		if it.UserAgent == "" {
-			it.UserAgent = "clash.meta"
+		if ua := strings.TrimSpace(in.UserAgent); ua != "" || isNew {
+			it.UserAgent = cmp.Or(ua, it.Headers["User-Agent"], "clash.meta")
 		}
 		if in.RefreshHours != nil {
 			it.RefreshHours = min(max(*in.RefreshHours, 0), 168)
@@ -930,6 +1014,10 @@ func mhEdit(in mhInput) (string, error) {
 	if it.Label != oldLabel {
 		mhRenameProxy(it)
 	}
+	if it.Disabled != old.Disabled && it.Proxy != "" {
+		ndm("interface " + it.Proxy + map[bool]string{true: " down", false: " up"}[it.Disabled])
+		ndm("system configuration save")
+	}
 	mhSave()
 	return "Сохранено.", nil
 }
@@ -1037,12 +1125,25 @@ func mhTest(id string) (resp, error) {
 	if !mhRunning() {
 		return nil, errors.New("Mihomo не запущен")
 	}
-	b, err := mhAPI("GET", "/group/"+url.PathEscape(it.group())+"/delay?timeout=5000&url="+url.QueryEscape(mhTestURL), nil)
+	total := 0
+	if gb, err := mhAPI("GET", "/proxies/"+url.PathEscape(it.group()), nil); err == nil {
+		var g mhProxyInfo
+		json.Unmarshal(gb, &g)
+		for _, n := range g.All {
+			if n != "REJECT" {
+				total++
+			}
+		}
+	}
+	b, err := mhAPI("GET", "/group/"+url.PathEscape(it.group())+"/delay?timeout=5000&url="+url.QueryEscape(firstNonEmpty(it.TestURL, mhTestURL)), nil)
 	if err != nil {
+		if total > 0 && strings.Contains(err.Error(), "504") {
+			return resp{"message": fmt.Sprintf("Ни один из %d серверов не ответил.", total)}, nil
+		}
 		return nil, err
 	}
 	var m map[string]int
-	json.Unmarshal(b, &m)
+	json.Unmarshal(b, &m) // mihomo возвращает только ответившие серверы
 	ok, best, bestName := 0, 0, ""
 	for n, d := range m {
 		if d > 0 {
@@ -1052,10 +1153,11 @@ func mhTest(id string) (resp, error) {
 			}
 		}
 	}
+	total = max(total, len(m))
 	if ok == 0 {
-		return resp{"message": fmt.Sprintf("Ни один из %d серверов не ответил.", len(m))}, nil
+		return resp{"message": fmt.Sprintf("Ни один из %d серверов не ответил.", total)}, nil
 	}
-	return resp{"message": fmt.Sprintf("Отвечают %d из %d, быстрейший — %s: %d мс.", ok, len(m), bestName, best)}, nil
+	return resp{"message": fmt.Sprintf("Отвечают %d из %d, быстрейший — %s: %d мс.", ok, total, bestName, best)}, nil
 }
 
 func mhSelect(id, name string) error {
@@ -1132,9 +1234,13 @@ func mhStatus() resp {
 			}
 		}
 	}
+	job, spd := mhSpeedState()
+	st["speedJob"], st["ifaces"] = job, mhIfaces()
 	var out []resp
 	for _, it := range items {
 		r := resp{"id": it.ID, "kind": it.Kind, "label": it.Label, "mode": it.Mode, "modeName": mhModes[it.Mode],
+			"testUrl": firstNonEmpty(it.TestURL, mhTestURL), "intervalSec": cmp.Or(it.IntervalSec, 60), "toleranceMs": cmp.Or(it.ToleranceMs, 50),
+			"enabled": !it.Disabled, "iface": it.Iface, "headers": mhHeaderNames(it.Headers),
 			"port": it.Port, "proxy": it.Proxy, "proxyErr": it.ProxyErr, "created": it.Created,
 			"filter": it.Filter, "exclude": it.Exclude, "uses": it.Uses}
 		switch it.Kind {
@@ -1153,7 +1259,11 @@ func mhStatus() resp {
 					continue
 				}
 				p := proxies[n]
-				members = append(members, resp{"name": n, "type": p.Type, "delay": p.delay()})
+				m := resp{"name": n, "type": p.Type, "delay": p.delay()}
+				if sr, ok := spd[n]; ok {
+					m["speed"] = sr
+				}
+				members = append(members, m)
 			}
 			r["members"] = members
 			if cur, ok := proxies[g.Now]; ok {
@@ -1213,6 +1323,7 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 		mhInput
 		Action string `json:"action"`
 		Name   string `json:"name"`
+		Size   int    `json:"size"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		jsonOut(w, 400, resp{"error": "неверный запрос"})
@@ -1257,6 +1368,15 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 200, out)
 			return
 		}
+	case "/speed":
+		if in.Action == "stop" {
+			mhSpeedStop()
+			msg = "Останавливаю проверку скорости…"
+			break
+		}
+		if err = mhSpeedStart(in.ID, in.Name, in.Size); err == nil {
+			msg = "Проверка скорости начата."
+		}
 	case "/select":
 		if err = mhSelect(in.ID, in.Name); err == nil {
 			msg = "Выбран " + in.Name + "."
@@ -1279,4 +1399,223 @@ func newReq(u, secret string) (*http.Request, error) {
 		req.Header.Set("Authorization", "Bearer "+secret)
 	}
 	return req, err
+}
+
+var hdrNameRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+
+// mhParseHeaders — «Имя: значение» по строкам; служебные заголовки отбрасываются.
+func mhParseHeaders(text string) (map[string]string, error) {
+	if strings.TrimSpace(text) == "-" { // «-» — убрать все заголовки
+		return nil, nil
+	}
+	h := map[string]string{}
+	for i, l := range strings.Split(text, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(l, ":")
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if !ok || !hdrNameRe.MatchString(k) || v == "" || strings.ContainsAny(v, "\r\n") {
+			return nil, fmt.Errorf("заголовок, строка %d: нужно «Имя: значение»", i+1)
+		}
+		switch strings.ToLower(k) {
+		case "host", "content-length", "connection", "transfer-encoding":
+			continue
+		}
+		h[http.CanonicalHeaderKey(k)] = v
+		if len(h) > 20 {
+			return nil, errors.New("заголовков больше 20")
+		}
+	}
+	if len(h) == 0 {
+		return nil, nil
+	}
+	return h, nil
+}
+
+var ifaceNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,15}$`)
+
+func mhIfaceOK(n string) bool {
+	if !ifaceNameRe.MatchString(n) {
+		return false
+	}
+	_, err := os.Stat("/sys/class/net/" + n)
+	return err == nil
+}
+
+// mhIfaces — интерфейсы роутера для выбора исходящего (кроме lo и туннелей Proxy t2sN).
+func mhIfaces() []string {
+	ents, _ := os.ReadDir("/sys/class/net")
+	var out []string
+	for _, e := range ents {
+		n := e.Name()
+		if n == "lo" || strings.HasPrefix(n, "t2s") || strings.HasPrefix(n, "ifb") || !ifaceNameRe.MatchString(n) {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// ---------- проверка скорости ----------
+
+type mhSpeedRes struct {
+	Kbps int    `json:"kbps"`
+	Ms   int64  `json:"ms,omitempty"` // время до первого байта
+	Err  string `json:"err,omitempty"`
+	At   string `json:"at"`
+}
+
+type mhSpeedJob struct {
+	Running bool   `json:"running"`
+	ID      string `json:"id,omitempty"`
+	Done    int    `json:"done"`
+	Total   int    `json:"total"`
+	Current string `json:"current,omitempty"`
+	Size    int    `json:"size,omitempty"`
+}
+
+var (
+	spMu   sync.Mutex
+	spJob  mhSpeedJob
+	spStop bool
+	spRes  = map[string]mhSpeedRes{}
+)
+
+var mhSpeedSizes = map[int]bool{131072: true, 1048576: true, 4194304: true}
+
+// mhSpeedStart — замер скорости серверов туннеля (name — один сервер, иначе все по очереди) фоном.
+func mhSpeedStart(id, name string, size int) error {
+	if !mhSpeedSizes[size] {
+		size = 1048576
+	}
+	if !mhRunning() {
+		return errors.New("Mihomo не запущен")
+	}
+	mhMu.Lock()
+	mhLoad()
+	it := mhFind(id)
+	mhMu.Unlock()
+	if it == nil {
+		return errors.New("не найдено")
+	}
+	b, err := mhAPI("GET", "/proxies/"+url.PathEscape(it.group()), nil)
+	if err != nil {
+		return err
+	}
+	var g mhProxyInfo
+	json.Unmarshal(b, &g)
+	var names []string
+	for _, n := range g.All {
+		if n != "REJECT" && (name == "" || n == name) {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return errors.New("серверов для проверки нет")
+	}
+	spMu.Lock()
+	if spJob.Running {
+		spMu.Unlock()
+		return errors.New("уже идёт проверка скорости")
+	}
+	spJob, spStop = mhSpeedJob{Running: true, ID: id, Total: len(names), Size: size}, false
+	spMu.Unlock()
+	go func() {
+		for i, n := range names {
+			spMu.Lock()
+			if spStop {
+				spMu.Unlock()
+				break
+			}
+			spJob.Current, spJob.Done = n, i
+			spMu.Unlock()
+			r := mhSpeedOne(n, size)
+			spMu.Lock()
+			spRes[n] = r
+			spJob.Done = i + 1
+			spMu.Unlock()
+		}
+		spMu.Lock()
+		spJob.Running, spJob.Current = false, ""
+		spMu.Unlock()
+	}()
+	return nil
+}
+
+func mhSpeedStop() {
+	spMu.Lock()
+	spStop = true
+	spMu.Unlock()
+}
+
+// mhSpeedOne — выбрать сервер в служебной группе и скачать тестовый файл через её вход.
+func mhSpeedOne(name string, size int) mhSpeedRes {
+	r := mhSpeedRes{At: time.Now().Format("15:04")}
+	body, _ := json.Marshal(map[string]string{"name": name})
+	if _, err := mhAPI("PUT", "/proxies/"+mhSpeedGroup, body); err != nil {
+		r.Err = "сервер не найден — обновите список"
+		return r
+	}
+	c := speedClient("127.0.0.1:" + strconv.Itoa(mhSpeedPort))
+	c.Timeout = 20 * time.Second
+	t0 := time.Now()
+	resp, err := c.Get(mhSpeedURL + strconv.Itoa(size))
+	if err != nil {
+		r.Err = speedErr(err)
+		return r
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		r.Err = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		return r
+	}
+	t1 := time.Now()
+	r.Ms = t1.Sub(t0).Milliseconds()
+	n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, int64(size)+1024))
+	el := time.Since(t1)
+	if err != nil && n < int64(size)/2 {
+		r.Err = speedErr(err)
+		return r
+	}
+	if el < 20*time.Millisecond {
+		el = 20 * time.Millisecond
+	}
+	r.Kbps = int(float64(n*8) / el.Seconds() / 1000)
+	return r
+}
+
+func mhSpeedState() (mhSpeedJob, map[string]mhSpeedRes) {
+	spMu.Lock()
+	defer spMu.Unlock()
+	m := make(map[string]mhSpeedRes, len(spRes))
+	for k, v := range spRes {
+		m[k] = v
+	}
+	return spJob, m
+}
+
+// mhHeaderNames — только имена заголовков (значения могут быть токенами).
+func mhHeaderNames(h map[string]string) []string {
+	var out []string
+	for k := range h {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// speedErr — причина сбоя замера по-русски (без адреса тестового файла).
+func speedErr(err error) string {
+	e := err.Error()
+	switch {
+	case strings.Contains(e, "EOF"), strings.Contains(e, "connection reset"):
+		return "сервер недоступен или оборвал соединение"
+	case strings.Contains(e, "Timeout"), strings.Contains(e, "deadline"):
+		return "нет ответа за 20 с"
+	case strings.Contains(e, "refused"):
+		return "Mihomo не принял соединение"
+	}
+	return shortErr(err)
 }

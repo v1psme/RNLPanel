@@ -79,7 +79,9 @@ func TestMhConfigReal(t *testing.T) {
 	st := mhState{Secret: "s3cret", Items: []*MhItem{
 		{ID: "aaaa1111", Kind: "single", Label: "NL", Links: []string{testVless}, Mode: "select", Port: 12500},
 		{ID: "bbbb2222", Kind: "inline", Label: "grp", Links: []string{testHy2, testTrojan}, Mode: "url-test", Port: 12501, Filter: "DE|trojan"},
-		{ID: "cccc3333", Kind: "agg", Label: "all", Uses: []string{"aaaa1111", "bbbb2222"}, Mode: "fallback", Port: 12502},
+		{ID: "cccc3333", Kind: "agg", Label: "all", Uses: []string{"aaaa1111", "bbbb2222", "dddd4444"}, Mode: "fallback", Port: 12502, TestURL: "https://cp.cloudflare.com/", IntervalSec: 120},
+		{ID: "dddd4444", Kind: "inline", Label: "off", Links: []string{testTrojan}, Mode: "url-test", Port: 12503, Disabled: true, Iface: "lo"},
+		{ID: "eeee5555", Kind: "inline", Label: "iface", Links: []string{testTrojan}, Mode: "url-test", Port: 12504, Iface: "lo", ToleranceMs: 150},
 	}}
 	if err := mhWriteFiles(st); err != nil {
 		t.Fatal(err)
@@ -128,9 +130,28 @@ func TestMhConfigReal(t *testing.T) {
 	if g.Type != "URLTest" || len(g.All) != 2 {
 		t.Fatalf("group %+v", g)
 	}
-	for _, p := range []int{12500, 12501, 12502} {
+	for _, p := range []int{12500, 12501, 12502, 12504, mhSpeedPort} {
 		if !portListening(p) {
 			t.Fatalf("port %d not listening", p)
 		}
+	}
+	if portListening(12503) {
+		t.Fatal("disabled item still listening")
+	}
+	if _, ok := provs["p-dddd4444"]; ok {
+		t.Fatal("disabled provider loaded")
+	}
+}
+
+func TestMhHeaders(t *testing.T) {
+	h, err := mhParseHeaders("user-agent: Happ/4.6\nX-HWID: abc\nHost: evil\n")
+	if err != nil || h["User-Agent"] != "Happ/4.6" || h["X-Hwid"] != "abc" || h["Host"] != "" {
+		t.Fatal(h, err)
+	}
+	if _, err := mhParseHeaders("no colon"); err == nil {
+		t.Fatal("bad header accepted")
+	}
+	if h, _ := mhParseHeaders("-"); h != nil {
+		t.Fatal("dash must clear")
 	}
 }
