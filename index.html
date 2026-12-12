@@ -477,13 +477,13 @@ async function refresh(){
   $('b-xki').hidden=!!xk.installed;
   $('b-xku').hidden=!(xk.installed&&xkTarget&&nv(xkTarget)!==nv(xk.version));
   $('b-xku').textContent='Обновить до '+nv(xkTarget);
-  const coreTo=xk.corePinned&&nv(xk.corePinned)!==nv(xk.coreVersion)?['pinned',xk.corePinned]:(xk.coreLatest&&nv(xk.coreLatest)!==nv(xk.coreVersion)?['latest',xk.coreLatest]:null);
-  $('b-xkc').hidden=!(xk.installed&&coreTo); if(coreTo){$('b-xkc').textContent='Ядро xray → '+nv(coreTo[1]);$('b-xkc').dataset.w=coreTo[0];$('b-xkc').dataset.v=nv(coreTo[1]);}
+  const coreTo=xk.corePinned&&nv(xk.corePinned)!==nv(xk.coreVersion)?nv(xk.corePinned):'';
+  $('b-xkc').hidden=!(xk.installed&&coreTo); if(coreTo){$('b-xkc').textContent='Ядро xray → '+coreTo;$('b-xkc').dataset.v=coreTo;}
   $('b-xkstart').hidden=!xk.installed||xk.running;
   $('b-xkstop').hidden=!xk.installed||!xk.running;
   $('b-xkre').hidden=!xk.installed||!xk.running;
   $('xkjob').hidden=!(xj.running||xj.done);
-  if(xj.running){$('xkjob').open=true;msg($('xkm'),'wait',(({install:'Установка XKeen',update:'Обновление XKeen',start:'Запуск XKeen',stop:'Остановка XKeen',restart:'Перезапуск XKeen','core-pinned':'Обновление ядра xray','core-latest':'Обновление ядра xray'})[xj.action]||'Команда')+' идёт с '+xj.started+'…');}
+  if(xj.running){$('xkjob').open=true;msg($('xkm'),'wait',(({install:'Установка XKeen',update:'Обновление XKeen',start:'Запуск XKeen',stop:'Остановка XKeen',restart:'Перезапуск XKeen','core':'Обновление ядра xray'})[xj.action]||'Команда')+' идёт с '+xj.started+'…');}
   else if(xj.done&&xkWasRunning){msg($('xkm'),xj.ok?'ok':'err',xj.message||'');}
   xkWasRunning=!!xj.running||xkWasRunning&&!xj.done;
   document.querySelectorAll('[data-ch=xkeen] .acts button').forEach(b=>{if(xj.running)b.disabled=true});
@@ -584,7 +584,7 @@ function xkOp(action,question){
 }
 $('b-xki').onclick=()=>xkOp('install','Установить XKeen штатным способом (xkeen -i auto)? Скачаются XKeen и ядро xray, настроятся правила роутера. Это займёт несколько минут.');
 $('b-xku').onclick=()=>xkOp('update','Обновить XKeen? Сначала сохраню копию для отката. На время перезапуска (до 1–1,5 мин на слабых роутерах) интернет у устройств через XKeen пропадёт.');
-$('b-xkc').onclick=e=>{const b=e.currentTarget;xkOp('core-'+b.dataset.w,'Обновить ядро xray до '+b.dataset.v+(b.dataset.w==='pinned'?' (одобрена для парка)':' (последняя, для парка ещё не одобрена)')+'? Старое ядро сохраню рядом; если XKeen с новым не заработает — верну старое сам. На время перезапуска (до 1–1,5 мин на слабых роутерах) канал XKeen пропадёт.')};
+$('b-xkc').onclick=e=>xkOp('core','Обновить ядро xray до '+e.currentTarget.dataset.v+' (одобрена для парка)? Сначала проверю, что новое ядро принимает ваш конфиг; старое сохраню в /opt/var/backup-mig. Если XKeen с новым не заработает — верну старое сам. На время перезапуска (до 1–1,5 мин на слабых роутерах) канал XKeen пропадёт.');
 $('b-xkstart').onclick=()=>xkOp('start');
 $('b-xkstop').onclick=()=>xkOp('stop','Остановить XKeen? Устройства, которые ходят через XKeen, останутся без этого канала. Сторож xkeen-watchdog запустит XKeen снова в течение 10 минут.');
 $('b-xkre').onclick=()=>xkOp('restart','Перезапустить XKeen? На время перезапуска (до 1–1,5 мин на слабых роутерах) канал XKeen пропадёт.');

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestXrayAsset(t *testing.T) {
@@ -45,5 +46,22 @@ func TestExtractZipFile(t *testing.T) {
 	}
 	if extractZipFile(zp, "nope", dst, 1<<20) == nil {
 		t.Fatal("missing file accepted")
+	}
+}
+
+func TestXrayBackupPrune(t *testing.T) {
+	d := t.TempDir()
+	p := xrayBackupPath("26.9.9", time.Date(2026, 12, 12, 21, 0, 0, 0, time.UTC))
+	if filepath.Base(p) != "xray-26.9.9-20261212-210000" || filepath.Dir(p) != "/opt/var/backup-mig" {
+		t.Fatalf("path %s", p)
+	}
+	src := filepath.Join(d, "a")
+	os.WriteFile(src, []byte("x"), 0755)
+	dst := filepath.Join(d, "b")
+	if err := moveFile(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(src); err == nil {
+		t.Fatal("source left")
 	}
 }

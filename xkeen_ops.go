@@ -57,7 +57,7 @@ func xkeenJob() XKeenJob {
 var xkeenActions = map[string]string{
 	"install": "Установка XKeen", "update": "Обновление XKeen",
 	"start": "Запуск XKeen", "stop": "Остановка XKeen", "restart": "Перезапуск XKeen",
-	"core-pinned": "Обновление ядра xray (одобренная версия)", "core-latest": "Обновление ядра xray (последняя версия)",
+	"core": "Обновление ядра xray",
 }
 
 // startXKeenJob — запустить действие фоном; ошибка, если уже что-то идёт.
@@ -150,8 +150,8 @@ func runXKeenAction(action string) (string, error) {
 		default:
 			return verifyXKeen("XKeen " + map[string]string{"start": "запущен", "restart": "перезапущен"}[action])
 		}
-	case "core-pinned", "core-latest":
-		return updateXrayCore(strings.TrimPrefix(action, "core-"))
+	case "core":
+		return updateXrayCore()
 	case "install":
 		ver, err := placeXKeenRelease(false)
 		if err != nil {

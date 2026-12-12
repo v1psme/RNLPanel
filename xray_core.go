@@ -1,9 +1,11 @@
-// Обновление ядра xray в XKeen по кнопке (одобренная версия из зеркала подписки или последняя).
+// Обновление ядра xray в XKeen по кнопке — только до одобренной для парка версии (pin в зеркале подписки):
+// настройки xhttp парка проверены на конкретной версии, новое ядро приходит сменой pin, а не кнопкой.
 //
 // Архив Xray-linux-<arch>.zip скачивается во временный файл на /opt (не в память: на mipsel её мало),
-// sha256 сверяется с манифестом зеркала или digest GitHub, из архива берётся только файл xray.
-// Новое ядро проверяется запуском `xray version`, старое остаётся рядом как xray.prev; после замены —
-// `xkeen -restart` и проверка выхода. Не поднялось — старое ядро возвращается и XKeen перезапускается.
+// sha256 сверяется с манифестом зеркала, из архива берётся только xray (на mipsel без FPU — xray_softfloat).
+// Новое ядро должно ответить на `version` и принять рабочий конфиг (`run -test -confdir`); старое уходит
+// в /opt/var/backup-mig/xray-<версия>-<время> (хранится одна, последняя копия). После замены —
+// `xkeen -restart` и проверка выхода; не поднялось — старое ядро возвращается и XKeen перезапускается.
 package main
 
 import (
@@ -14,7 +16,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -36,30 +40,19 @@ func xrayAssetName(goarch string) string {
 	return ""
 }
 
-// xrayTarget — какую сборку ставить: "pinned" — одобренная для парка (только из зеркала), "latest" — последняя.
-func xrayTarget(which string) (*release, *asset, error) {
+// xrayTarget — одобренная для парка сборка ядра (только из зеркала подписки).
+func xrayTarget() (*release, *asset, error) {
 	name := xrayAssetName(runtime.GOARCH)
 	if name == "" {
 		return nil, nil, errors.New("для этой архитектуры роутера ядро xray не предусмотрено")
 	}
-	var rel *release
-	switch which {
-	case "pinned":
-		_, pin := showOnlyVersions(xrayRepo)
-		if pin == "" {
-			return nil, nil, errors.New("нет одобренной версии xray в зеркале подписки (роутер не привязан?)")
-		}
-		if rel = mirrorReleaseTag(xrayRepo, pin, name); rel == nil {
-			return nil, nil, fmt.Errorf("в зеркале нет %s для xray %s", name, pin)
-		}
-	case "latest":
-		r, err := latestRelease(xrayRepo, name)
-		if err != nil {
-			return nil, nil, err
-		}
-		rel = r
-	default:
-		return nil, nil, errors.New("неизвестная версия ядра")
+	_, pin := showOnlyVersions(xrayRepo)
+	if pin == "" {
+		return nil, nil, errors.New("нет одобренной версии xray в зеркале подписки (роутер не привязан?)")
+	}
+	rel := mirrorReleaseTag(xrayRepo, pin, name)
+	if rel == nil {
+		return nil, nil, fmt.Errorf("в зеркале нет %s для xray %s", name, pin)
 	}
 	a := rel.find(name)
 	if a == nil {
@@ -73,8 +66,8 @@ func sameXrayVersion(tag, cur string) bool {
 }
 
 // updateXrayCore — выполняется фоном из задачи XKeen (журнал — jobLog).
-func updateXrayCore(which string) (string, error) {
-	rel, a, err := xrayTarget(which)
+func updateXrayCore() (string, error) {
+	rel, a, err := xrayTarget()
 	if err != nil {
 		return "", err
 	}
@@ -106,24 +99,56 @@ func updateXrayCore(which string) (string, error) {
 	if err := extractZipFile(zipPath, "xray", newBin, 128<<20); err != nil {
 		return "", fmt.Errorf("архив xray: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	out, _ := exec.CommandContext(ctx, newBin, "version").CombinedOutput()
-	cancel()
-	nv := coreVerRe.FindString(strings.SplitN(string(out), "\n", 2)[0])
-	if nv == "" {
+	nv, verr := binVersion(newBin)
+	if verr != nil && runtime.GOARCH == "mipsle" {
+		// роутеры без FPU (класс KN-1212): та же сборка без плавающей точки, как в new_router.sh
+		jobLog("xray не запустился (%v) — беру xray_softfloat", verr)
+		if extractZipFile(zipPath, "xray_softfloat", newBin, 128<<20) == nil {
+			nv, verr = binVersion(newBin)
+		}
+	}
+	if verr != nil {
 		return "", errors.New("новое ядро xray не запускается на этом роутере — оставлено старое")
 	}
 	jobLog("новое ядро отвечает: %s", nv)
 
-	prev := xrayBin + ".prev"
-	os.Remove(prev)
-	if err := os.Rename(xrayBin, prev); err != nil {
+	// проверка рабочего конфига новым ядром; на роутере с малым запасом памяти — при остановленном xray,
+	// чтобы не выбить работающий по нехватке памяти
+	stopped := false
+	if memAvailableMB() < 100 {
+		jobLog("свободной памяти %d МБ — проверяю конфиг при остановленном XKeen", memAvailableMB())
+		if err := runLogged(8*time.Minute, xkeenBin, "-stop"); err != nil {
+			runLogged(8*time.Minute, xkeenBin, "-start")
+			return "", fmt.Errorf("xkeen -stop: %v", err)
+		}
+		stopped = true
+	}
+	if err := testXrayConfig(newBin); err != nil {
+		if stopped {
+			runLogged(8*time.Minute, xkeenBin, "-start")
+		}
+		return "", fmt.Errorf("новое ядро %s не принимает рабочий конфиг — оставлено старое: %v", nv, err)
+	}
+	jobLog("рабочий конфиг новым ядром принят")
+
+	prev := xrayBackupPath(cur, time.Now())
+	if err := os.MkdirAll(filepath.Dir(prev), 0755); err != nil {
+		return "", err
+	}
+	if err := moveFile(xrayBin, prev); err != nil {
+		if stopped {
+			runLogged(8*time.Minute, xkeenBin, "-start")
+		}
 		return "", fmt.Errorf("старое ядро не отложено: %v", err)
 	}
 	if err := os.Rename(newBin, xrayBin); err != nil {
-		os.Rename(prev, xrayBin)
+		moveFile(prev, xrayBin)
+		if stopped {
+			runLogged(8*time.Minute, xkeenBin, "-start")
+		}
 		return "", err
 	}
+	pruneXrayBackups(prev)
 	jobLog("ядро заменено, старое — %s", prev)
 	rerr := runLogged(8*time.Minute, xkeenBin, "-restart")
 	msg, verr := verifyXKeen("Ядро xray обновлено: " + firstNonEmpty(cur, "?") + " → " + nv)
@@ -133,7 +158,7 @@ func updateXrayCore(which string) (string, error) {
 	// откат
 	jobLog("после замены XKeen не заработал (%v %v) — возвращаю старое ядро", rerr, verr)
 	os.Remove(xrayBin)
-	if err := os.Rename(prev, xrayBin); err != nil {
+	if err := moveFile(prev, xrayBin); err != nil {
 		return "", fmt.Errorf("новое ядро не заработало, и старое вернуть не удалось: %v — старое лежит в %s", err, prev)
 	}
 	runLogged(8*time.Minute, xkeenBin, "-restart")
@@ -180,4 +205,92 @@ func extractZipFile(zipPath, name, dst string, max int64) error {
 		return err
 	}
 	return errors.New("в архиве нет " + name)
+}
+
+func binVersion(bin string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "version").CombinedOutput()
+	v := coreVerRe.FindString(strings.SplitN(string(out), "\n", 2)[0])
+	if v == "" {
+		if err == nil {
+			err = errors.New("нет версии в ответе")
+		}
+		return "", err
+	}
+	return v, nil
+}
+
+// testXrayConfig — `xray run -test` на рабочих конфигах XKeen (последние строки вывода — в журнал).
+func testXrayConfig(bin string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "run", "-test", "-confdir", "/opt/etc/xray/configs")
+	cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET=/opt/etc/xray/dat")
+	out, err := cmd.CombinedOutput()
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) > 6 {
+		lines = lines[len(lines)-6:]
+	}
+	for _, l := range lines {
+		jobLog("  %s", l)
+	}
+	return err
+}
+
+func memAvailableMB() int {
+	b, _ := os.ReadFile("/proc/meminfo")
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(l); len(f) >= 2 && f[0] == "MemAvailable:" {
+			n, _ := strconv.Atoi(f[1])
+			return n / 1024
+		}
+	}
+	return 0
+}
+
+const xrayBackupDir = "/opt/var/backup-mig"
+
+func xrayBackupPath(cur string, now time.Time) string {
+	if cur == "" {
+		cur = "unknown"
+	}
+	return filepath.Join(xrayBackupDir, "xray-"+cur+"-"+now.Format("20060102-150405"))
+}
+
+// pruneXrayBackups — оставить только последнюю копию старого ядра.
+func pruneXrayBackups(keep string) {
+	old, _ := filepath.Glob(filepath.Join(xrayBackupDir, "xray-*"))
+	for _, p := range old {
+		if p != keep && !strings.HasSuffix(p, ".tgz") {
+			os.Remove(p)
+		}
+	}
+}
+
+// moveFile — rename, а между разными файловыми системами — копия с удалением.
+func moveFile(src, dst string) error {
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	st, _ := in.Stat()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, st.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(dst)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(dst)
+		return err
+	}
+	return os.Remove(src)
 }
