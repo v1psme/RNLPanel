@@ -58,11 +58,15 @@ h1{font-size:22px;margin:0 0 2px}
 textarea,input{width:100%;font:13px var(--mono);padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--fg)}
 textarea{min-height:70px;resize:vertical}
 input.pw,textarea.pw{-webkit-text-security:disc}
-button{font:inherit;font-size:13px;font-weight:600;padding:8px 14px;border-radius:9px;border:1px solid transparent;background:none;color:var(--fg);cursor:pointer;margin:8px 4px 0 0}
-button:hover{background:var(--tile)}
-button.p{background:var(--acc);color:var(--acc-fg)}
+button{font:inherit;font-size:13px;font-weight:600;padding:8px 14px;border-radius:9px;border:1px solid var(--tile-line);background:var(--card);color:var(--fg);cursor:pointer;margin:8px 4px 0 0}
+button:hover{background:var(--tile);border-color:color-mix(in srgb,var(--acc) 45%,var(--tile-line))}
+button.p{background:var(--acc);color:var(--acc-fg);border-color:var(--acc)}
+button.d{border-color:color-mix(in srgb,var(--bad) 40%,var(--tile-line))}
+button.d:hover{background:color-mix(in srgb,var(--bad) 8%,transparent);border-color:var(--bad)}
+button.ic{border-color:transparent;background:none}
+.log>summary button.cp{border-color:var(--tile-line)}
 button.p:hover{filter:brightness(1.07)}
-button.o{border-color:var(--line)}
+button.o{border-color:var(--tile-line)}
 button.d{color:var(--bad)}
 .ph button{margin:0}
 button:disabled{opacity:.5;cursor:wait}
