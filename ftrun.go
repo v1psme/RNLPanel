@@ -471,7 +471,7 @@ func ftCheckSession() {
 		if strings.Contains(l, "VK_SESSION_EXPIRED") || strings.Contains(l, "сессия VK отклонена") {
 			ftMu.Lock()
 			ft.Enabled = false
-			ft.Err = "VK отклонил сессию — войдите на vk.ru заново и вставьте новые куки («Настройки»), затем «Запустить»."
+			ft.Err = "VK отклонил сессию — скопируйте куки из запроса web_token к login.vk.ru (см. «Настройки» → инструкция) и вставьте заново, затем «Запустить»."
 			ftSave()
 			iface := ft.Iface
 			ftMu.Unlock()
