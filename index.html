@@ -1220,6 +1220,7 @@ function mhCard(i){
     '<div><span>Серверов</span>'+mem.length+(upd?' · обновлено '+upd:'')+'</div>'+
     '<div><span>Трафик</span>↓ '+fmtB(i.download)+' · ↑ '+fmtB(i.upload)+'</div></div>';
   h+='<div class="hint" style="margin-top:6px">'+src+'</div>';
+  if(i.note)h+='<div class="hint warn" style="margin-top:2px">'+esc(i.note)+'</div>';
   const sj=mh.speedJob||{},mine=sj.running&&sj.id===i.id;
   if(mem.length){
     h+='<details'+(mhOpen.has(i.id)||mine?' open':'')+'><summary>Серверы ('+mem.length+')</summary><div class="mtool"><button data-a="test">Проверить задержку</button>'+
