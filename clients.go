@@ -90,6 +90,10 @@ func readAsset(rel *release, name string) string {
 		return ""
 	}
 	defer r.Body.Close()
+	if r.StatusCode != 200 { // иначе текст страницы ошибки принимался за номер версии
+		log.Printf("readAsset %s: HTTP %d (%s)", name, r.StatusCode, urlNoQuery(a.URL))
+		return ""
+	}
 	b, _ := io.ReadAll(io.LimitReader(r.Body, 256))
 	return strings.TrimSpace(string(b))
 }

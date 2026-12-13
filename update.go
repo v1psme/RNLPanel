@@ -292,6 +292,7 @@ func download(a *asset, want string, handle func(io.Reader) error) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
+		log.Printf("download %s: HTTP %d (%s)", a.Name, resp.StatusCode, urlNoQuery(a.URL))
 		return fmt.Errorf("загрузка %s: HTTP %d", a.Name, resp.StatusCode)
 	}
 	total := resp.ContentLength
@@ -601,4 +602,11 @@ func ghStableTagsAny(r string, n int) []string {
 		}
 	}
 	return out
+}
+
+func urlNoQuery(u string) string {
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		return u[:i]
+	}
+	return u
 }
