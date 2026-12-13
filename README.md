@@ -75,9 +75,9 @@ curl -4fsSL https://github.com/v1psme/RNLPanel/releases/latest/download/install.
 ## Сборка
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.5.0 -X main.repo=v1psme/RNLPanel" .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.6.0 -X main.repo=v1psme/RNLPanel" .
 # MIPS (KN-1212 и т.п.): GOARCH=mipsle GOMIPS=softfloat
-go test ./...            # MIHOMO_BIN=/путь/к/mihomo — ещё и проверка конфига настоящим Mihomo
+go test ./...            # MIHOMO_BIN / SINGBOX_BIN — ещё и проверка конфига настоящим ядром
 ```
 
 Релиз: `git tag vX.Y.Z && git push --tags` — GitHub Actions соберёт arm64 / mipsle / mips / arm, клиент qwdtt и выложит всё с `SHA256SUMS`.
