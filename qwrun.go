@@ -315,6 +315,11 @@ func qwApplyConf(wait bool) {
 		h := hex.EncodeToString(sum[:])
 		qwMu.Lock()
 		if !qw.Enabled || (h == qw.ConfSum && qw.Iface != "") {
+			// WireGuard уже настроен этим конфигом — старая ошибка (например, от первой неудачной попытки) неактуальна
+			if qw.Enabled && qw.Err != "" && h == qw.ConfSum && qw.Iface != "" {
+				qw.Err = ""
+				qwSave()
+			}
 			qwMu.Unlock()
 			return
 		}
