@@ -128,11 +128,10 @@ func sbService(action string) error {
 	return cmd.Run()
 }
 
-var sbVerRe = regexp.MustCompile(`version\s+(\S+)`)
-
+// sbVersion — «51» из «awgm-box version 51» (номер сборки awgm-box).
 func sbVersion() string {
-	out := coreVersionRe(sbBin, regexp.MustCompile(`\d+\.\d+\.\d+\S*`), "version")
-	return out
+	v := coreVersionRe(sbBin, regexp.MustCompile(`version\s+\S+`), "version")
+	return strings.TrimSpace(strings.TrimPrefix(v, "version"))
 }
 
 // ---------- члены туннеля: outbound'ы sing-box ----------
@@ -170,7 +169,33 @@ func sbParseBody(body []byte) ([]vlink.ParsedOutbound, string) {
 	}
 	note := ""
 	if n := len(res.Errors) + res.SkippedVmess + res.SkippedUnsupp; n > 0 {
-		note = fmt.Sprintf("пропущено записей: %d", n)
+		// причины без самих ссылок (в них ключи)
+		why := map[string]int{}
+		if res.SkippedVmess > 0 {
+			why["vmess не поддерживается"] += res.SkippedVmess
+		}
+		if res.SkippedUnsupp > 0 {
+			why["неподдерживаемый тип"] += res.SkippedUnsupp
+		}
+		for _, e := range res.Errors {
+			m := e.Message
+			switch {
+			case e.Scheme == "vpn":
+				m = "vpn:// (AmneziaWG для приложения Amnezia) — не поддерживается"
+			case e.Scheme != "":
+				m = e.Scheme + ": " + m
+			}
+			if i := strings.Index(m, "\n"); i > 0 {
+				m = m[:i]
+			}
+			why[shorten(m, 60)]++
+		}
+		var parts []string
+		for k, v := range why {
+			parts = append(parts, fmt.Sprintf("%s ×%d", k, v))
+		}
+		sort.Strings(parts)
+		note = fmt.Sprintf("пропущено записей: %d (%s)", n, strings.Join(parts, "; "))
 	}
 	return res.Outbounds, note
 }
