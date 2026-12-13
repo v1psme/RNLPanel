@@ -719,6 +719,9 @@ func mhInstall(ver string) (string, error) {
 	if cur != "" && strings.TrimPrefix(cur, "v") == strings.TrimPrefix(rel.Tag, "v") {
 		return "Mihomo " + cur + " уже установлен.", nil
 	}
+	if err := coreSpaceCheck("Mihomo", coreNeedMB("mihomo", a)); err != nil {
+		return "", err
+	}
 	sum, err := rel.sum(a)
 	if err != nil {
 		return "", err
@@ -1283,8 +1286,9 @@ func mhStatus() resp {
 	_, sbInst := os.Stat(sbBin)
 	st := resp{"installed": installed == nil, "running": mhRunning(), "version": mhVersion(),
 		"core": firstNonEmpty(mhSt.Core, "mihomo"), "coreTitle": coreTitle(),
-		"cores":   resp{"mihomo": resp{"installed": mhInst == nil, "version": mihomoVersion()}, "singbox": resp{"installed": sbInst == nil, "version": sbVersion()}},
-		"apiPort": mhAPIAddr, "portBase": mhPortBase}
+		"cores":     resp{"mihomo": resp{"installed": mhInst == nil, "version": mihomoVersion(), "sizeMB": fileMB(mhBin)}, "singbox": resp{"installed": sbInst == nil, "version": sbVersion(), "sizeMB": fileMB(sbBin)}},
+		"optFreeMB": optFreeMB(),
+		"apiPort":   mhAPIAddr, "portBase": mhPortBase}
 	cu := cachedClientUpdates()
 	st["latest"], st["pinned"], st["versions"] = cu.Mihomo, cu.MihomoPinned, cu.MihomoVersions
 	if sbActive() {
@@ -1465,6 +1469,10 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 			} else {
 				msg, err = mhInstall(in.Version)
 			}
+			mu.Unlock()
+		case "replace":
+			mu.Lock()
+			msg, err = mhReplaceCore(in.Core)
 			mu.Unlock()
 		case "uninstall":
 			msg, err = mhUninstall(in.Core)

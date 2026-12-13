@@ -539,8 +539,8 @@ func sbInstall(ver string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if free := optFreeMB(); free > 0 && free < 120 {
-		return "", fmt.Errorf("на /opt свободно %d МБ, а SingBox занимает 55–75 МБ", free)
+	if err := coreSpaceCheck("SingBox", coreNeedMB("singbox", a)); err != nil {
+		return "", err
 	}
 	sum, err := rel.sum(a)
 	if err != nil {
@@ -746,4 +746,77 @@ func sbFetchIDs(ids []string) (int, error) {
 		}
 	}
 	return total, nil
+}
+
+// ---------- место на /opt ----------
+
+// coreNeedMB — сколько места нужно под ядро: сам файл (SingBox — несжатый, у Mihomo архив .gz сжат ~в 3 раза)
+// плюс запас 10 МБ. При обновлении старый файл живёт до конца проверки, поэтому считается целиком.
+func coreNeedMB(core string, a *asset) int64 {
+	n := a.Size
+	if core == "mihomo" {
+		n *= 3
+	}
+	return n>>20 + 10
+}
+
+func coreSpaceCheck(title string, need int64) error {
+	free := optFreeMB()
+	if free <= 0 || free >= need {
+		return nil
+	}
+	return fmt.Errorf("на /opt свободно %d МБ, а для %s нужно ~%d МБ. Если Entware стоит во встроенной памяти роутера, места на два ядра обычно нет: "+
+		"оставьте одно (второе можно поставить вместо него — «Заменить») или перенесите Entware на USB-накопитель", free, title, need)
+}
+
+func fileMB(p string) int64 {
+	if fi, err := os.Stat(p); err == nil {
+		return (fi.Size() + 1<<19) >> 20
+	}
+	return 0
+}
+
+// mhReplaceCore — поставить ядро core ВМЕСТО другого, когда на /opt нет места на оба: другое удаляется
+// до скачивания (туннели на время установки прерываются), затем вкладка переключается на новое ядро.
+// Если новое не встало — старое ставится обратно с зеркала и запускается как было.
+func mhReplaceCore(core string) (string, error) {
+	if core != "singbox" && core != "mihomo" {
+		return "", errors.New("неизвестное ядро")
+	}
+	oth, othBin, othSvc, othTitle, title := "mihomo", mhBin, mhSvc, "Mihomo", "SingBox"
+	if core == "mihomo" {
+		oth, othBin, othSvc, othTitle, title = "singbox", sbBin, sbSvc, "SingBox", "Mihomo"
+	}
+	install := map[string]func(string) (string, error){"mihomo": mhInstall, "singbox": sbInstall}
+	if _, err := os.Stat(othBin); err != nil {
+		if _, err := install[core](""); err != nil { // заменять нечего — обычная установка
+			return "", err
+		}
+		return mhSwitchCore(core)
+	}
+	mhMu.Lock()
+	mhLoad()
+	wasActive := firstNonEmpty(mhSt.Core, "mihomo") == oth
+	mhMu.Unlock()
+	if wasActive {
+		mhService("stop")
+	}
+	os.Remove(othBin)
+	os.Remove(othSvc)
+	log.Printf("proxy core: %s удалён, чтобы освободить место под %s", othTitle, title)
+	if _, err := install[core](""); err != nil {
+		// вернуть как было
+		if _, err2 := install[oth](""); err2 != nil {
+			return "", fmt.Errorf("%s не установился (%v), и вернуть %s не удалось (%v) — установите его снова кнопкой «Установить»", title, err, othTitle, err2)
+		}
+		if wasActive {
+			mhService("start")
+		}
+		return "", fmt.Errorf("%s не установился (%v); %s возвращён", title, err, othTitle)
+	}
+	msg, err := mhSwitchCore(core)
+	if err != nil {
+		return "", err
+	}
+	return othTitle + " удалён, " + title + " установлен. " + msg, nil
 }

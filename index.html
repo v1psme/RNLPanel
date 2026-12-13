@@ -472,9 +472,10 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
     </div>
     <details class="card sec" id="mh-about" style="padding-top:14px"><summary>О ядрах Mihomo и SingBox</summary>
       <p class="hint" style="margin-top:10px">Туннели, подписки и группы общие для обоих ядер — работает одно выбранное. При переключении порты и Proxy-соединения Keenetic не меняются, политики трогать не нужно. Ядро можно сменить в любой момент переключателем вверху.</p>
+      <p class="hint">Каждое ядро занимает ~60 МБ на /opt. Если Entware стоит во встроенной памяти роутера, двум ядрам обычно не хватает места — тогда при переключении панель предложит <b>заменить</b> одно другим (старое удаляется, новое ставится; при неудаче старое возвращается). Неиспользуемое ядро можно удалить кнопкой под плитками.</p>
       <div class="grid" style="margin-top:10px">
-        <div>Mihomo</div><div>Ядро Clash.Meta (MetaCubeX). Лёгкое (~20 МБ), само скачивает и разбирает подписки. <span class="warn">Клиент VLESS XHTTP в версии 1.19.35 зависает после нескольких соединений</span> — для подписок с XHTTP лучше SingBox.</div>
-        <div>SingBox</div><div>Сборка awgm-box (sing-box из AWG Manager). Крупнее (55–75 МБ), стабильно держит VLESS XHTTP. Подписки скачивает и разбирает панель (по расписанию и кнопкой «Обновить»).</div>
+        <div>Mihomo</div><div>Ядро Clash.Meta (MetaCubeX). Само скачивает и разбирает подписки. <span class="warn">Клиент VLESS XHTTP в версии 1.19.35 зависает после нескольких соединений</span> — для подписок с XHTTP лучше SingBox.</div>
+        <div>SingBox</div><div>Сборка awgm-box (sing-box из AWG Manager). Стабильно держит VLESS XHTTP. Подписки скачивает и разбирает панель (по расписанию и кнопкой «Обновить»).</div>
       </div>
       <h3>Протоколы</h3>
       <div class="grid">
@@ -1194,7 +1195,7 @@ function mhRender(){
   $('mh-ct').textContent='Ядро '+ct;$('b-mhi').textContent='Установить '+ct;
   { const cur=v.core||'mihomo',oth=cur==='mihomo'?'singbox':'mihomo',oi=cores[oth]||{},on={mihomo:'Mihomo',singbox:'SingBox'}[oth];
     $('mh-other').hidden=!oi.installed;
-    if(oi.installed)$('mh-other').innerHTML=esc(on)+(oi.version?' '+esc(oi.version):'')+' тоже установлен, сейчас не используется (место на /opt: '+(oth==='singbox'?'55–75':'~30')+' МБ). <button class="mini d" id="b-mhrmo" data-c="'+oth+'">Удалить '+esc(on)+'</button>';
+    if(oi.installed)$('mh-other').innerHTML=esc(on)+(oi.version?' '+esc(oi.version):'')+' тоже установлен, сейчас не используется и занимает '+(oi.sizeMB||'~60')+' МБ на /opt (свободно '+(v.optFreeMB??'?')+' МБ). <button class="mini d" id="b-mhrmo" data-c="'+oth+'">Удалить '+esc(on)+'</button>';
     const b=$('b-mhrmo');if(b)b.onclick=()=>mhAct('uninstall','Удалить '+on+' с роутера? Он сейчас не используется — туннели продолжат работать на '+ct+'. Установить обратно можно в любой момент.','Удаляю '+on+'…',{core:oth});
   }
   document.querySelectorAll('#mh-core a').forEach(a=>{const c=cores[a.dataset.c]||{};a.classList.toggle('on',a.dataset.c===(v.core||'mihomo'));a.title=c.installed?('установлен '+(c.version||'')):'не установлен'});
@@ -1308,11 +1309,17 @@ $('mh-save').onclick=async e=>{
 };
 $('mh-dlg').addEventListener('close',()=>{$('mh-links').value='';$('mh-url').value='';$('mh-hdr').value=''}); // ссылки — секреты, не держим в форме
 const mhAct=(a,q,w,extra)=>{if(q&&!confirm(q))return;mact(()=>api('/api/mihomo',Object.assign({action:a},extra||{})),w)};
-const coreSize={mihomo:'~20 МБ',singbox:'55–75 МБ'},coreName={mihomo:'Mihomo',singbox:'SingBox (awgm-box)'};
+const coreSize={mihomo:'~60 МБ',singbox:'~60 МБ'},coreName={mihomo:'Mihomo',singbox:'SingBox (awgm-box)'},CORE_NEED=70;
 $('b-mhi').onclick=()=>{const c=mh.core||'mihomo';mhAct('install','Установить '+coreName[c]+' ('+coreSize[c]+')? Ядро скачается с зеркала подписки или с GitHub с проверкой контрольной суммы.','Скачиваю и устанавливаю '+coreName[c]+'… (до пары минут)',{core:c})};
 document.querySelectorAll('#mh-core a').forEach(a=>a.onclick=async()=>{
   const c=a.dataset.c,cur=mh.core||'mihomo',info=(mh.cores||{})[c]||{};if(c===cur)return;
-  if(!info.installed){if(!confirm(coreName[c]+' не установлен. Установить ('+coreSize[c]+') и переключить туннели на него?'))return;
+  if(!info.installed){
+    const free=mh.optFreeMB||0,oi=(mh.cores||{})[cur]||{};
+    if(free&&free<CORE_NEED){
+      if(!oi.installed){alert('На /opt свободно '+free+' МБ, а для '+coreName[c]+' нужно ~'+CORE_NEED+' МБ. Освободите место или перенесите Entware на USB-накопитель.');return;}
+      if(!confirm('На /opt свободно '+free+' МБ — двум ядрам места не хватит (каждое ~60 МБ; так бывает, когда Entware во встроенной памяти роутера).\n\nЗаменить '+coreName[cur]+' на '+coreName[c]+'? '+coreName[cur]+' будет удалён, затем скачается '+coreName[c]+' и туннели переключатся на него. На время установки (1–2 минуты) туннели не работают. Если установка не удастся — '+coreName[cur]+' поставится обратно.'))return;
+      mact(()=>api('/api/mihomo',{action:'replace',core:c}),'Заменяю '+coreName[cur]+' на '+coreName[c]+'… (1–2 минуты)');return;}
+    if(!confirm(coreName[c]+' не установлен. Установить ('+coreSize[c]+', свободно '+(free||'?')+' МБ) и переключить туннели на него?'))return;
     await act($('mhm'),()=>api('/api/mihomo',{action:'install',core:c}),'Скачиваю и устанавливаю '+coreName[c]+'… (до пары минут)');}
   else if(!confirm('Переключить туннели и подписки на '+coreName[c]+'? Порты и Proxy-соединения Keenetic останутся прежними, политики не меняются. Туннели прервутся на несколько секунд.'))return;
   mact(()=>api('/api/mihomo',{action:'core',core:c}),'Переключаю ядро на '+coreName[c]+'…')});
