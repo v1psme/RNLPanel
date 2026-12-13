@@ -14,7 +14,7 @@
 | **qwdtt** | через звонки VK Teams, клиент — сборка [proxy-turn-vk-android](https://github.com/SpaceNeuroX/proxy-turn-vk-android) (GPL-3.0); настройки WireGuard выдаёт сервер | `WireguardN «RN qwdtt …»` (вход 127.0.0.1:9102) |
 | **FreeTurn** | через обычные звонки VK от **личного аккаунта VK** абонента ([free-turn-proxy](https://github.com/hackdiaz-dev/free-turn-proxy)) | `WireguardN «RN FreeTurn …»` (вход 127.0.0.1:9101) |
 | **XKeen** | прозрачный прокси на xray ([XKeen](https://github.com/jameszeroX/XKeen)) | при установке — служебная политика `xkeen` и `WireguardN «4xKeen»` |
-| **Mihomo** | туннели и подписки (VLESS Reality/XHTTP, Hysteria2, TUIC, Trojan, SS, AnyTLS, mieru, AmneziaWG…) на ядре [Mihomo](https://github.com/MetaCubeX/mihomo) | `ProxyN «Mihomo: …»` на каждый туннель, подписку и группу |
+| **Прокси** | туннели и подписки (VLESS Reality/XHTTP, Hysteria2, Trojan, SS, AnyTLS, TUIC…) на ядре на выбор: [Mihomo](https://github.com/MetaCubeX/mihomo) или SingBox ([awgm-box](https://github.com/hoaxisr/awgm-box) — сборка sing-box из AWG Manager, надёжнее с VLESS XHTTP) | `ProxyN «Mihomo: …»` на каждый туннель, подписку и группу |
 
 Каждый компонент ставится **отдельно, по выбору** — панель не навязывает ничего лишнего.
 
@@ -22,12 +22,13 @@
 
 **Подписка RedNetLine (необязательно).** «Настройки» → «Подписка» → «Подключить подписку»: ссылка подписки или одноразовый код из личного кабинета. Панель сама получает настройки MasterDNS, qwdtt и FreeTurn и обновляет их; видно название подписки, тариф и срок. Без подписки всё вводится вручную. Компоненты и ядра скачиваются с зеркала подписки или с GitHub — всегда с проверкой sha256.
 
-**Mihomo** (вкладка «Mihomo», по образцу AWG Manager):
+**Прокси** (вкладка «Прокси», по образцу AWG Manager) — ядро Mihomo или SingBox, переключается в любой момент; туннели, порты и Proxy-соединения общие:
 - один сервер, группа серверов, подписка по URL или из файла, сводные группы из нескольких подписок с фильтрами;
 - режимы: ручной выбор, автовыбор по пингу, резерв (первый рабочий); адрес и интервал проверки, допуск;
 - обновление подписок по расписанию, свои заголовки запроса, исходящий интерфейс, включение/выключение;
 - проверка задержки и **скорости** каждого сервера (128 КБ / 1 МБ / 4 МБ), всех по очереди с остановкой;
-- выбор версии ядра (откат), новая версия должна принять текущий конфиг.
+- выбор версии ядра (откат), новая версия должна принять текущий конфиг;
+- для SingBox ссылки и подписки разбирает панель (код разбора из [AWG Manager](https://github.com/hoaxisr/awg-manager), MIT); у Mihomo 1.19.35 клиент VLESS XHTTP зависает после нескольких соединений — для таких подписок выбирайте SingBox.
 
 **qwdtt и FreeTurn:** запуск/остановка, WireGuard создаётся и обновляется сам, настройки как в AWG Manager, автопереподключение при потере рукопожатия, **тест соединения** через сам WireGuard (пинг, адрес выхода, скорость). Для FreeTurn куки VK и ссылки на звонки вводятся в панели и **хранятся только на роутере** — в окне настроек пошаговая инструкция (Chrome), сессия проверяется у VK перед сохранением.
 
@@ -65,11 +66,11 @@ curl -4fsSL https://github.com/v1psme/RNLPanel/releases/latest/download/install.
 | `/opt/sbin/masterdns-ui`, `/opt/etc/init.d/S98masterdns-ui` | панель и её служба |
 | `/opt/etc/rnkeenpanel/` (700) | привязка к подписке, состояние каналов, Mihomo, политики |
 | `/opt/sbin/masterdns-client`, `/opt/etc/masterdns/` | MasterDNS |
-| `/opt/sbin/rn-qwdtt`, `/opt/sbin/rn-freeturn`, `/opt/sbin/rn-mihomo` | клиенты (свои имена — не путаются с AWGM/XKeen) |
-| `/opt/etc/init.d/S95rn-qwdtt`, `S95rn-freeturn`, `S96rn-mihomo` | их службы |
+| `/opt/sbin/rn-qwdtt`, `/opt/sbin/rn-freeturn`, `/opt/sbin/rn-mihomo`, `/opt/sbin/rn-singbox` | клиенты и ядра (свои имена — не путаются с AWGM/XKeen) |
+| `/opt/etc/init.d/S95rn-qwdtt`, `S95rn-freeturn`, `S96rn-mihomo`, `S96rn-singbox` | их службы |
 | `/opt/var/log/masterdns-ui.log`, `masterdns.log`, `rn-*.log` | журналы |
 
-Порты: панель 2223; MasterDNS 18000; FreeTurn 9101; qwdtt 9102; Mihomo API 9190, проверка скорости 9191, туннели 12000+.
+Порты: панель 2223; MasterDNS 18000; FreeTurn 9101; qwdtt 9102; Clash API ядра (Mihomo / SingBox) 9190, проверка скорости 9191, туннели 12000+.
 
 ## Сборка
 
