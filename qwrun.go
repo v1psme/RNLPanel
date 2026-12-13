@@ -406,6 +406,11 @@ func qwAutoRestart() {
 	if why == "" {
 		return
 	}
+	// много отказов авторизации VK в журнале — сбросить сохранённые креды VK Teams, клиент получит новые
+	if n := strings.Count(tailFile(qwLog, 64<<10), "Ошибка авторизации TURN"); n >= 20 {
+		os.Remove(qwDir() + "/teams.json")
+		why += fmt.Sprintf("; %d отказов авторизации VK — креды VK Teams сброшены", n)
+	}
 	log.Printf("qwdtt: auto restart (%s)", why)
 	qwMu.Lock()
 	qw.restarted, qw.started = time.Now(), time.Now()
