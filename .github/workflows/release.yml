@@ -38,14 +38,17 @@ jobs:
       - name: Build qwdtt client
         run: |
           test "$(git -C qwdtt-src rev-parse HEAD)" = "$QWDTT_COMMIT"
+          # наши исправления клиента поверх апстрима (GPL-3.0, исходники патчей — в build/qwdtt/)
+          for p in build/qwdtt/*.patch; do git -C qwdtt-src apply --verbose "$GITHUB_WORKSPACE/$p"; done
           cp build/qwdtt/go.mod build/qwdtt/go.sum qwdtt-src/go_client/
           cd qwdtt-src/go_client
+          go test -count=1 -run 'StaleAuthError|Cache' .
           D="$GITHUB_WORKSPACE/dist"
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64                 go build -trimpath -ldflags "-s -w" -o $D/qwdtt-client-linux-arm64 .
           CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o $D/qwdtt-client-linux-mipsle .
           CGO_ENABLED=0 GOOS=linux GOARCH=mips   GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o $D/qwdtt-client-linux-mips .
           CGO_ENABLED=0 GOOS=linux GOARCH=arm    GOARM=7          go build -trimpath -ldflags "-s -w" -o $D/qwdtt-client-linux-arm .
-          echo "${QWDTT_TAG#v}" > $D/qwdtt-version.txt
+          echo "${QWDTT_TAG#v}-rn1" > $D/qwdtt-version.txt   # -rnN: апстрим + наши патчи
       - name: Build qwdtt client for old MIPS (Go 1.25)
         # MT7628 / MIPS 24KEc (KN-1212 и т.п.): бинарники на Go 1.26 падают при старте, на 1.25 работают.
         # Панель ставит «-old», если основная сборка не запускается.

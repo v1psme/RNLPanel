@@ -1,0 +1,120 @@
+diff --git a/go_client/creds.go b/go_client/creds.go
+index a449e4d..8789ddc 100644
+--- a/go_client/creds.go
++++ b/go_client/creds.go
+@@ -111,6 +111,11 @@ type StreamCredentialsCache struct {
+ 	mutex         sync.RWMutex
+ 	errorCount    atomic.Int32
+ 	lastErrorTime atomic.Int64
++	// staleUsers — TURN-логины, из-за которых кэш уже сбрасывался. 401 от Allocate, начатого
++	// со старыми кредами и завершившегося уже после выпуска новых, не должен сбрасывать новые
++	// (иначе свежие креды стираются через миллисекунды и цикл не выходит из 401).
++	staleMu    sync.Mutex
++	staleUsers map[string]struct{}
+ }
+ 
+ const (
+@@ -156,6 +161,28 @@ func getStreamCache(streamID int) *StreamCredentialsCache {
+ 	return cache
+ }
+ 
++func (c *StreamCredentialsCache) markStale(user string) {
++	if user == "" {
++		return
++	}
++	c.staleMu.Lock()
++	if c.staleUsers == nil || len(c.staleUsers) > 64 {
++		c.staleUsers = map[string]struct{}{}
++	}
++	c.staleUsers[user] = struct{}{}
++	c.staleMu.Unlock()
++}
++
++func (c *StreamCredentialsCache) isStale(user string) bool {
++	if user == "" {
++		return false
++	}
++	c.staleMu.Lock()
++	defer c.staleMu.Unlock()
++	_, ok := c.staleUsers[user]
++	return ok
++}
++
+ func (c *StreamCredentialsCache) invalidate(streamID int) {
+ 	c.mutex.Lock()
+ 	c.creds = TurnCredentials{}
+@@ -189,9 +216,17 @@ func isAuthError(err error) bool {
+ 		strings.Contains(errStr, "stale nonce")
+ }
+ 
+-func handleAuthError(streamID int) bool {
++func handleAuthError(streamID int, user ...string) bool {
+ 	cache := getStreamCache(streamID)
+ 	cacheID := getCacheID(streamID)
++	u := ""
++	if len(user) > 0 {
++		u = user[0]
++	}
++	if cache.isStale(u) {
++		// креды этого поколения уже сброшены и, возможно, заменены новыми — не трогаем новые
++		return false
++	}
+ 
+ 	now := time.Now().Unix()
+ 
+@@ -206,6 +241,7 @@ func handleAuthError(streamID int) bool {
+ 
+ 	if count >= maxCacheErrors {
+ 		log.Printf("[VK Auth] Ошибок авторизации подряд: %d, сбрасываю кэш %d", count, cacheID)
++		cache.markStale(u)
+ 		cache.invalidate(streamID)
+ 		return true
+ 	}
+diff --git a/go_client/creds_cache_test.go b/go_client/creds_cache_test.go
+index 2ed8b9e..0c07ff9 100644
+--- a/go_client/creds_cache_test.go
++++ b/go_client/creds_cache_test.go
+@@ -45,3 +45,30 @@ func TestRejectExpiredSourceCredentials(t *testing.T) {
+ 		t.Fatal("expired credentials accepted")
+ 	}
+ }
++
++// 401 от Allocate со старыми кредами (завершился после сброса и выпуска новых) не сбрасывает новые.
++func TestStaleAuthErrorDoesNotResetFreshCache(t *testing.T) {
++	sid := 7770
++	c := getStreamCache(sid)
++	for i := 0; i < maxCacheErrors; i++ {
++		handleAuthError(sid, "old-user")
++	}
++	if !c.isStale("old-user") {
++		t.Fatal("old-user should be stale after reset")
++	}
++	for i := 0; i < maxCacheErrors+2; i++ {
++		if handleAuthError(sid, "old-user") {
++			t.Fatal("stale 401 reset the cache again")
++		}
++	}
++	if c.errorCount.Load() != 0 {
++		t.Fatalf("stale 401s counted: %d", c.errorCount.Load())
++	}
++	reset := false
++	for i := 0; i < maxCacheErrors; i++ {
++		reset = handleAuthError(sid, "new-user")
++	}
++	if !reset {
++		t.Fatal("401s with the current creds must still reset")
++	}
++}
+diff --git a/go_client/session.go b/go_client/session.go
+index ebda1d1..4f7599e 100644
+--- a/go_client/session.go
++++ b/go_client/session.go
+@@ -215,7 +215,7 @@ func RunSession(
+ 	relay, err := tc.Allocate()
+ 	if err != nil {
+ 		if isAuthError(err) {
+-			handleAuthError(creds.CacheStreamID)
++			handleAuthError(creds.CacheStreamID, creds.User)
+ 		}
+ 		errStr := err.Error()
+ 		if strings.Contains(errStr, "Quota") || strings.Contains(errStr, "486") {
