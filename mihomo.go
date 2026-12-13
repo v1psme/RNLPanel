@@ -1154,16 +1154,16 @@ func mhRefresh(id string) (string, error) {
 	}
 	prov, kind := it.provider(), it.Kind
 	if sbActive() && (kind == "url" || kind == "file" || kind == "single" || kind == "inline") {
-		defer mhMu.Unlock()
-		n := len(it.Links)
-		if kind == "url" || kind == "file" {
-			var err error
-			if n, err = sbFetch(it); err != nil {
+		if kind == "single" || kind == "inline" {
+			defer mhMu.Unlock()
+			if err := sbApply(); err != nil {
 				return "", err
 			}
-			mhSave()
+			return fmt.Sprintf("Обновлено: серверов %d.", len(it.Links)), nil
 		}
-		if err := sbApply(); err != nil {
+		mhMu.Unlock() // скачивание — без блокировки вкладки
+		n, err := sbFetchIDs([]string{id})
+		if err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Обновлено: серверов %d.", n), nil

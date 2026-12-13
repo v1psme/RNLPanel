@@ -434,7 +434,7 @@ func sbFetch(it *MhItem) (int, error) {
 		for k, v := range it.Headers {
 			req.Header.Set(k, v)
 		}
-		c := &http.Client{Timeout: 25 * time.Second, Transport: transport4}
+		c := &http.Client{Timeout: 20 * time.Second, Transport: transport4}
 		r, err := c.Do(req)
 		if err != nil {
 			return 0, fmt.Errorf("подписка недоступна: %s", shortErr(err))
@@ -467,33 +467,22 @@ func sbRefreshLoop() {
 		time.Sleep(10 * time.Minute)
 		mhMu.Lock()
 		mhLoad()
-		if !sbActive() {
-			mhMu.Unlock()
-			continue
-		}
-		changed := false
-		for _, it := range mhSt.Items {
-			if it.Kind != "url" || it.Disabled || it.RefreshHours <= 0 {
-				continue
-			}
-			last, _ := time.ParseInLocation("02.01.2006 15:04", it.Fetched, time.Local)
-			if time.Since(last) < time.Duration(it.RefreshHours)*time.Hour {
-				continue
-			}
-			if n, err := sbFetch(it); err != nil {
-				log.Printf("singbox: обновление %s: %v", it.ID, err)
-			} else {
-				log.Printf("singbox: подписка %s обновлена, серверов %d", it.ID, n)
-				changed = true
-			}
-		}
-		if changed {
-			mhSave()
-			if err := sbApply(); err != nil {
-				log.Printf("singbox: применение после обновления: %v", err)
+		var due []string
+		if sbActive() {
+			for _, it := range mhSt.Items {
+				if it.Kind != "url" || it.Disabled || it.RefreshHours <= 0 {
+					continue
+				}
+				last, _ := time.ParseInLocation("02.01.2006 15:04", it.Fetched, time.Local)
+				if time.Since(last) >= time.Duration(it.RefreshHours)*time.Hour {
+					due = append(due, it.ID)
+				}
 			}
 		}
 		mhMu.Unlock()
+		if len(due) > 0 {
+			sbFetchIDs(due)
+		}
 	}
 }
 
@@ -626,16 +615,19 @@ func mhSwitchCore(core string) (string, error) {
 	mhService("stop")
 	old := mhSt.Core
 	mhSt.Core = core
+	var missing []string
 	if core == "singbox" {
+		// подписки уже скачаны Mihomo в те же providers/<id>.txt — сеть при переключении не нужна
 		for _, it := range mhSt.Items {
 			if (it.Kind == "url" || it.Kind == "file") && !it.Disabled {
-				if _, err := os.Stat(mhDir() + "/providers/" + it.ID + ".txt"); err != nil || it.Kind == "url" {
-					if _, err := sbFetch(it); err != nil {
-						log.Printf("singbox: %s: %v", it.ID, err)
-					}
+				if _, err := os.Stat(mhDir() + "/providers/" + it.ID + ".txt"); err != nil {
+					missing = append(missing, it.ID)
 				}
 			}
 		}
+	}
+	if len(missing) > 0 {
+		go sbFetchIDs(missing) // скачать недостающие без блокировки вкладки
 	}
 	if err := mhApply(); err != nil {
 		mhSt.Core = old
@@ -698,3 +690,55 @@ func sortedKeys(m map[string]int) []string {
 
 func urlPath(s string) string  { return url.PathEscape(s) }
 func urlQuery(s string) string { return url.QueryEscape(s) }
+
+// sbFetchIDs — скачать подписки по id без удержания mhMu (сеть может отвечать долго), затем сохранить и
+// применить конфиг одним коротким захватом блокировки.
+func sbFetchIDs(ids []string) (int, error) {
+	type job struct {
+		id  string
+		cp  MhItem
+		n   int
+		err error
+	}
+	var jobs []*job
+	mhMu.Lock()
+	mhLoad()
+	for _, id := range ids {
+		if it := mhFind(id); it != nil {
+			jobs = append(jobs, &job{id: id, cp: *it})
+		}
+	}
+	mhMu.Unlock()
+	ok := 0
+	var lastErr error
+	for _, j := range jobs {
+		j.n, j.err = sbFetch(&j.cp) // пишет providers/<id>.txt, обновляет j.cp.Fetched
+		if j.err != nil {
+			log.Printf("singbox: подписка %s: %v", j.id, j.err)
+			lastErr = j.err
+		} else {
+			ok++
+		}
+	}
+	if ok == 0 {
+		return 0, lastErr
+	}
+	mhMu.Lock()
+	defer mhMu.Unlock()
+	total := 0
+	for _, j := range jobs {
+		if j.err == nil {
+			if it := mhFind(j.id); it != nil {
+				it.Fetched = j.cp.Fetched
+			}
+			total += j.n
+		}
+	}
+	mhSave()
+	if sbActive() {
+		if err := sbApply(); err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}

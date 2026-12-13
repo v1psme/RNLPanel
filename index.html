@@ -469,15 +469,20 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
       <p class="hint" style="margin:0 0 12px">Один туннель поверх серверов из нескольких подписок — с общим фильтром и автовыбором быстрейшего.</p>
       <div id="mh-agg"></div>
     </div>
-    <details class="card sec" id="mh-about" style="padding-top:14px"><summary>О Mihomo</summary>
-      <div class="grid" style="margin-top:12px">
-        <div>VLESS</div><div>Reality, XHTTP, gRPC, WebSocket — маскировка под обычный TLS и обход DPI.</div>
-        <div>Trojan</div><div>TLS-туннель с паролем; WebSocket и gRPC как транспорт.</div>
-        <div>Shadowsocks</div><div>Классический прокси с шифрованием AES-GCM / ChaCha20, плагины obfs и v2ray-plugin.</div>
-        <div>Hysteria2 / TUIC</div><div>Поверх QUIC (UDP), устойчивы к потерям пакетов.</div>
-        <div>AnyTLS, mieru</div><div>Мультиплексированные прокси с паролем.</div>
-        <div>WireGuard / AmneziaWG</div><div>WireGuard внутри Mihomo, в том числе с параметрами AmneziaWG.</div>
-        <div>VMess, SOCKS5, HTTP</div><div>Старые и простые прокси.</div>
+    <details class="card sec" id="mh-about" style="padding-top:14px"><summary>О ядрах Mihomo и SingBox</summary>
+      <p class="hint" style="margin-top:10px">Туннели, подписки и группы общие для обоих ядер — работает одно выбранное. При переключении порты и Proxy-соединения Keenetic не меняются, политики трогать не нужно. Ядро можно сменить в любой момент переключателем вверху.</p>
+      <div class="grid" style="margin-top:10px">
+        <div>Mihomo</div><div>Ядро Clash.Meta (MetaCubeX). Лёгкое (~20 МБ), само скачивает и разбирает подписки. <span class="warn">Клиент VLESS XHTTP в версии 1.19.35 зависает после нескольких соединений</span> — для подписок с XHTTP лучше SingBox.</div>
+        <div>SingBox</div><div>Сборка awgm-box (sing-box из AWG Manager). Крупнее (55–75 МБ), стабильно держит VLESS XHTTP. Подписки скачивает и разбирает панель (по расписанию и кнопкой «Обновить»).</div>
+      </div>
+      <h3>Протоколы</h3>
+      <div class="grid">
+        <div>VLESS</div><div>Reality, XHTTP, gRPC, WebSocket, HTTPUpgrade — оба ядра (XHTTP надёжнее в SingBox).</div>
+        <div>Trojan, Shadowsocks</div><div>Оба ядра; у Shadowsocks — плагины obfs и v2ray-plugin.</div>
+        <div>Hysteria2</div><div>Оба ядра, поверх QUIC (UDP), устойчив к потерям пакетов.</div>
+        <div>AnyTLS, NaiveProxy, SOCKS5</div><div>Оба ядра (Naive — в SingBox).</div>
+        <div>TUIC, mieru, VMess, WireGuard / AmneziaWG</div><div>Только Mihomo.</div>
+        <div>vpn:// (Amnezia)</div><div>Не поддерживаются — такие записи подписок пропускаются, в карточке видно сколько.</div>
       </div>
     </details>
     <dialog id="mh-dlg">
