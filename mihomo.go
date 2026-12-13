@@ -111,6 +111,8 @@ func mhLoad() {
 
 func mhSave() error {
 	os.MkdirAll(mhDir(), 0700)
+	// службы S96rn-mihomo / S96rn-singbox при старте смотрят этот файл: после перезагрузки запускается только выбранное ядро
+	writeSecret(mhDir()+"/core", []byte(firstNonEmpty(mhSt.Core, "mihomo")+"\n"))
 	b, _ := json.MarshalIndent(mhSt, "", " ")
 	return writeSecret(mhStatePath(), b)
 }
@@ -510,6 +512,7 @@ loop() {
 case "$1" in
   start)   [ -f $PIDF ] && kill -0 $(cat $PIDF) 2>/dev/null && exit 0
            [ -x $BIN ] && [ -f $DIR/config.yaml ] || { echo "no binary or config"; exit 0; }
+           [ "$(cat $DIR/core 2>/dev/null)" = singbox ] && { echo "выбрано ядро SingBox — Mihomo не запускаю"; exit 0; }
            ( loop ) </dev/null >/dev/null 2>&1 & echo $! > $PIDF ;;
   stop)    [ -f $PIDF ] && kill $(cat $PIDF) 2>/dev/null; rm -f $PIDF; killall rn-mihomo 2>/dev/null ;;
   restart) $0 stop; sleep 2; $0 start ;;
@@ -1395,6 +1398,16 @@ func mhBoot() {
 	mhMu.Lock()
 	defer mhMu.Unlock()
 	mhLoad()
+	// свежие скрипты обеих служб и отметка выбранного ядра — чтобы после перезагрузки стартовало только оно
+	if _, err := os.Stat(mhBin); err == nil {
+		os.WriteFile(mhSvc, []byte(mhSvcScript), 0755)
+	}
+	if _, err := os.Stat(sbBin); err == nil {
+		os.WriteFile(sbSvc, []byte(sbSvcScript), 0755)
+	}
+	if len(mhSt.Items) > 0 || mhSt.Core != "" {
+		writeSecret(mhDir()+"/core", []byte(firstNonEmpty(mhSt.Core, "mihomo")+"\n"))
+	}
 	if _, err := os.Stat(coreBin()); err != nil || len(mhSt.Items) == 0 {
 		return
 	}

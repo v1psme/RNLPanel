@@ -109,6 +109,7 @@ loop() {
 case "$1" in
   start)   [ -f $PIDF ] && kill -0 $(cat $PIDF) 2>/dev/null && exit 0
            [ -x $BIN ] && [ -f $DIR/singbox.json ] || { echo "no binary or config"; exit 0; }
+           [ "$(cat $DIR/core 2>/dev/null)" = singbox ] || { echo "выбрано ядро Mihomo — SingBox не запускаю"; exit 0; }
            ( loop ) </dev/null >/dev/null 2>&1 & echo $! > $PIDF ;;
   stop)    [ -f $PIDF ] && kill $(cat $PIDF) 2>/dev/null; rm -f $PIDF; killall rn-singbox 2>/dev/null ;;
   restart) $0 stop; sleep 2; $0 start ;;
@@ -629,15 +630,16 @@ func mhSwitchCore(core string) (string, error) {
 	if len(missing) > 0 {
 		go sbFetchIDs(missing) // скачать недостающие без блокировки вкладки
 	}
+	mhSave() // сначала отметка ядра — иначе скрипт службы откажется стартовать
 	if err := mhApply(); err != nil {
 		mhSt.Core = old
+		mhSave()
 		mhApply()
 		return "", err
 	}
 	if len(mhSt.Items) > 0 && !mhRunning() {
 		mhService("start")
 	}
-	mhSave()
 	return "Ядро переключено на " + coreTitle() + ". Туннели, порты и Proxy-соединения Keenetic остались прежними.", nil
 }
 
