@@ -455,6 +455,7 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
         </div>
       </div>
       <div class="tiles" id="mh-t"></div>
+      <div class="hint" id="mh-other" style="margin-top:8px" hidden></div>
       <div id="mhm" class="msg"></div>
       <details class="log" data-src="mihomo"><summary><span class="h">Журнал</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>
     </div>
@@ -1191,6 +1192,11 @@ async function mhLoad(){if(view!=='mh')return;try{mh=await api('/api/mihomo');mh
 function mhRender(){
   const v=mh,inst=v.installed,target=v.pinned||v.latest,ct=v.coreTitle||'Mihomo',cores=v.cores||{};
   $('mh-ct').textContent='Ядро '+ct;$('b-mhi').textContent='Установить '+ct;
+  { const cur=v.core||'mihomo',oth=cur==='mihomo'?'singbox':'mihomo',oi=cores[oth]||{},on={mihomo:'Mihomo',singbox:'SingBox'}[oth];
+    $('mh-other').hidden=!oi.installed;
+    if(oi.installed)$('mh-other').innerHTML=esc(on)+(oi.version?' '+esc(oi.version):'')+' тоже установлен, сейчас не используется (место на /opt: '+(oth==='singbox'?'55–75':'~30')+' МБ). <button class="mini d" id="b-mhrmo" data-c="'+oth+'">Удалить '+esc(on)+'</button>';
+    const b=$('b-mhrmo');if(b)b.onclick=()=>mhAct('uninstall','Удалить '+on+' с роутера? Он сейчас не используется — туннели продолжат работать на '+ct+'. Установить обратно можно в любой момент.','Удаляю '+on+'…',{core:oth});
+  }
   document.querySelectorAll('#mh-core a').forEach(a=>{const c=cores[a.dataset.c]||{};a.classList.toggle('on',a.dataset.c===(v.core||'mihomo'));a.title=c.installed?('установлен '+(c.version||'')):'не установлен'});
   $('mh-ver').textContent=v.version||(inst?'?':'не установлен');
   const mvs=v.versions||[],newest=mvs[0]||target;

@@ -568,6 +568,9 @@ func sbInstall(ver string) (string, error) {
 	msg := "SingBox (awgm-box " + rel.Tag + ", sing-box " + nv + ") установлен (" + rel.Source + ")."
 	if was {
 		sbService("start")
+	} else if !sbActive() {
+		sbService("status") // записать скрипт службы
+		msg += " Сейчас выбрано ядро Mihomo — переключиться на SingBox можно переключателем вверху."
 	}
 	return msg, nil
 }

@@ -779,6 +779,10 @@ func mhInstall(ver string) (string, error) {
 		return "", err
 	}
 	msg := "Mihomo " + nv + " установлен (" + rel.Source + ")."
+	if sbActive() {
+		mihomoService("status") // записать скрипт службы; сам Mihomo не запускается — выбрано другое ядро
+		return msg + " Сейчас выбрано ядро SingBox — переключиться на Mihomo можно переключателем вверху.", nil
+	}
 	if was || n > 0 {
 		if err := mihomoService("restart"); err != nil {
 			return msg + " Запустить не удалось: " + err.Error(), nil
