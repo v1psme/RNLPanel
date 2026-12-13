@@ -564,3 +564,30 @@ func ghStableTags(r string, n int) []string {
 }
 
 var semverRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+
+// ghStableTagsAny — последние n тегов релизов без черновиков и предварительных (теги любого вида, например «51»).
+func ghStableTagsAny(r string, n int) []string {
+	req, _ := http.NewRequest("GET", "https://api.github.com/repos/"+r+"/releases?per_page=20", nil)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "RNKeenPanel/"+version)
+	resp, err := gh.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	var list []struct {
+		Tag        string `json:"tag_name"`
+		Draft      bool   `json:"draft"`
+		Prerelease bool   `json:"prerelease"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&list) != nil {
+		return nil
+	}
+	var out []string
+	for _, x := range list {
+		if !x.Draft && !x.Prerelease && len(out) < n {
+			out = append(out, x.Tag)
+		}
+	}
+	return out
+}

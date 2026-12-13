@@ -20,6 +20,7 @@ var resProcs = []procSpec{
 	{"panel", "Панель (masterdns-ui)", "masterdns-ui"},
 	{"masterdns", "MasterDNS", "masterdns-clien"},
 	{"mihomo", "Mihomo", "rn-mihomo"},
+	{"singbox", "SingBox", "rn-singbox"},
 	{"xray", "XKeen (xray)", "xray"},
 	{"qwdtt", "qwdtt", "rn-qwdtt"},
 	{"freeturn", "FreeTurn", "rn-freeturn"},

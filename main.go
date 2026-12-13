@@ -1103,6 +1103,7 @@ func main() {
 	go logTrimLoop()
 	go resLoop()
 	go qwLoop()
+	go sbRefreshLoop()
 	go ftLoop()
 	go func() { // доступные версии для показа (кэш 6 ч): только запросы версий, без скачивания
 		time.Sleep(45 * time.Second)

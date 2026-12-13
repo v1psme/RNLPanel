@@ -1,0 +1,675 @@
+// SingBox (awgm-box — сборка sing-box из AWG Manager) как второе ядро вкладки туннелей и подписок.
+//
+// Туннели, подписки и группы — общие с Mihomo (mhState.Items); работает одно выбранное ядро (mhState.Core).
+// Отличие: sing-box сам ссылки и подписки не разбирает — это делает панель (internal/vlink, перенесён из
+// AWGM, MIT): ссылки и тело подписки превращаются в outbound'ы, на каждый туннель — группа selector/urltest,
+// свой вход mixed 127.0.0.1:12000+ и своё Proxy-соединение Keenetic (как у Mihomo). Clash API sing-box на
+// том же 127.0.0.1:9190 — проверка задержки, выбор сервера, трафик и проверка скорости работают одинаково.
+// Зачем: XHTTP-клиент Mihomo 1.19.35 зависает после нескольких соединений, awgm-box такие серверы держит.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"masterdns-ui/internal/vlink"
+)
+
+const (
+	sbRepo = "hoaxisr/awgm-box"
+	sbBin  = "/opt/sbin/rn-singbox"
+	sbSvc  = "/opt/etc/init.d/S96rn-singbox"
+	sbLog  = "/opt/var/log/rn-singbox.log"
+)
+
+func sbActive() bool { return mhSt.Core == "singbox" }
+
+// coreBin — бинарник выбранного ядра.
+func coreBin() string {
+	if sbActive() {
+		return sbBin
+	}
+	return mhBin
+}
+
+func coreTitle() string {
+	if sbActive() {
+		return "SingBox"
+	}
+	return "Mihomo"
+}
+
+// ---------- диспетчеры (общий код вкладки зовёт их, не зная ядра) ----------
+
+func mhService(action string) error {
+	if sbActive() {
+		return sbService(action)
+	}
+	return mihomoService(action)
+}
+
+func mhRunning() bool {
+	if sbActive() {
+		return pidOf("rn-singbox") != ""
+	}
+	return mihomoRunning()
+}
+
+func mhVersion() string {
+	if sbActive() {
+		return sbVersion()
+	}
+	return mihomoVersion()
+}
+
+func mhWriteFiles(st mhState) error {
+	if st.Core == "singbox" {
+		return sbWriteFiles(st)
+	}
+	return mihomoWriteFiles(st)
+}
+
+func mhApply() error {
+	if sbActive() {
+		return sbApply()
+	}
+	return mihomoApply()
+}
+
+// ---------- процесс ----------
+
+const sbSvcScript = `#!/bin/sh
+# SingBox (awgm-box) для RedNetLine Panel: туннели и подписки. Цикл с перезапуском; конфиг — панель.
+BIN=/opt/sbin/rn-singbox; DIR=/opt/etc/rnkeenpanel/mihomo; LOG=/opt/var/log/rn-singbox.log; PIDF=/var/run/rn-singbox-loop.pid
+export GOMEMLIMIT=128MiB GOGC=75
+loop() {
+  while :; do
+    $BIN run -c $DIR/singbox.json -D $DIR >>$LOG 2>&1
+    logger -t rn-singbox "exited rc=$?, restart in 10 s"
+    tail -n 2000 $LOG > $LOG.tmp 2>/dev/null && mv $LOG.tmp $LOG
+    sleep 10
+  done
+}
+case "$1" in
+  start)   [ -f $PIDF ] && kill -0 $(cat $PIDF) 2>/dev/null && exit 0
+           [ -x $BIN ] && [ -f $DIR/singbox.json ] || { echo "no binary or config"; exit 0; }
+           ( loop ) </dev/null >/dev/null 2>&1 & echo $! > $PIDF ;;
+  stop)    [ -f $PIDF ] && kill $(cat $PIDF) 2>/dev/null; rm -f $PIDF; killall rn-singbox 2>/dev/null ;;
+  restart) $0 stop; sleep 2; $0 start ;;
+  reload)  killall -HUP rn-singbox 2>/dev/null ;;
+  status)  pidof rn-singbox >/dev/null && echo alive || echo dead ;;
+esac
+`
+
+func sbService(action string) error {
+	if err := os.WriteFile(sbSvc, []byte(sbSvcScript), 0755); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, sbSvc, action)
+	cmd.WaitDelay = 2 * time.Second
+	return cmd.Run()
+}
+
+var sbVerRe = regexp.MustCompile(`version\s+(\S+)`)
+
+func sbVersion() string {
+	out := coreVersionRe(sbBin, regexp.MustCompile(`\d+\.\d+\.\d+\S*`), "version")
+	return out
+}
+
+// ---------- члены туннеля: outbound'ы sing-box ----------
+
+type sbMember struct {
+	Tag      string
+	Label    string
+	Outbound map[string]any
+}
+
+// sbParseBody — тело подписки или список ссылок → outbound'ы (форматы как в AWGM: Clash YAML, sing-box JSON,
+// Xray JSON, base64/обычный список ссылок).
+func sbParseBody(body []byte) ([]vlink.ParsedOutbound, string) {
+	body = bytes.TrimSpace(body)
+	var res vlink.BatchResult
+	switch {
+	case vlink.IsClashYAML(body):
+		res = vlink.ParseClashBody(body)
+	case vlink.IsSingboxJSON(body):
+		res = vlink.ParseSingboxBody(body)
+	case vlink.IsXrayJSON(body):
+		res = vlink.ParseXrayBody(body)
+	default:
+		text := body
+		if dec, ok := vlink.DoubleDecode(body); ok && bytes.Contains(dec, []byte("://")) {
+			text = dec
+		}
+		var lines []string
+		for _, l := range strings.Split(string(text), "\n") {
+			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+				lines = append(lines, l)
+			}
+		}
+		res = vlink.ParseBatch(lines)
+	}
+	note := ""
+	if n := len(res.Errors) + res.SkippedVmess + res.SkippedUnsupp; n > 0 {
+		note = fmt.Sprintf("пропущено записей: %d", n)
+	}
+	return res.Outbounds, note
+}
+
+// sbItemMembers — серверы туннеля (без групп-сводок).
+func sbItemMembers(it *MhItem) ([]vlink.ParsedOutbound, string, error) {
+	switch it.Kind {
+	case "single", "inline":
+		out, note := sbParseBody([]byte(strings.Join(it.Links, "\n")))
+		return out, note, nil
+	case "url", "file":
+		b, err := os.ReadFile(mhDir() + "/providers/" + it.ID + ".txt")
+		if err != nil {
+			return nil, "", errors.New("подписка ещё не загружена — «Обновить»")
+		}
+		out, note := sbParseBody(b)
+		return out, note, nil
+	}
+	return nil, "", nil
+}
+
+func sbFilter(list []vlink.ParsedOutbound, inc, exc string) []vlink.ParsedOutbound {
+	var ri, re *regexp.Regexp
+	if inc != "" {
+		ri, _ = regexp.Compile(inc)
+	}
+	if exc != "" {
+		re, _ = regexp.Compile(exc)
+	}
+	var out []vlink.ParsedOutbound
+	for _, p := range list {
+		name := firstNonEmpty(p.Label, p.Tag)
+		if ri != nil && !ri.MatchString(name) {
+			continue
+		}
+		if re != nil && re.MatchString(name) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// sbConfig — singbox.json для всех туннелей. Теги серверов — их названия (как в Mihomo), повторы с « #2».
+func sbConfig(st mhState) ([]byte, map[string]string, error) {
+	notes := map[string]string{}
+	used := map[string]bool{"direct": true}
+	var outbounds, inbounds, rules []any
+	memberTags := map[string][]string{} // id → теги серверов
+	uniq := func(name string) string {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			name = "server"
+		}
+		t := name
+		for n := 2; used[t]; n++ {
+			t = fmt.Sprintf("%s #%d", name, n)
+		}
+		used[t] = true
+		return t
+	}
+	addMembers := func(it *MhItem, list []vlink.ParsedOutbound) []string {
+		var tags []string
+		for _, p := range list {
+			var o map[string]any
+			if json.Unmarshal(p.Outbound, &o) != nil {
+				continue
+			}
+			tag := uniq(firstNonEmpty(p.Label, p.Tag))
+			o["tag"] = tag
+			if it.Iface != "" {
+				o["bind_interface"] = it.Iface
+			}
+			outbounds = append(outbounds, o)
+			tags = append(tags, tag)
+		}
+		return tags
+	}
+	byID := map[string]*MhItem{}
+	for _, it := range st.Items {
+		byID[it.ID] = it
+	}
+	// сначала серверы обычных туннелей и подписок
+	for _, it := range st.Items {
+		if it.Disabled || it.Kind == "agg" {
+			continue
+		}
+		list, note, err := sbItemMembers(it)
+		if err != nil {
+			notes[it.ID] = err.Error()
+		} else if note != "" {
+			notes[it.ID] = note
+		}
+		memberTags[it.ID] = addMembers(it, sbFilter(list, it.Filter, it.Exclude))
+	}
+	var allTags []string
+	for _, it := range st.Items {
+		allTags = append(allTags, memberTags[it.ID]...)
+	}
+	// сводные группы — по тегам своих подписок, с собственным фильтром
+	for _, it := range st.Items {
+		if it.Disabled || it.Kind != "agg" {
+			continue
+		}
+		var tags []string
+		var ri, re *regexp.Regexp
+		if it.Filter != "" {
+			ri, _ = regexp.Compile(it.Filter)
+		}
+		if it.Exclude != "" {
+			re, _ = regexp.Compile(it.Exclude)
+		}
+		for _, u := range it.Uses {
+			for _, t := range memberTags[u] {
+				if (ri == nil || ri.MatchString(t)) && (re == nil || !re.MatchString(t)) {
+					tags = append(tags, t)
+				}
+			}
+		}
+		memberTags[it.ID] = tags
+	}
+	for _, it := range st.Items {
+		if it.Disabled {
+			continue
+		}
+		inbounds = append(inbounds, map[string]any{"type": "mixed", "tag": it.inbound(), "listen": "127.0.0.1", "listen_port": it.Port})
+		tags := memberTags[it.ID]
+		if len(tags) == 0 {
+			rules = append(rules, map[string]any{"inbound": it.inbound(), "action": "reject"})
+			continue
+		}
+		var g map[string]any
+		if it.Mode == "select" {
+			g = map[string]any{"type": "selector", "tag": it.group(), "outbounds": tags, "default": tags[0], "interrupt_exist_connections": false}
+		} else {
+			// у sing-box нет отдельного fallback — оба автоматических режима через urltest
+			g = map[string]any{"type": "urltest", "tag": it.group(), "outbounds": tags, "url": firstNonEmpty(it.TestURL, mhTestURL),
+				"interval": fmt.Sprintf("%ds", max(it.IntervalSec, 60)), "tolerance": max(it.ToleranceMs, 50)}
+		}
+		outbounds = append(outbounds, g)
+		rules = append(rules, map[string]any{"inbound": it.inbound(), "outbound": it.group()})
+	}
+	if len(allTags) > 0 {
+		outbounds = append(outbounds, map[string]any{"type": "selector", "tag": mhSpeedGroup, "outbounds": allTags, "default": allTags[0]})
+		inbounds = append(inbounds, map[string]any{"type": "mixed", "tag": "in-speed", "listen": "127.0.0.1", "listen_port": mhSpeedPort})
+		rules = append(rules, map[string]any{"inbound": "in-speed", "outbound": mhSpeedGroup})
+	}
+	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "direct"})
+	cfg := map[string]any{
+		"log": map[string]any{"level": "warn", "timestamp": true},
+		"dns": map[string]any{"servers": []any{map[string]any{"type": "local", "tag": "local"}}},
+		"experimental": map[string]any{
+			"clash_api":  map[string]any{"external_controller": mhAPIAddr, "secret": st.Secret},
+			"cache_file": map[string]any{"enabled": true, "path": mhDir() + "/singbox-cache.db"},
+		},
+		"inbounds":  inbounds,
+		"outbounds": outbounds,
+		"route":     map[string]any{"rules": rules, "final": "direct", "default_domain_resolver": "local"},
+	}
+	b, err := json.MarshalIndent(cfg, "", " ")
+	return b, notes, err
+}
+
+var (
+	sbNotes   = map[string]string{}
+	sbFetched = map[string]string{}
+)
+
+func sbWriteFiles(st mhState) error {
+	pd := mhDir() + "/providers"
+	if err := os.MkdirAll(pd, 0700); err != nil {
+		return err
+	}
+	b, notes, err := sbConfig(st)
+	if err != nil {
+		return err
+	}
+	sbNotes = notes
+	return writeSecret(mhDir()+"/singbox.json", b)
+}
+
+func sbCheck() error {
+	if _, err := os.Stat(sbBin); err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, sbBin, "check", "-c", mhDir()+"/singbox.json", "-D", mhDir()).CombinedOutput()
+	if err != nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		return errors.New("SingBox не принял конфиг: " + lines[len(lines)-1])
+	}
+	return nil
+}
+
+func sbApply() error {
+	if err := sbWriteFiles(mhSt); err != nil {
+		return err
+	}
+	if err := sbCheck(); err != nil {
+		return err
+	}
+	if _, err := os.Stat(sbBin); err != nil {
+		return nil
+	}
+	if pidOf("rn-singbox") != "" {
+		// SIGHUP — sing-box перечитывает конфиг без перезапуска процесса
+		if pid, _ := strconv.Atoi(pidOf("rn-singbox")); pid > 0 {
+			if syscall.Kill(pid, syscall.SIGHUP) == nil {
+				return nil
+			}
+		}
+		return sbService("restart")
+	}
+	if len(mhSt.Items) == 0 {
+		return nil
+	}
+	return sbService("start")
+}
+
+// sbFetch — загрузить подписку по URL (заголовки как у туннеля) в providers/<id>.txt.
+func sbFetch(it *MhItem) (int, error) {
+	if it.Kind == "file" {
+		if err := mhCopyFile(it); err != nil {
+			return 0, err
+		}
+	} else {
+		if err := mhPublicURL(it.URL); err != nil {
+			return 0, err
+		}
+		req, err := http.NewRequest("GET", it.URL, nil)
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("User-Agent", firstNonEmpty(it.UserAgent, "sing-box/1.12"))
+		for k, v := range it.Headers {
+			req.Header.Set(k, v)
+		}
+		c := &http.Client{Timeout: 25 * time.Second, Transport: transport4}
+		r, err := c.Do(req)
+		if err != nil {
+			return 0, fmt.Errorf("подписка недоступна: %s", shortErr(err))
+		}
+		defer r.Body.Close()
+		if r.StatusCode >= 400 {
+			return 0, fmt.Errorf("подписка ответила HTTP %d", r.StatusCode)
+		}
+		b, err := io.ReadAll(io.LimitReader(r.Body, 5<<20))
+		if err != nil {
+			return 0, err
+		}
+		list, _ := sbParseBody(b)
+		if len(list) == 0 {
+			return 0, errors.New("в ответе подписки нет серверов — проверьте адрес и заголовки (User-Agent)")
+		}
+		if err := writeSecret(mhDir()+"/providers/"+it.ID+".txt", b); err != nil {
+			return 0, err
+		}
+		it.Fetched = time.Now().Format("02.01.2006 15:04")
+	}
+	b, _ := os.ReadFile(mhDir() + "/providers/" + it.ID + ".txt")
+	list, _ := sbParseBody(b)
+	return len(list), nil
+}
+
+// sbRefreshLoop — подписки по расписанию (у Mihomo это делает он сам).
+func sbRefreshLoop() {
+	for {
+		time.Sleep(10 * time.Minute)
+		mhMu.Lock()
+		mhLoad()
+		if !sbActive() {
+			mhMu.Unlock()
+			continue
+		}
+		changed := false
+		for _, it := range mhSt.Items {
+			if it.Kind != "url" || it.Disabled || it.RefreshHours <= 0 {
+				continue
+			}
+			last, _ := time.ParseInLocation("02.01.2006 15:04", it.Fetched, time.Local)
+			if time.Since(last) < time.Duration(it.RefreshHours)*time.Hour {
+				continue
+			}
+			if n, err := sbFetch(it); err != nil {
+				log.Printf("singbox: обновление %s: %v", it.ID, err)
+			} else {
+				log.Printf("singbox: подписка %s обновлена, серверов %d", it.ID, n)
+				changed = true
+			}
+		}
+		if changed {
+			mhSave()
+			if err := sbApply(); err != nil {
+				log.Printf("singbox: применение после обновления: %v", err)
+			}
+		}
+		mhMu.Unlock()
+	}
+}
+
+// ---------- установка ----------
+
+func sbAssetName(goarch, tag string) string {
+	switch goarch {
+	case "arm64":
+		return "awgm-box-" + tag + "-aarch64-3.10"
+	case "mipsle":
+		return "awgm-box-" + tag + "-mipsel-3.4"
+	case "mips":
+		return "awgm-box-" + tag + "-mips-3.4"
+	}
+	return ""
+}
+
+func sbRelease(ver string) (*release, *asset, error) {
+	var rel *release
+	if ver == "" {
+		if _, pin := showOnlyVersions(sbRepo); pin != "" {
+			ver = pin
+		}
+	}
+	if ver != "" {
+		if rel = mirrorReleaseTag(sbRepo, ver, sbAssetName(runtime.GOARCH, ver)); rel == nil {
+			r, err := ghReleaseByTag(sbRepo, ver)
+			if err != nil {
+				return nil, nil, err
+			}
+			rel = r
+		}
+	} else {
+		r, err := latestRelease(sbRepo)
+		if err != nil {
+			return nil, nil, err
+		}
+		rel = r
+	}
+	name := sbAssetName(runtime.GOARCH, rel.Tag)
+	if name == "" {
+		return nil, nil, errors.New("для этой архитектуры роутера SingBox (awgm-box) не собирается")
+	}
+	a := rel.find(name)
+	if a == nil {
+		return nil, nil, fmt.Errorf("в релизе %s нет %s", rel.Tag, name)
+	}
+	return rel, a, nil
+}
+
+func sbInstall(ver string) (string, error) {
+	rel, a, err := sbRelease(ver)
+	if err != nil {
+		return "", err
+	}
+	if free := optFreeMB(); free > 0 && free < 120 {
+		return "", fmt.Errorf("на /opt свободно %d МБ, а SingBox занимает 55–75 МБ", free)
+	}
+	sum, err := rel.sum(a)
+	if err != nil {
+		return "", err
+	}
+	tmp := sbBin + ".new"
+	defer os.Remove(tmp)
+	if err := fetchAndCheckBin(rel, a, sum, tmp); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	out, _ := exec.CommandContext(ctx, tmp, "version").CombinedOutput()
+	cancel()
+	nv := regexp.MustCompile(`\d+\.\d+\.\d+\S*`).FindString(string(out))
+	if nv == "" {
+		return "", errors.New("скачанный SingBox не запускается на этом роутере")
+	}
+	was := pidOf("rn-singbox") != ""
+	if was {
+		sbService("stop")
+	}
+	if err := os.Rename(tmp, sbBin); err != nil {
+		return "", err
+	}
+	msg := "SingBox (awgm-box " + rel.Tag + ", sing-box " + nv + ") установлен (" + rel.Source + ")."
+	if was {
+		sbService("start")
+	}
+	return msg, nil
+}
+
+func fetchAndCheckBin(rel *release, a *asset, sum, tmp string) error {
+	err := download(a, sum, func(r io.Reader) error {
+		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0755)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = io.Copy(f, io.LimitReader(r, 120<<20))
+		return err
+	})
+	setPhase("", 0)
+	return err
+}
+
+func optFreeMB() int64 {
+	var fs syscall.Statfs_t
+	if syscall.Statfs("/opt", &fs) != nil {
+		return 0
+	}
+	return int64(fs.Bavail) * int64(fs.Bsize) >> 20
+}
+
+// mhSwitchCore — сменить ядро вкладки: остановить текущее, собрать конфиг для нового и запустить его.
+// Proxy-соединения Keenetic и порты остаются прежними — политики не меняются.
+func mhSwitchCore(core string) (string, error) {
+	if core != "singbox" && core != "mihomo" {
+		return "", errors.New("неизвестное ядро")
+	}
+	bin := mhBin
+	if core == "singbox" {
+		bin = sbBin
+	}
+	if _, err := os.Stat(bin); err != nil {
+		return "", errors.New("сначала установите это ядро")
+	}
+	mhMu.Lock()
+	defer mhMu.Unlock()
+	mhLoad()
+	if mhSt.Core == core || (core == "mihomo" && mhSt.Core == "") {
+		return "Это ядро уже выбрано.", nil
+	}
+	mhService("stop")
+	old := mhSt.Core
+	mhSt.Core = core
+	if core == "singbox" {
+		for _, it := range mhSt.Items {
+			if (it.Kind == "url" || it.Kind == "file") && !it.Disabled {
+				if _, err := os.Stat(mhDir() + "/providers/" + it.ID + ".txt"); err != nil || it.Kind == "url" {
+					if _, err := sbFetch(it); err != nil {
+						log.Printf("singbox: %s: %v", it.ID, err)
+					}
+				}
+			}
+		}
+	}
+	if err := mhApply(); err != nil {
+		mhSt.Core = old
+		mhApply()
+		return "", err
+	}
+	if len(mhSt.Items) > 0 && !mhRunning() {
+		mhService("start")
+	}
+	mhSave()
+	return "Ядро переключено на " + coreTitle() + ". Туннели, порты и Proxy-соединения Keenetic остались прежними.", nil
+}
+
+// sbGroupDelay — задержка всех серверов группы (у sing-box нет /group/…/delay в старых сборках — по одному).
+func sbGroupDelay(group, testURL string) (map[string]int, error) {
+	b, err := mhAPI("GET", "/proxies/"+urlPath(group), nil)
+	if err != nil {
+		return nil, err
+	}
+	var g mhProxyInfo
+	json.Unmarshal(b, &g)
+	res := map[string]int{}
+	type r struct {
+		n string
+		d int
+	}
+	ch := make(chan r, len(g.All))
+	sem := make(chan struct{}, 4)
+	for _, n := range g.All {
+		go func(n string) {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			b, err := mhAPI("GET", "/proxies/"+urlPath(n)+"/delay?timeout=5000&url="+urlQuery(testURL), nil)
+			d := 0
+			if err == nil {
+				var x struct{ Delay int }
+				json.Unmarshal(b, &x)
+				d = x.Delay
+			}
+			ch <- r{n, d}
+		}(n)
+	}
+	for range g.All {
+		x := <-ch
+		if x.d > 0 {
+			res[x.n] = x.d
+		}
+	}
+	return res, nil
+}
+
+func sortedKeys(m map[string]int) []string {
+	var k []string
+	for x := range m {
+		k = append(k, x)
+	}
+	sort.Strings(k)
+	return k
+}
+
+func urlPath(s string) string  { return url.PathEscape(s) }
+func urlQuery(s string) string { return url.QueryEscape(s) }

@@ -60,15 +60,18 @@ type ClientUpdates struct {
 	FreeTurn string `json:"freeturn,omitempty"`
 	QWDTT    string `json:"qwdtt,omitempty"`
 	// XKeen и ядро xray — только показ (обновляет их сторона xkeen, не панель)
-	XKeen          string   `json:"xkeen,omitempty"`
-	XKeenPinned    string   `json:"xkeenPinned,omitempty"`
-	Xray           string   `json:"xray,omitempty"`
-	XrayPinned     string   `json:"xrayPinned,omitempty"`
-	XrayVersions   []string `json:"xrayVersions,omitempty"`
-	Mihomo         string   `json:"mihomo,omitempty"`
-	MihomoVersions []string `json:"mihomoVersions,omitempty"`
-	MihomoPinned   string   `json:"mihomoPinned,omitempty"`
-	Error          string   `json:"error,omitempty"`
+	XKeen           string   `json:"xkeen,omitempty"`
+	XKeenPinned     string   `json:"xkeenPinned,omitempty"`
+	Xray            string   `json:"xray,omitempty"`
+	XrayPinned      string   `json:"xrayPinned,omitempty"`
+	XrayVersions    []string `json:"xrayVersions,omitempty"`
+	Mihomo          string   `json:"mihomo,omitempty"`
+	MihomoVersions  []string `json:"mihomoVersions,omitempty"`
+	Singbox         string   `json:"singbox,omitempty"`
+	SingboxPinned   string   `json:"singboxPinned,omitempty"`
+	SingboxVersions []string `json:"singboxVersions,omitempty"`
+	MihomoPinned    string   `json:"mihomoPinned,omitempty"`
+	Error           string   `json:"error,omitempty"`
 }
 
 var (
@@ -108,6 +111,10 @@ func checkClientUpdates() ClientUpdates {
 	u.Xray, u.XrayPinned = showOnlyVersions("XTLS/Xray-core")
 	u.XrayVersions = mirrorVersions(xrayRepo)
 	u.Mihomo, u.MihomoPinned = showOnlyVersions(mhRepo)
+	u.Singbox, u.SingboxPinned = showOnlyVersions(sbRepo)
+	if u.SingboxVersions = mirrorVersions(sbRepo); len(u.SingboxVersions) == 0 {
+		u.SingboxVersions = ghStableTagsAny(sbRepo, 6)
+	}
 	if u.MihomoVersions = mirrorVersions(mhRepo); len(u.MihomoVersions) == 0 {
 		u.MihomoVersions = ghStableTags(mhRepo, 10)
 	}

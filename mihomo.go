@@ -83,6 +83,7 @@ type MhItem struct {
 }
 
 type mhState struct {
+	Core   string    `json:"core,omitempty"` // "" | "mihomo" | "singbox"
 	Secret string    `json:"secret"`
 	Items  []*MhItem `json:"items"`
 }
@@ -211,7 +212,7 @@ func mhConfig(st mhState) ([]byte, error) {
 }
 
 // mhWriteFiles — файлы провайдеров со ссылками и config.yaml.
-func mhWriteFiles(st mhState) error {
+func mihomoWriteFiles(st mhState) error {
 	pd := mhDir() + "/providers"
 	if err := os.MkdirAll(pd, 0700); err != nil {
 		return err
@@ -516,7 +517,7 @@ case "$1" in
 esac
 `
 
-func mhService(action string) error {
+func mihomoService(action string) error {
 	if err := os.WriteFile(mhSvc, []byte(mhSvcScript), 0755); err != nil {
 		return err
 	}
@@ -527,11 +528,11 @@ func mhService(action string) error {
 	return cmd.Run()
 }
 
-func mhRunning() bool { return pidOf("rn-mihomo") != "" }
+func mihomoRunning() bool { return pidOf("rn-mihomo") != "" }
 
 var mhVerRe = regexp.MustCompile(`v\d+\.\d+\.\d+`)
 
-func mhVersion() string { return coreVersionRe(mhBin, mhVerRe, "-v") }
+func mihomoVersion() string { return coreVersionRe(mhBin, mhVerRe, "-v") }
 
 // coreVersionRe — версия бинарника по выводу (кэш по mtime, как coreVersion).
 func coreVersionRe(bin string, re *regexp.Regexp, args ...string) string {
@@ -571,8 +572,8 @@ func mhTestConfig() error {
 }
 
 // mhApply — записать конфиг и применить: перечитать в работающем mihomo или запустить его.
-func mhApply() error {
-	if err := mhWriteFiles(mhSt); err != nil {
+func mihomoApply() error {
+	if err := mihomoWriteFiles(mhSt); err != nil {
 		return err
 	}
 	if err := mhTestConfig(); err != nil {
@@ -581,17 +582,17 @@ func mhApply() error {
 	if _, err := os.Stat(mhBin); err != nil {
 		return nil
 	}
-	if mhRunning() {
+	if mihomoRunning() {
 		b, _ := json.Marshal(map[string]string{"path": mhDir() + "/config.yaml"})
 		if _, err := mhAPI("PUT", "/configs?force=true", b); err == nil {
 			return nil
 		}
-		return mhService("restart")
+		return mihomoService("restart")
 	}
 	if len(mhSt.Items) == 0 {
 		return nil
 	}
-	return mhService("start")
+	return mihomoService("start")
 }
 
 // ---------- Clash API ----------
@@ -653,6 +654,7 @@ type mhConn struct {
 	Download int64 `json:"download"`
 	Metadata struct {
 		InboundName string `json:"inboundName"`
+		Type        string `json:"type"` // sing-box: «mixed/in-…»
 	} `json:"metadata"`
 }
 
@@ -710,7 +712,7 @@ func mhInstall(ver string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cur := mhVersion()
+	cur := mihomoVersion()
 	if cur != "" && strings.TrimPrefix(cur, "v") == strings.TrimPrefix(rel.Tag, "v") {
 		return "Mihomo " + cur + " уже установлен.", nil
 	}
@@ -758,9 +760,9 @@ func mhInstall(ver string) (string, error) {
 			return "", fmt.Errorf("Mihomo %s не принял ваш конфиг — оставлена текущая версия: %s", nv, lines[len(lines)-1])
 		}
 	}
-	was := mhRunning()
+	was := mihomoRunning()
 	if was {
-		mhService("stop")
+		mihomoService("stop")
 	}
 	if err := os.Rename(tmp, mhBin); err != nil {
 		return "", err
@@ -775,29 +777,44 @@ func mhInstall(ver string) (string, error) {
 	}
 	msg := "Mihomo " + nv + " установлен (" + rel.Source + ")."
 	if was || n > 0 {
-		if err := mhService("restart"); err != nil {
+		if err := mihomoService("restart"); err != nil {
 			return msg + " Запустить не удалось: " + err.Error(), nil
 		}
 		msg += " Запущен."
 	} else {
-		mhService("status") // записать init-скрипт; запуск — при первом туннеле
+		mihomoService("status") // записать init-скрипт; запуск — при первом туннеле
 		msg += " Добавьте туннель или подписку."
 	}
 	return msg, nil
 }
 
-func mhUninstall() (string, error) {
-	mhService("stop")
+func mhUninstall(core string) (string, error) {
 	mhMu.Lock()
 	mhLoad()
-	for _, it := range mhSt.Items {
-		mhDropProxy(it)
-	}
-	mhSave()
+	active := firstNonEmpty(mhSt.Core, "mihomo")
 	mhMu.Unlock()
-	os.Remove(mhBin)
-	os.Remove(mhSvc)
-	return "Mihomo удалён, его Proxy-соединения Keenetic убраны. Туннели и подписки сохранены — вернутся при повторной установке.", nil
+	if core == "" {
+		core = active
+	}
+	bin, svc, title := mhBin, mhSvc, "Mihomo"
+	if core == "singbox" {
+		bin, svc, title = sbBin, sbSvc, "SingBox"
+	}
+	if core == active {
+		mhService("stop")
+		mhMu.Lock()
+		for _, it := range mhSt.Items {
+			mhDropProxy(it)
+		}
+		mhSave()
+		mhMu.Unlock()
+	}
+	os.Remove(bin)
+	os.Remove(svc)
+	if core == active {
+		return title + " удалён, его Proxy-соединения Keenetic убраны. Туннели и подписки сохранены — вернутся при повторной установке.", nil
+	}
+	return title + " удалён (он не был выбранным ядром — туннели не затронуты).", nil
 }
 
 // ---------- туннели ----------
@@ -989,6 +1006,12 @@ func mhAdd(in mhInput) (string, error) {
 			return "", err
 		}
 		it.Port = p
+		if sbActive() && (it.Kind == "url" || it.Kind == "file") {
+			if _, err := sbFetch(it); err != nil {
+				mhSt.Items = mhSt.Items[:before]
+				return "", err
+			}
+		}
 		mhSt.Items = append(mhSt.Items, it)
 		added = append(added, it)
 	}
@@ -1007,8 +1030,8 @@ func mhAdd(in mhInput) (string, error) {
 	}
 	mhSave()
 	msg := "Добавлено: " + strings.Join(msgs, "; ") + "."
-	if _, err := os.Stat(mhBin); err != nil {
-		msg += " Mihomo ещё не установлен — туннели заработают после установки."
+	if _, err := os.Stat(coreBin()); err != nil {
+		msg += " " + coreTitle() + " ещё не установлен — туннели заработают после установки."
 	} else {
 		msg += " Добавьте соединение в нужную политику: «Приоритеты подключений»."
 	}
@@ -1037,6 +1060,12 @@ func mhEdit(in mhInput) (string, error) {
 	if err := mhFill(it, in, false); err != nil {
 		*it = old
 		return "", err
+	}
+	if sbActive() && it.Kind == "url" && (it.URL != old.URL || len(it.Headers) != len(old.Headers) || it.UserAgent != old.UserAgent) {
+		if _, err := sbFetch(it); err != nil {
+			*it = old
+			return "", err
+		}
 	}
 	if err := mhApply(); err != nil {
 		*it = old
@@ -1124,6 +1153,21 @@ func mhRefresh(id string) (string, error) {
 		mhSave()
 	}
 	prov, kind := it.provider(), it.Kind
+	if sbActive() && (kind == "url" || kind == "file" || kind == "single" || kind == "inline") {
+		defer mhMu.Unlock()
+		n := len(it.Links)
+		if kind == "url" || kind == "file" {
+			var err error
+			if n, err = sbFetch(it); err != nil {
+				return "", err
+			}
+			mhSave()
+		}
+		if err := sbApply(); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Обновлено: серверов %d.", n), nil
+	}
 	mhMu.Unlock()
 	if kind == "agg" {
 		return "Группа обновляется вместе со своими подписками.", nil
@@ -1168,15 +1212,22 @@ func mhTest(id string) (resp, error) {
 			}
 		}
 	}
-	b, err := mhAPI("GET", "/group/"+url.PathEscape(it.group())+"/delay?timeout=5000&url="+url.QueryEscape(firstNonEmpty(it.TestURL, mhTestURL)), nil)
-	if err != nil {
-		if total > 0 && strings.Contains(err.Error(), "504") {
-			return resp{"message": fmt.Sprintf("Ни один из %d серверов не ответил.", total)}, nil
-		}
-		return nil, err
-	}
 	var m map[string]int
-	json.Unmarshal(b, &m) // mihomo возвращает только ответившие серверы
+	if sbActive() {
+		var err error
+		if m, err = sbGroupDelay(it.group(), firstNonEmpty(it.TestURL, mhTestURL)); err != nil {
+			return nil, err
+		}
+	} else {
+		b, err := mhAPI("GET", "/group/"+url.PathEscape(it.group())+"/delay?timeout=5000&url="+url.QueryEscape(firstNonEmpty(it.TestURL, mhTestURL)), nil)
+		if err != nil {
+			if total > 0 && strings.Contains(err.Error(), "504") {
+				return resp{"message": fmt.Sprintf("Ни один из %d серверов не ответил.", total)}, nil
+			}
+			return nil, err
+		}
+		json.Unmarshal(b, &m) // mihomo возвращает только ответившие серверы
+	}
 	ok, best, bestName := 0, 0, ""
 	for n, d := range m {
 		if d > 0 {
@@ -1220,12 +1271,19 @@ func mhStatus() resp {
 	}
 	mhMu.Unlock()
 
-	_, installed := os.Stat(mhBin)
+	_, installed := os.Stat(coreBin())
+	_, mhInst := os.Stat(mhBin)
+	_, sbInst := os.Stat(sbBin)
 	st := resp{"installed": installed == nil, "running": mhRunning(), "version": mhVersion(),
+		"core": firstNonEmpty(mhSt.Core, "mihomo"), "coreTitle": coreTitle(),
+		"cores":   resp{"mihomo": resp{"installed": mhInst == nil, "version": mihomoVersion()}, "singbox": resp{"installed": sbInst == nil, "version": sbVersion()}},
 		"apiPort": mhAPIAddr, "portBase": mhPortBase}
 	cu := cachedClientUpdates()
 	st["latest"], st["pinned"], st["versions"] = cu.Mihomo, cu.MihomoPinned, cu.MihomoVersions
-	if pid := pidOf("rn-mihomo"); pid != "" {
+	if sbActive() {
+		st["latest"], st["pinned"], st["versions"] = cu.Singbox, cu.SingboxPinned, cu.SingboxVersions
+	}
+	if pid := pidOf(map[bool]string{true: "rn-singbox", false: "rn-mihomo"}[sbActive()]); pid != "" {
 		st["rssMB"] = rssMB(pid)
 	}
 	var proxies map[string]mhProxyInfo
@@ -1237,7 +1295,7 @@ func mhStatus() resp {
 			json.Unmarshal(b, &j)
 			proxies = j.Proxies
 		}
-		if b, err := mhAPI("GET", "/providers/proxies", nil); err == nil {
+		if b, err := mhAPI("GET", "/providers/proxies", nil); err == nil && !sbActive() {
 			var j struct{ Providers map[string]mhProviderInfo }
 			json.Unmarshal(b, &j)
 			providers = j.Providers
@@ -1250,8 +1308,14 @@ func mhStatus() resp {
 			json.Unmarshal(b, &j)
 			st["downloadTotal"], st["uploadTotal"] = j.DownloadTotal, j.UploadTotal
 			for _, c := range j.Connections {
-				t := traffic[c.Metadata.InboundName]
-				traffic[c.Metadata.InboundName] = [2]int64{t[0] + c.Download, t[1] + c.Upload}
+				in := c.Metadata.InboundName
+				if in == "" {
+					if _, tag, ok := strings.Cut(c.Metadata.Type, "/"); ok {
+						in = tag
+					}
+				}
+				t := traffic[in]
+				traffic[in] = [2]int64{t[0] + c.Download, t[1] + c.Upload}
 			}
 			st["connections"] = len(j.Connections)
 		}
@@ -1303,6 +1367,14 @@ func mhStatus() resp {
 				r["nowType"], r["delay"] = cur.Type, cur.delay()
 			}
 		}
+		if sbActive() {
+			if t, err := time.ParseInLocation("02.01.2006 15:04", it.Fetched, time.Local); err == nil {
+				r["updatedAt"] = t.Format(time.RFC3339)
+			}
+			if n := sbNotes[it.ID]; n != "" {
+				r["note"] = n
+			}
+		}
 		if p, ok := providers[it.provider()]; ok {
 			r["updatedAt"] = p.UpdatedAt
 			if p.SubInfo != nil && (p.SubInfo.Total > 0 || p.SubInfo.Expire > 0) {
@@ -1323,7 +1395,7 @@ func mhBoot() {
 	mhMu.Lock()
 	defer mhMu.Unlock()
 	mhLoad()
-	if _, err := os.Stat(mhBin); err != nil || len(mhSt.Items) == 0 {
+	if _, err := os.Stat(coreBin()); err != nil || len(mhSt.Items) == 0 {
 		return
 	}
 	mhWriteFiles(mhSt)
@@ -1357,6 +1429,7 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 		Action  string `json:"action"`
 		Name    string `json:"name"`
 		Version string `json:"version"`
+		Core    string `json:"core"`
 		Size    int    `json:"size"`
 	}
 	if err := readJSON(r, &in); err != nil {
@@ -1370,10 +1443,16 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 		switch in.Action {
 		case "install", "update":
 			mu.Lock()
-			msg, err = mhInstall(in.Version)
+			if in.Core == "singbox" || (in.Core == "" && sbActive()) {
+				msg, err = sbInstall(in.Version)
+			} else {
+				msg, err = mhInstall(in.Version)
+			}
 			mu.Unlock()
 		case "uninstall":
-			msg, err = mhUninstall()
+			msg, err = mhUninstall(in.Core)
+		case "core":
+			msg, err = mhSwitchCore(in.Core)
 		case "start", "stop", "restart":
 			mhMu.Lock()
 			mhLoad()
@@ -1384,7 +1463,7 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 			if err == nil {
 				err = mhService(in.Action)
 			}
-			msg = map[string]string{"start": "Mihomo запущен.", "stop": "Mihomo остановлен.", "restart": "Mihomo перезапущен."}[in.Action]
+			msg = coreTitle() + map[string]string{"start": " запущен.", "stop": " остановлен.", "restart": " перезапущен."}[in.Action]
 		default:
 			err = errors.New("неизвестное действие")
 		}
