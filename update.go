@@ -300,7 +300,18 @@ func download(a *asset, want string, handle func(io.Reader) error) error {
 	}
 	setPhase("download", total)
 	h := sha256.New()
-	if err := handle(io.TeeReader(io.LimitReader(progReader{resp.Body}, 64<<20), h)); err != nil {
+	// предел — по размеру файла из релиза (+1 МБ); раньше было жёстко 64 МБ, и SingBox для mipsel (74 МБ) обрезался
+	lim := int64(64 << 20)
+	if a.Size+1<<20 > lim {
+		lim = a.Size + 1<<20
+	}
+	if total+1<<20 > lim {
+		lim = total + 1<<20
+	}
+	if lim > 160<<20 {
+		lim = 160 << 20
+	}
+	if err := handle(io.TeeReader(io.LimitReader(progReader{resp.Body}, lim), h)); err != nil {
 		return err
 	}
 	setPhase("install", 0)

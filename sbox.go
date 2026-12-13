@@ -16,15 +16,18 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -79,6 +82,13 @@ func mhVersion() string {
 }
 
 func mhWriteFiles(st mhState) error {
+	var ports []int
+	for _, it := range st.Items {
+		if !it.Disabled && it.Port > 0 {
+			ports = append(ports, it.Port)
+		}
+	}
+	sbTunnelPorts.Store(&ports)
 	if st.Core == "singbox" {
 		return sbWriteFiles(st)
 	}
@@ -435,12 +445,14 @@ func sbFetch(it *MhItem) (int, error) {
 		for k, v := range it.Headers {
 			req.Header.Set(k, v)
 		}
-		c := &http.Client{Timeout: 20 * time.Second, Transport: transport4}
-		r, err := c.Do(req)
+		r, via, err := sbGet(req, it.Port)
 		if err != nil {
 			return 0, fmt.Errorf("подписка недоступна: %s", shortErr(err))
 		}
 		defer r.Body.Close()
+		if via != "" {
+			log.Printf("singbox: подписка %s скачана через %s (напрямую недоступна)", it.ID, via)
+		}
 		if r.StatusCode >= 400 {
 			return 0, fmt.Errorf("подписка ответила HTTP %d", r.StatusCode)
 		}
@@ -471,6 +483,15 @@ func sbRefreshLoop() {
 		var due []string
 		if sbActive() {
 			for _, it := range mhSt.Items {
+				if it.Kind == "file" && !it.Disabled {
+					// файл подписки могли обновить снаружи (cron) — перечитать, если он новее нашей копии
+					src, e1 := os.Stat(filepath.Clean(it.Path))
+					cp, e2 := os.Stat(mhDir() + "/providers/" + it.ID + ".txt")
+					if e1 == nil && (e2 != nil || src.ModTime().After(cp.ModTime())) {
+						due = append(due, it.ID)
+					}
+					continue
+				}
 				if it.Kind != "url" || it.Disabled || it.RefreshHours <= 0 {
 					continue
 				}
@@ -819,4 +840,56 @@ func mhReplaceCore(core string) (string, error) {
 		return "", err
 	}
 	return othTitle + " удалён, " + title + " установлен. " + msg, nil
+}
+
+// sbGet — скачать подписку: напрямую, а если не вышло — через локальные SOCKS5: MasterDNS (18000)
+// и входы других туннелей/подписок вкладки (SingBox/Mihomo уже запущен). Возвращает, через что прошло.
+func sbGet(req *http.Request, selfPort int) (*http.Response, string, error) {
+	c := &http.Client{Timeout: 20 * time.Second, Transport: transport4}
+	r, err := c.Do(req)
+	if err == nil {
+		return r, "", nil
+	}
+	firstErr := err
+	var ports []string
+	if portOpen("127.0.0.1:" + socksPrt) {
+		ports = append(ports, socksPrt)
+	}
+	// порты туннелей — из последнего записанного конфига (без mhMu: sbFetch зовут и под ней)
+	if pp := sbTunnelPorts.Load(); pp != nil {
+		for _, p := range *pp {
+			if p != selfPort {
+				ports = append(ports, strconv.Itoa(p))
+			}
+		}
+	}
+	tried := 0
+	for _, p := range ports {
+		if tried >= 3 || !portOpen("127.0.0.1:"+p) {
+			continue
+		}
+		tried++
+		u, _ := url.Parse("socks5h://127.0.0.1:" + p)
+		pc := &http.Client{Timeout: 25 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u), TLSHandshakeTimeout: 20 * time.Second}}
+		r2 := req.Clone(req.Context())
+		if resp, err := pc.Do(r2); err == nil {
+			name := "127.0.0.1:" + p
+			if p == socksPrt {
+				name = "MasterDNS"
+			}
+			return resp, name, nil
+		}
+	}
+	return nil, "", firstErr
+}
+
+var sbTunnelPorts atomic.Pointer[[]int]
+
+func portOpen(addr string) bool {
+	c, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
 }
