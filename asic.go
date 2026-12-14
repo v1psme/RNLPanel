@@ -16,10 +16,9 @@ import (
 	"time"
 )
 
-const (
-	asicAddr = "127.0.0.1:9300"
-	asicSvc  = "/opt/etc/init.d/S96rn-asic"
-)
+const asicSvc = "/opt/etc/init.d/S96rn-asic"
+
+var asicAddr = "127.0.0.1:9300" // var — для тестов
 
 var asicSpec = clientSpec{Key: "asic", Title: "Модуль ASIC", Bin: "/opt/sbin/rn-asic", Proc: "rn-asic"}
 

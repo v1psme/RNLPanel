@@ -286,11 +286,9 @@ func asicRunCommand(c siteCommand) (bool, string) {
 		}
 		err = asicPost("/api/apply", map[string]any{"ip": c.IP, "action": v})
 	case "asic_threshold":
-		var v struct {
-			Threshold  *string `json:"threshold"`
-			AutoReboot *bool   `json:"autoReboot"`
-		}
-		if json.Unmarshal(c.Value, &v) != nil {
+		// присланы только изменённые ключи: нет ключа — не менять; "threshold": null (или 0/"off") — убрать порог
+		var v map[string]json.RawMessage
+		if json.Unmarshal(c.Value, &v) != nil || len(v) == 0 {
 			return false, "invalid_value"
 		}
 		w := s.Watch[c.IP]
@@ -298,26 +296,42 @@ func asicRunCommand(c siteCommand) (bool, string) {
 		if w != nil && !w.Off {
 			minHs, action = w.MinHs, w.Action
 		}
-		if v.Threshold != nil {
-			t := strings.TrimSpace(*v.Threshold)
-			if t == "" || strings.EqualFold(t, "off") {
-				err = asicPost("/api/watch", map[string]any{"ip": c.IP, "minHs": 0, "action": ""})
-				break
+		if raw, ok := v["threshold"]; ok {
+			var t *string
+			if json.Unmarshal(raw, &t) != nil {
+				var n float64 // число без кавычек
+				if json.Unmarshal(raw, &n) != nil {
+					return false, "invalid_value"
+				}
+				ts := strconv.FormatFloat(n, 'f', -1, 64)
+				t = &ts
 			}
-			h, ok := parseHashrate(t, m.Algo)
+			if t == nil || strings.TrimSpace(*t) == "" || strings.EqualFold(strings.TrimSpace(*t), "off") || strings.TrimSpace(*t) == "0" {
+				if err := asicPost("/api/watch", map[string]any{"ip": c.IP, "minHs": 0, "action": ""}); err != nil {
+					return false, asicErrCode(err)
+				}
+				return true, ""
+			}
+			h, ok := parseHashrate(*t, m.Algo)
 			if !ok {
 				return false, "invalid_value"
 			}
 			minHs = h
 		}
-		if v.AutoReboot != nil {
-			action = map[bool]string{true: "reboot", false: "notify"}[*v.AutoReboot]
-			if *v.AutoReboot && !m.Control {
-				return false, "unsupported"
+		if raw, ok := v["autoReboot"]; ok {
+			var ar *bool
+			if json.Unmarshal(raw, &ar) != nil {
+				return false, "invalid_value"
+			}
+			if ar != nil {
+				if *ar && !m.Control {
+					return false, "unsupported"
+				}
+				action = map[bool]string{true: "reboot", false: "notify"}[*ar]
 			}
 		}
 		if minHs <= 0 {
-			return false, "invalid_value"
+			return false, "invalid_value" // автоперезагрузка без порога
 		}
 		err = asicPost("/api/watch", map[string]any{"ip": c.IP, "minHs": minHs, "action": action})
 	default:
