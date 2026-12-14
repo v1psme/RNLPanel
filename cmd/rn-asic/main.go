@@ -117,6 +117,8 @@ var (
 	creds    = map[string]cred{}
 	scanning bool
 	lastScan time.Time
+	lastPoll time.Time
+	polling  bool
 	events   []string
 )
 
@@ -243,6 +245,12 @@ func shortErr(err error) string {
 
 func pollAll() {
 	mu.Lock()
+	if polling {
+		mu.Unlock()
+		return
+	}
+	polling = true
+	defer func() { mu.Lock(); polling, lastPoll = false, time.Now(); mu.Unlock() }()
 	list := make([]Miner, 0, len(st.Miners))
 	for _, m := range st.Miners {
 		list = append(list, *m)
@@ -350,8 +358,15 @@ func applyAction(m Miner, action string) error {
 	if err != nil {
 		return err
 	}
-	time.Sleep(5 * time.Second)
-	n := poll(m)
+	// проверка: Vnish применяет профиль ~1,5 мин, сон стока — после перезапуска майнера; ждём до 2 мин
+	var n Miner
+	for i := 0; i < 24; i++ {
+		time.Sleep(5 * time.Second)
+		n = poll(m)
+		if n.Online && modeMatches(n, action) {
+			break
+		}
+	}
 	mu.Lock()
 	if cur := st.Miners[m.IP]; cur != nil {
 		n.Manual = cur.Manual
@@ -434,6 +449,9 @@ func schedTick(now time.Time) {
 		if err == nil {
 			a.Done = true
 		}
+		if errors.Is(err, errBusy) {
+			a.Tries-- // не попытка: повторим, когда Vnish закончит
+		}
 		saveLocked()
 		mu.Unlock()
 		if err != nil {
@@ -501,7 +519,7 @@ func stateResp() map[string]any {
 		hasCreds[ip] = true
 	}
 	return map[string]any{"version": version, "miners": list, "rules": st.Rules, "holds": holds, "customCreds": hasCreds,
-		"scanning": scanning, "lastScan": lastScan, "events": append([]string(nil), events...), "now": time.Now().Format("2006-01-02 15:04")}
+		"scanning": scanning, "lastScan": lastScan, "lastPoll": lastPoll, "events": append([]string(nil), events...), "now": time.Now().Format("2006-01-02 15:04")}
 }
 
 func ipLess(a, b string) bool {
@@ -544,6 +562,15 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	}
 	switch strings.TrimPrefix(r.URL.Path, "/api/") {
 	case "state":
+		// «в реальном времени»: панель спрашивает каждые 5 с — опрашиваем ASIC, если данные старше 4 с
+		if r.URL.Query().Get("live") == "1" {
+			mu.Lock()
+			stale := !polling && time.Since(lastPoll) > 4*time.Second
+			mu.Unlock()
+			if stale {
+				pollAll()
+			}
+		}
 		jsonOut(w, 200, stateResp())
 	case "scan":
 		go doScan()

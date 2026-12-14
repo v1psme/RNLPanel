@@ -190,3 +190,22 @@ func TestNearestPreset(t *testing.T) {
 		t.Fatal("bad th must fail")
 	}
 }
+
+func TestSetupBusy(t *testing.T) {
+	msk := time.FixedZone("MSK", 3*3600)
+	now := time.Date(2026, 12, 14, 23, 44, 30, 0, msk)
+	busy := "[2026/12/11 14:47:03] INFO: Start mining\n[2026/12/14 23:44:02] INFO: Switching preset to 3520 watt ~ 193 TH\n"
+	if !setupBusy(busy, now) {
+		t.Fatal("must be busy right after switching")
+	}
+	done := busy + "[2026/12/14 23:45:30] INFO: Performance settings setup completed\n"
+	if setupBusy(done, now) {
+		t.Fatal("completed must not be busy")
+	}
+	if setupBusy(busy, now.Add(20*time.Minute)) {
+		t.Fatal("stale switching must not block forever")
+	}
+	if setupBusy("[2026/12/14 23:40:00] INFO: Auto-tuning\n", now) {
+		t.Fatal("auto-tuning is not busy")
+	}
+}

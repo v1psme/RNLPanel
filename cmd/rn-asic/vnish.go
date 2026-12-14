@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -240,6 +241,9 @@ func vnSetPreset(ip, pass, preset string) error {
 	if oc == nil {
 		return errors.New("Vnish не отдал настройки разгона")
 	}
+	if busy, err := vnSetupBusy(c); err == nil && busy {
+		return errBusy
+	}
 	oc["preset"] = preset
 	var res struct {
 		Restart bool `json:"restart_required"`
@@ -248,10 +252,72 @@ func vnSetPreset(ip, pass, preset string) error {
 	if err := c.do("POST", "/settings", map[string]any{"miner": map[string]any{"overclock": oc}}, true, &res); err != nil {
 		return err
 	}
+	// обычно Vnish применяет профиль сам, без перезапуска («Switching preset to …» → через ~1,5 мин
+	// «Performance settings setup completed»); перезапуск — только если он сам его просит
 	if res.Restart || res.Reboot {
 		return c.do("POST", "/mining/restart", nil, true, nil)
 	}
 	return nil
+}
+
+// errBusy — Vnish ещё применяет прошлый профиль: новая смена сейчас заставила бы его перезапустить майнинг.
+var errBusy = errors.New("Vnish ещё применяет прошлый профиль — смена отложена")
+
+// vnSetupBusy — по журналу статуса: последнее «Switching preset» ещё не завершилось
+// («Performance settings setup completed», «Start mining» или «Mining stopped» после него) и было не раньше 15 мин назад.
+func vnSetupBusy(c *vnishClient) (bool, error) {
+	var raw json.RawMessage
+	if err := c.do("GET", "/logs/status", nil, true, &raw); err != nil {
+		// журнал может прийти не JSON-ом — читаем текстом
+		b, err2 := c.text("/logs/status")
+		if err2 != nil {
+			return false, err
+		}
+		return setupBusy(b, time.Now()), nil
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		s = string(raw)
+	}
+	return setupBusy(s, time.Now()), nil
+}
+
+func (c *vnishClient) text(p string) (string, error) {
+	tok, err := c.unlock(false)
+	if err != nil {
+		return "", err
+	}
+	req, _ := http.NewRequest("GET", c.url(p), nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	r, err := httpc.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer r.Body.Close()
+	if r.StatusCode != 200 {
+		return "", fmt.Errorf("Vnish %s: HTTP %d", p, r.StatusCode)
+	}
+	b, _ := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	return string(b), nil
+}
+
+func setupBusy(log string, now time.Time) bool {
+	lines := strings.Split(log, "\n")
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-400; i-- {
+		l := lines[i]
+		switch {
+		case strings.Contains(l, "Performance settings setup completed"), strings.Contains(l, "Start mining"), strings.Contains(l, "Mining stopped"):
+			return false
+		case strings.Contains(l, "Switching preset"):
+			if len(l) > 21 && l[0] == '[' {
+				if t, err := time.ParseInLocation("2006/01/02 15:04:05", l[1:20], now.Location()); err == nil && now.Sub(t) > 15*time.Minute {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return false
 }
 
 var (
