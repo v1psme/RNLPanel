@@ -79,8 +79,9 @@ func wmApplyPSU(m *Miner, psu map[string]any) {
 	if v := num(p["vin"]); v > 0 {
 		m.InputV = v / 100 // 23300 → 233.00 В
 	}
-	if m.PowerW == 0 {
-		m.PowerW = int(num(p["pin"]))
+	// мощность — с блока питания: в summary «Power» после выключения ещё долго показывает старое значение
+	if pin := num(p["pin"]); pin > 0 {
+		m.PowerW = int(pin)
 	}
 }
 

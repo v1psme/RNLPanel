@@ -64,7 +64,7 @@ func TestWhatsminer(t *testing.T) {
 	m := Miner{FW: "stock", Maker: "MicroBT"}
 	wmApplySummary(&m, sum)
 	wmApplyPSU(&m, psu)
-	if m.HashHs < 80e12 || m.HashHs > 120e12 || m.PowerW != 2753 || m.InputV != 233 || m.Mode != "Low (пониженный)" || m.ModeID != "low" {
+	if m.HashHs < 80e12 || m.HashHs > 120e12 || m.PowerW != 2760 || m.InputV != 233 || m.Mode != "Low (пониженный)" || m.ModeID != "low" {
 		t.Fatalf("%+v", m)
 	}
 }
