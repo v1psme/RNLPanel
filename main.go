@@ -592,6 +592,24 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		handleMihomo(w, r)
 		return
 	}
+	if r.URL.Path == "/api/asic-pins" && r.Method == http.MethodGet {
+		jsonOut(w, 200, resp{"pins": asicPins()})
+		return
+	}
+	if r.URL.Path == "/api/asic-pin" {
+		var in struct{ IP string }
+		if r.Method != http.MethodPost || readJSON(r, &in) != nil {
+			jsonOut(w, 400, resp{"error": "неверный запрос"})
+			return
+		}
+		msg, err := asicPin(in.IP)
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		jsonOut(w, 200, resp{"ok": true, "message": msg})
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/asic/") {
 		handleASIC(w, r)
 		return

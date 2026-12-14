@@ -50,6 +50,7 @@ func asicSpamOK(ip, typ string, now time.Time) bool {
 
 type asicMiner struct {
 	IP      string  `json:"ip"`
+	MAC     string  `json:"mac"`
 	Model   string  `json:"model"`
 	Kind    string  `json:"kind"`
 	Online  bool    `json:"online"`

@@ -23,9 +23,10 @@ const (
 
 // Watch — настройка контроля для ASIC (хранится в state.json).
 type Watch struct {
-	MinHs  float64 `json:"minHs"`         // H/s (если Pct не задан)
-	Pct    float64 `json:"pct,omitempty"` // порог в % от номинала текущего режима / профиля
-	Action string  `json:"action"`        // notify | reboot
+	MinHs  float64 `json:"minHs"`           // H/s (если Pct не задан)
+	Pct    float64 `json:"pct,omitempty"`   // порог в % от номинала текущего режима / профиля
+	TempC  int     `json:"tempC,omitempty"` // тревога перегрева: температура чипов ≥ TempC дольше 2 мин (0 — выкл)
+	Action string  `json:"action"`          // notify | reboot
 	Off    bool    `json:"disabled,omitempty"`
 }
 
@@ -35,6 +36,36 @@ type watchState struct {
 	LastReboot time.Time `json:"lastReboot"`
 }
 
+// tempState — перегрев (отдельно от хешрейта).
+type tempState struct {
+	HotSince time.Time `json:"hotSince"`
+	Alerted  bool      `json:"alerted"`
+}
+
+// tempDecide — "hot" (дольше 2 мин ≥ порога), "cool" (после тревоги остыл на 5 °C), "".
+func tempDecide(limit int, s tempState, m Miner, now time.Time) (tempState, string) {
+	if limit <= 0 || !m.Online || m.TempMax <= 0 {
+		return tempState{Alerted: s.Alerted && m.Online}, ""
+	}
+	switch {
+	case m.TempMax >= limit:
+		if s.HotSince.IsZero() {
+			s.HotSince = now
+		}
+		if !s.Alerted && now.Sub(s.HotSince) >= 2*time.Minute {
+			s.Alerted = true
+			return s, "hot"
+		}
+	case m.TempMax <= limit-5:
+		s.HotSince = time.Time{}
+		if s.Alerted {
+			s.Alerted = false
+			return s, "cool"
+		}
+	}
+	return s, ""
+}
+
 // Alert — уведомление для Telegram. Текст собирает сайт: панель передаёт только эти поля.
 type Alert struct {
 	ID        int64     `json:"id"`
@@ -42,9 +73,11 @@ type Alert struct {
 	Kind      string    `json:"kind"` // asic_hash_low | asic_rebooted | asic_recovered
 	IP        string    `json:"ip"`
 	Model     string    `json:"model"`
-	Hashrate  string    `json:"hashrate"`  // «182 TH/s» или «нет ответа»
-	Threshold string    `json:"threshold"` // «190 TH/s»
-	Action    string    `json:"action"`    // reboot | reboot_failed | none
+	Hashrate  string    `json:"hashrate"`            // «182 TH/s» или «нет ответа»
+	Threshold string    `json:"threshold"`           // «190 TH/s»
+	Action    string    `json:"action"`              // reboot | reboot_failed | none
+	TempC     int       `json:"tempC,omitempty"`     // для asic_temp_*
+	TempLimit int       `json:"tempLimit,omitempty"` // порог перегрева
 }
 
 var (
@@ -106,7 +139,7 @@ func (w Watch) threshold(m Miner) float64 {
 }
 
 func watchDecide(w Watch, s watchState, m Miner, now, changed time.Time) (watchState, string) {
-	if w.Off || (w.MinHs <= 0 && w.Pct <= 0) {
+	if w.Off || (w.MinHs <= 0 && w.Pct <= 0) { // контроля хеша нет (может быть только перегрев)
 		return watchState{LastReboot: s.LastReboot}, ""
 	}
 	thr := w.threshold(m)
@@ -191,6 +224,24 @@ func watchTick(now time.Time) {
 		if act != "" {
 			jobs = append(jobs, job{*m, *w, act})
 		}
+		ts := st.TState[ip]
+		if ts == nil {
+			ts = &tempState{}
+			st.TState[ip] = ts
+		}
+		nt, tact := tempDecide(w.TempC, *ts, *m, now)
+		if nt != *ts {
+			dirty = true
+		}
+		*ts = nt
+		switch tact {
+		case "hot":
+			event("перегрев: %s %s — %d °C (порог %d °C)", m.IP, m.Model, m.TempMax, w.TempC)
+			pushTempAlertLocked("asic_temp_high", *m, w.TempC)
+		case "cool":
+			event("перегрев прошёл: %s — %d °C", m.IP, m.TempMax)
+			pushTempAlertLocked("asic_temp_ok", *m, w.TempC)
+		}
 	}
 	mu.Unlock()
 	for _, j := range jobs {
@@ -246,6 +297,12 @@ func validateWatch(w Watch) error {
 	if w.Off {
 		return nil
 	}
+	if w.TempC != 0 && (w.TempC < 40 || w.TempC > 120) {
+		return errors.New("порог перегрева — от 40 до 120 °C")
+	}
+	if w.MinHs == 0 && w.Pct == 0 && w.TempC > 0 {
+		return nil // только перегрев
+	}
 	if w.Pct != 0 {
 		if !(w.Pct > 0 && w.Pct <= 100) {
 			return errors.New("порог в процентах — от 1 до 100")
@@ -264,4 +321,9 @@ func trim64(s string) string {
 		return string(r[:64])
 	}
 	return s
+}
+
+func pushTempAlertLocked(kind string, m Miner, limit int) {
+	pushAlertLocked(kind, m, fmtHs(m.HashHs), fmtHs(0), "none")
+	alerts[len(alerts)-1].TempC, alerts[len(alerts)-1].TempLimit = m.TempMax, limit
 }

@@ -105,7 +105,8 @@ type SiteConfig struct {
 		MinClientVersion *string `json:"minClientVersion"`
 		MaxClientVersion *string `json:"maxClientVersion"`
 	} `json:"freeturn"`
-	TelegramLinked *bool `json:"telegramLinked"` // к подписке привязан Telegram (уведомления бота)
+	TelegramLinked *bool    `json:"telegramLinked"` // к подписке привязан Telegram (уведомления бота)
+	ASICEvents     []string `json:"asicEvents"`     // какие типы событий ASIC сайт принимает (нет — базовые три)
 	QWDTT          *struct {
 		Enabled    bool    `json:"enabled"`
 		LockedNode *string `json:"lockedNode"`
@@ -134,6 +135,8 @@ type asicEvent struct {
 	Hashrate  string `json:"hashrate"`
 	Threshold string `json:"threshold"`
 	Action    string `json:"action"`
+	TempC     int    `json:"tempC,omitempty"`
+	TempLimit int    `json:"tempLimit,omitempty"`
 }
 
 var (

@@ -6,11 +6,15 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -112,7 +116,7 @@ func handleASIC(w http.ResponseWriter, r *http.Request) {
 	}
 	op := strings.TrimPrefix(r.URL.Path, "/api/asic/")
 	// чтение — GET, остальное только POST (POST панель пропускает лишь с X-Requested-With: mdui)
-	readOnly := map[string]bool{"state": true, "alerts": true, "presets": true, "open": true}
+	readOnly := map[string]bool{"state": true, "alerts": true, "presets": true, "open": true, "history": true}
 	if readOnly[op] != (r.Method == http.MethodGet) {
 		jsonOut(w, 405, resp{"error": "метод не разрешён"})
 		return
@@ -181,6 +185,8 @@ func asicAlertLoop() {
 				Hashrate  string `json:"hashrate"`
 				Threshold string `json:"threshold"`
 				Action    string `json:"action"`
+				TempC     int    `json:"tempC"`
+				TempLimit int    `json:"tempLimit"`
 			} `json:"alerts"`
 		}
 		json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out)
@@ -190,8 +196,8 @@ func asicAlertLoop() {
 				continue
 			}
 			last = a.ID
-			if a.Kind != "asic_hash_low" && a.Kind != "asic_rebooted" && a.Kind != "asic_recovered" {
-				continue
+			if !siteAcceptsASICEvent(a.Kind) {
+				continue // тип, который сайт пока не принимает (перегрев и т.п.) — только в журнале модуля
 			}
 			if !siteKnowsASIC() || getSettings().ASICNotifyOff {
 				continue // сайт ещё не принимает события ASIC / уведомления выключены (в журнале модуля всё есть)
@@ -199,7 +205,7 @@ func asicAlertLoop() {
 			if !asicSpamOK(a.IP, a.Kind, time.Now()) {
 				continue
 			}
-			queueASICEvent(a.Kind, asicEvent{IP: a.IP, Model: cleanModel(a.Model), Hashrate: a.Hashrate, Threshold: a.Threshold, Action: a.Action})
+			queueASICEvent(a.Kind, asicEvent{IP: a.IP, Model: cleanModel(a.Model), Hashrate: a.Hashrate, Threshold: a.Threshold, Action: a.Action, TempC: a.TempC, TempLimit: a.TempLimit})
 		}
 		if len(out.Alerts) > 0 {
 			writeSecret(lastFile, []byte(strconv.FormatInt(last, 10)+"\n"))
@@ -212,4 +218,74 @@ func siteKnowsASIC() bool {
 	devMu.Lock()
 	defer devMu.Unlock()
 	return dev.Token != "" && devState.cfg != nil && devState.cfg.TelegramLinked != nil
+}
+
+// ---------- закрепление IP ASIC в Keenetic (постоянная аренда DHCP) ----------
+
+var asicMacRe = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){5}$`)
+
+// asicPins — MAC → IP постоянных аренд DHCP из конфигурации Keenetic.
+func asicPins() map[string]string {
+	out := map[string]string{}
+	rc, err := ndm("show running-config")
+	if err != nil {
+		return out
+	}
+	for _, l := range strings.Split(rc, "\n") {
+		f := strings.Fields(strings.TrimSpace(l))
+		// ip dhcp host <mac> <ip>
+		if len(f) >= 5 && f[0] == "ip" && f[1] == "dhcp" && f[2] == "host" && asicMacRe.MatchString(strings.ToLower(f[3])) && net.ParseIP(f[4]).To4() != nil {
+			out[strings.ToLower(f[3])] = f[4]
+		}
+	}
+	return out
+}
+
+// asicPin — закрепить за MAC ASIC его текущий IP. MAC берём у модуля (из ARP роутера), не от браузера.
+func asicPin(ip string) (string, error) {
+	var s asicState
+	if err := asicGet("/api/state", &s); err != nil {
+		return "", errors.New("модуль ASIC не отвечает")
+	}
+	mac := ""
+	for _, m := range s.Miners {
+		if m.IP == ip {
+			mac = strings.ToLower(m.MAC)
+		}
+	}
+	p := net.ParseIP(ip).To4()
+	if p == nil || !p.IsPrivate() || !asicMacRe.MatchString(mac) {
+		return "", errors.New("у этого ASIC не известен MAC — нажмите «Найти ASIC» и повторите")
+	}
+	if cur, ok := asicPins()[mac]; ok {
+		if cur == ip {
+			return "IP " + ip + " уже закреплён за этим ASIC.", nil
+		}
+		return "", fmt.Errorf("за этим ASIC в Keenetic уже закреплён другой адрес (%s) — поменяйте его в веб-интерфейсе роутера", cur)
+	}
+	if _, err := ndm("ip dhcp host " + mac + " " + p.String()); err != nil {
+		return "", fmt.Errorf("Keenetic не принял аренду: %v", err)
+	}
+	ndm("system configuration save")
+	log.Printf("asic: IP %s закреплён за %s в Keenetic", p, mac)
+	return "IP " + p.String() + " закреплён за ASIC в Keenetic (постоянная аренда DHCP).", nil
+}
+
+// siteAcceptsASICEvent — сайт объявляет принимаемые типы в конфиге (asicEvents); без списка — базовые три.
+func siteAcceptsASICEvent(kind string) bool {
+	devMu.Lock()
+	var list []string
+	if devState.cfg != nil {
+		list = devState.cfg.ASICEvents
+	}
+	devMu.Unlock()
+	if len(list) == 0 {
+		list = []string{"asic_hash_low", "asic_rebooted", "asic_recovered"}
+	}
+	for _, k := range list {
+		if k == kind {
+			return true
+		}
+	}
+	return false
 }

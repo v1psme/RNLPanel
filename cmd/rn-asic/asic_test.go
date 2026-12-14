@@ -344,3 +344,47 @@ func TestWatchPercent(t *testing.T) {
 		t.Fatal("pct validation")
 	}
 }
+
+func TestHistory(t *testing.T) {
+	t0 := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	histLast = time.Time{}
+	for i := 0; i < 300; i++ { // 25 ч
+		on := i%10 != 0
+		histTick(t0.Add(time.Duration(i)*histStep), []Miner{{IP: "h1", Online: on, HashHs: 200e12, PowerW: 3600}})
+	}
+	if n := len(histGet("h1")); n != 300 {
+		t.Fatal(n)
+	}
+	avg, down, kwh, n := dayStats("h1", t0.Add(299*histStep))
+	if n < 287 || avg < 199e12 || down < 100 || down > 160 || kwh < 70 || kwh > 80 {
+		t.Fatal(avg, down, kwh, n)
+	}
+	histTick(t0.Add(301*histStep), nil)
+	if len(histGet("h1")) != 0 {
+		t.Fatal("removed ASIC history must be dropped")
+	}
+}
+
+func TestTempDecide(t *testing.T) {
+	t0 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	m := Miner{Online: true, TempMax: 88}
+	s, act := tempDecide(85, tempState{}, m, t0)
+	if act != "" || s.HotSince.IsZero() {
+		t.Fatal("start timer")
+	}
+	s, act = tempDecide(85, s, m, t0.Add(3*time.Minute))
+	if act != "hot" {
+		t.Fatal("hot after 2 min")
+	}
+	m.TempMax = 82
+	if s, act = tempDecide(85, s, m, t0.Add(4*time.Minute)); act != "" {
+		t.Fatal("hysteresis: 82 is not cool yet")
+	}
+	m.TempMax = 79
+	if _, act = tempDecide(85, s, m, t0.Add(5*time.Minute)); act != "cool" {
+		t.Fatal("cool")
+	}
+	if validateWatch(Watch{TempC: 85, Action: "notify"}) != nil || validateWatch(Watch{TempC: 20, Action: "notify"}) == nil {
+		t.Fatal("temp validation")
+	}
+}

@@ -116,6 +116,7 @@ type store struct {
 	Apply    map[string]*applied    `json:"applied"`
 	Watch    map[string]*Watch      `json:"watch"`
 	PrevMode map[string]int         `json:"prevMode"` // сток: режим до сна
+	TState   map[string]*tempState  `json:"tstate"`
 	WState   map[string]*watchState `json:"wstate"`
 }
 
@@ -173,6 +174,9 @@ func load() {
 	}
 	if st.PrevMode == nil {
 		st.PrevMode = map[string]int{}
+	}
+	if st.TState == nil {
+		st.TState = map[string]*tempState{}
 	}
 	if st.WState == nil {
 		st.WState = map[string]*watchState{}
@@ -327,6 +331,7 @@ func pollAll() {
 		mergeLocked(m)
 	}
 	mu.Unlock()
+	histTick(time.Now(), res)
 }
 
 // mergeLocked — записать свежие показатели (под mu). NoWrite мог поменять applyAction во время опроса;
@@ -647,11 +652,17 @@ func stateResp() map[string]any {
 	for ip, t := range st.Holds {
 		holds[ip] = t.Format(time.RFC3339)
 	}
+	day := map[string]map[string]any{}
+	for _, m := range list {
+		if avg, down, kwh, n := dayStats(m.IP, time.Now()); n > 0 {
+			day[m.IP] = map[string]any{"avgHs": avg, "downMin": down, "kWh": kwh, "hours": float64(n) * histStep.Hours()}
+		}
+	}
 	hasCreds := map[string]bool{}
 	for ip := range creds {
 		hasCreds[ip] = true
 	}
-	return map[string]any{"version": version, "miners": list, "rules": st.Rules, "holds": holds, "customCreds": hasCreds, "watch": st.Watch,
+	return map[string]any{"version": version, "miners": list, "rules": st.Rules, "holds": holds, "customCreds": hasCreds, "watch": st.Watch, "day": day,
 		"scanning": scanning, "lastScan": lastScan, "lastPoll": lastPoll, "events": append([]string(nil), events...), "now": time.Now().Format("2006-01-02 15:04")}
 }
 
@@ -678,6 +689,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		Rules  []Rule  `json:"rules"`
 		MinHs  float64 `json:"minHs"`
 		Pct    float64 `json:"pct"`
+		TempC  int     `json:"tempC"`
 		Off    bool    `json:"disabled"`
 	}
 	if r.Method == http.MethodPost {
@@ -698,7 +710,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	}
 	op := strings.TrimPrefix(r.URL.Path, "/api/")
 	// чтение — GET, всё, что меняет состояние или трогает ASIC, — только POST (защита от <img src=…>)
-	readOnly := map[string]bool{"state": true, "alerts": true, "presets": true, "open": true}
+	readOnly := map[string]bool{"state": true, "alerts": true, "presets": true, "open": true, "history": true}
 	if readOnly[op] != (r.Method == http.MethodGet) {
 		jsonOut(w, 405, map[string]any{"error": "метод не разрешён"})
 		return
@@ -845,7 +857,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		mu.Lock()
-		if in.MinHs == 0 && in.Pct == 0 && in.Action == "" { // убрать контроль
+		if in.MinHs == 0 && in.Pct == 0 && in.TempC == 0 && in.Action == "" { // убрать контроль
 			delete(st.Watch, m.IP)
 			delete(st.WState, m.IP)
 			saveLocked()
@@ -853,7 +865,10 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 200, map[string]any{"ok": true, "message": "Контроль хеша выключен."})
 			return
 		}
-		wt := Watch{MinHs: in.MinHs, Pct: in.Pct, Action: in.Action, Off: in.Off}
+		if in.Action == "" {
+			in.Action = "notify"
+		}
+		wt := Watch{MinHs: in.MinHs, Pct: in.Pct, TempC: in.TempC, Action: in.Action, Off: in.Off}
 		if wt.Pct > 0 {
 			wt.MinHs = 0
 		}
@@ -879,8 +894,16 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		if wt.Pct > 0 {
 			thr = strconv.FormatFloat(wt.Pct, 'f', -1, 64) + "% от номинала"
 		}
+		if wt.MinHs == 0 && wt.Pct == 0 {
+			thr = "— (только перегрев)"
+		}
+		if wt.TempC > 0 {
+			act += fmt.Sprintf("; перегрев от %d °C — уведомление", wt.TempC)
+		}
 		event("контроль хеша %s: не менее %s, при падении — %s", m.IP, thr, act)
 		jsonOut(w, 200, map[string]any{"ok": true, "message": "Контроль хеша сохранён: не менее " + thr + ", при падении — " + act + "."})
+	case "history":
+		jsonOut(w, 200, map[string]any{"step": int(histStep.Seconds()), "samples": histGet(r.URL.Query().Get("ip"))})
 	case "alerts":
 		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 		mu.Lock()
