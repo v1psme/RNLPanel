@@ -198,6 +198,9 @@ func wmErr(m map[string]any) error {
 		case 45:
 			return errWMNoWrite
 		}
+		if strings.Contains(strings.ToLower(msg), "password") {
+			return fmt.Errorf("Whatsminer просит сменить пароль: %s — смените его в WhatsMinerTool и впишите новый в «Данные входа»", msg)
+		}
 		return fmt.Errorf("Whatsminer: %s (код %d)", msg, code)
 	}
 	return nil
@@ -213,7 +216,7 @@ func wmSetPower(ip, pass string, on bool) error {
 	return err
 }
 
-var errWMNoWrite = errors.New("на Whatsminer выключена запись по API — включите её в WhatsMinerTool (API → Enable)")
+var errWMNoWrite = errors.New("на Whatsminer выключена запись по API — WhatsMinerTool: Remote Ctrl → Miner API Switch → Enable (прошивка требует сначала сменить стандартный пароль admin; новый пароль впишите в «Данные входа»)")
 
 // wmApply: on / off / low / normal / high.
 func wmApply(ip, pass, action string) error {
