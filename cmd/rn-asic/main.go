@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -649,6 +650,31 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		}
 		mu.Unlock()
 		jsonOut(w, 200, map[string]any{"ok": true, "message": "Вход проверен, данные сохранены."})
+	case "open":
+		// адрес веб-интерфейса ASIC с уже выполненным входом: Vnish принимает ?token= (вход из «тулкита»),
+		// сток — логин и пароль в адресе (HTTP Digest). Отдаётся только по нажатию на IP.
+		in.IP = r.URL.Query().Get("ip")
+		m, ok := miner()
+		if !ok {
+			return
+		}
+		u := "http://" + m.IP + "/"
+		c := credFor(m)
+		switch {
+		case m.FW == "vnish":
+			if tok, err := vnish(m.IP, c.Pass).unlock(false); err == nil {
+				u += "?token=" + url.QueryEscape(tok)
+			}
+		case m.FW == "stock" && m.Maker == "Bitmain":
+			u = "http://" + url.UserPassword(c.User, c.Pass).String() + "@" + m.IP + "/"
+		}
+		if r.URL.Query().Get("go") == "1" {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			http.Redirect(w, r, u, http.StatusFound)
+			return
+		}
+		jsonOut(w, 200, map[string]any{"url": u})
 	case "presets":
 		in.IP = r.URL.Query().Get("ip")
 		m, ok := miner()

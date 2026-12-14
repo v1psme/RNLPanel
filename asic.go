@@ -100,7 +100,8 @@ func asicBoot() {
 	}
 }
 
-var asicHTTP = &http.Client{Timeout: 90 * time.Second}
+var asicHTTP = &http.Client{Timeout: 90 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func handleASIC(w http.ResponseWriter, r *http.Request) {
 	if asicSpec.installed() == "" {
@@ -124,6 +125,12 @@ func handleASIC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer res.Body.Close()
+	if loc := res.Header.Get("Location"); loc != "" && res.StatusCode/100 == 3 {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		http.Redirect(w, r, loc, http.StatusFound)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(res.StatusCode)
 	io.Copy(w, io.LimitReader(res.Body, 4<<20))
