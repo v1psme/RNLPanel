@@ -119,6 +119,8 @@ func validateRules(rules []Rule, fwOf func(string) string) error {
 				}
 			case fw == "stock" && r.Action != "on" && r.Action != "off":
 				return fmt.Errorf("правило %d: для заводской прошивки — только ВКЛ или ВЫКЛ", i+1)
+			case fw == "whatsminer" && !contains([]string{"on", "off", "low", "normal", "high"}, r.Action):
+				return fmt.Errorf("правило %d: для Whatsminer — ВКЛ, ВЫКЛ или режим Low / Normal / High", i+1)
 			case fw == "other":
 				return fmt.Errorf("правило %d: %s — прошивкой «Другая» панель не управляет", i+1, ip)
 			}
@@ -129,6 +131,14 @@ func validateRules(rules []Rule, fwOf func(string) string) error {
 
 // modeMatches — режим ASIC уже совпадает с действием.
 func modeMatches(m Miner, action string) bool {
+	if kindOf(m) == "whatsminer" { // ModeID: off | low | normal | high
+		switch action {
+		case "on":
+			return m.ModeID != "off" && m.ModeID != ""
+		default:
+			return m.ModeID == action
+		}
+	}
 	switch {
 	case m.FW == "vnish":
 		return m.ModeID == action

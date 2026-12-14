@@ -2,12 +2,13 @@ package main
 
 // Whatsminer (MicroBT): API на 4028 в формате {"cmd": ...}. Чтение без пароля: summary, get_psu
 // (входное напряжение vin, ток iin, мощность pin), status (mineroff, power_mode), get_version.
-// Управление (power_off/on) — через шифрованный API с паролем admin; пока не делаем.
+// Управление (power_off/on, режимы Low/Normal/High) — шифрованный API с паролем admin (wmcrypt.go).
 
 import (
 	"encoding/json"
 	"io"
 	"net"
+	"strings"
 	"time"
 )
 
@@ -54,18 +55,18 @@ func wmApplySummary(m *Miner, sum map[string]any) {
 		}
 	}
 	if pm := str(s["Power Mode"]); pm != "" {
-		m.Mode, m.ModeID = wmModeName(pm), pm
+		m.Mode, m.ModeID = wmModeName(pm), strings.ToLower(pm)
 	}
 }
 
 func wmModeName(pm string) string {
 	switch pm {
 	case "Low", "low":
-		return "Пониженное потребление"
+		return "Low (пониженный)"
 	case "Normal", "normal":
-		return "Обычный"
+		return "Normal"
 	case "High", "high":
-		return "Повышенный"
+		return "High (повышенный)"
 	}
 	return pm
 }
@@ -94,7 +95,7 @@ func wmStatus(m *Miner) error {
 	}
 	if st, err := wmCmd(m.IP, map[string]any{"cmd": "status"}); err == nil {
 		if s := wmMsg(st); s != nil && str(s["mineroff"]) == "true" {
-			m.Mode, m.State = "Выключен", "stopped"
+			m.Mode, m.ModeID, m.State = "Выключен", "off", "stopped"
 		}
 	}
 	if pools, err := wmCmd(m.IP, map[string]any{"cmd": "pools"}); err == nil {

@@ -64,7 +64,7 @@ func TestWhatsminer(t *testing.T) {
 	m := Miner{FW: "stock", Maker: "MicroBT"}
 	wmApplySummary(&m, sum)
 	wmApplyPSU(&m, psu)
-	if m.HashHs < 80e12 || m.HashHs > 120e12 || m.PowerW != 2753 || m.InputV != 233 || m.Mode != "Пониженное потребление" {
+	if m.HashHs < 80e12 || m.HashHs > 120e12 || m.PowerW != 2753 || m.InputV != 233 || m.Mode != "Low (пониженный)" || m.ModeID != "low" {
 		t.Fatalf("%+v", m)
 	}
 }
@@ -207,5 +207,31 @@ func TestSetupBusy(t *testing.T) {
 	}
 	if setupBusy("[2026/12/14 23:40:00] INFO: Auto-tuning\n", now) {
 		t.Fatal("auto-tuning is not busy")
+	}
+}
+
+func TestMD5Crypt(t *testing.T) {
+	for _, c := range [][3]string{{"admin", "BzQf8Lk2", "$1$BzQf8Lk2$n2VUl2d9o8p/snzw4ORsJ0"}, {"hello", "x", "$1$x$WbVCRwjZpMroUOCzWMPkN."}} {
+		if got := md5crypt(c[0], c[1]); got != c[2] {
+			t.Errorf("md5crypt(%q,%q)=%q want %q", c[0], c[1], got, c[2])
+		}
+	}
+}
+
+func TestWhatsminerRules(t *testing.T) {
+	wm := Miner{FW: "stock", Maker: "MicroBT", ModeID: "low"}
+	if kindOf(wm) != "whatsminer" || !modeMatches(wm, "on") || !modeMatches(wm, "low") || modeMatches(wm, "normal") || modeMatches(wm, "off") {
+		t.Fatal("whatsminer modes")
+	}
+	wm.ModeID = "off"
+	if !modeMatches(wm, "off") || modeMatches(wm, "on") {
+		t.Fatal("whatsminer off")
+	}
+	fw := func(string) string { return "whatsminer" }
+	if validateRules([]Rule{{Days: []int{1}, At: "08:00", IPs: []string{"w"}, Action: "high"}}, fw) != nil {
+		t.Fatal("high must be valid")
+	}
+	if validateRules([]Rule{{Days: []int{1}, At: "08:00", IPs: []string{"w"}, Action: "th:100"}}, fw) == nil {
+		t.Fatal("th for whatsminer must fail")
 	}
 }

@@ -88,7 +88,9 @@ type Miner struct {
 	Pool    string    `json:"pool,omitempty"`
 	Uptime  int       `json:"uptime,omitempty"`
 	Seen    time.Time `json:"seen"`
-	Control bool      `json:"control"` // панель может менять режим
+	Control bool      `json:"control"`           // панель может менять режим
+	Kind    string    `json:"kind"`              // для графика: vnish | stock (Antminer) | whatsminer | other
+	NoWrite bool      `json:"noWrite,omitempty"` // Whatsminer: запись по API выключена
 }
 
 type cred struct{ User, Pass string }
@@ -183,14 +185,30 @@ func credFor(m Miner) cred {
 	if ok {
 		return c
 	}
-	if m.FW == "vnish" {
+	switch kindOf(m) {
+	case "vnish":
 		return cred{Pass: vnishDefaultPass}
+	case "whatsminer":
+		return cred{User: wmDefaultUser, Pass: wmDefaultPass}
 	}
 	return cred{User: stockDefaultUser, Pass: stockDefaultPass}
 }
 
+// kindOf — чем панель управляет: Vnish (профили), сток Antminer (сон), Whatsminer (вкл/выкл, Low/Normal/High).
+func kindOf(m Miner) string {
+	switch {
+	case m.FW == "vnish":
+		return "vnish"
+	case m.FW == "stock" && m.Maker == "Bitmain":
+		return "stock"
+	case m.FW == "stock" && m.Maker == "MicroBT":
+		return "whatsminer"
+	}
+	return "other"
+}
+
 func controllable(m Miner) bool {
-	return (m.FW == "vnish" || (m.FW == "stock" && m.Maker == "Bitmain")) && !m.NoAuth
+	return kindOf(m) != "other" && !m.NoAuth
 }
 
 // poll — обновить показатели одного ASIC.
@@ -224,6 +242,7 @@ func poll(m Miner) Miner {
 		return keep
 	}
 	m.Online, m.Seen = true, time.Now()
+	m.Kind = kindOf(m)
 	m.Algo = algoOf(m.Model)
 	m.Control = controllable(m)
 	if m.NoAuth {
@@ -351,9 +370,17 @@ func applyAction(m Miner, action string) error {
 		return err
 	}
 	c := credFor(m)
-	if m.FW == "vnish" {
+	switch kindOf(m) {
+	case "vnish":
 		err = vnSetPreset(m.IP, c.Pass, action)
-	} else {
+	case "whatsminer":
+		err = wmApply(m.IP, c.Pass, action)
+		mu.Lock()
+		if cur := st.Miners[m.IP]; cur != nil {
+			cur.NoWrite = errors.Is(err, errWMNoWrite)
+		}
+		mu.Unlock()
+	default:
 		err = stockSetPower(m.IP, c.User, c.Pass, action == "on")
 	}
 	if err != nil {
@@ -388,7 +415,12 @@ func actionTitle(m Miner, action string) string {
 	case "on":
 		return "ВКЛ"
 	case "off":
+		if kindOf(m) == "whatsminer" {
+			return "ВЫКЛ"
+		}
 		return "ВЫКЛ (сон)"
+	case "low", "normal", "high":
+		return "режим " + map[string]string{"low": "Low", "normal": "Normal", "high": "High"}[action]
 	}
 	if m.FW == "vnish" {
 		return "профиль " + action
@@ -497,10 +529,7 @@ func fwOf(ip string) string {
 	if m == nil {
 		return ""
 	}
-	if m.FW == "stock" && m.Maker != "Bitmain" {
-		return "other"
-	}
-	return m.FW
+	return kindOf(*m)
 }
 
 func stateResp() map[string]any {
@@ -631,6 +660,11 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		var err error
 		if m.FW == "vnish" {
 			_, err = (&vnishClient{ip: m.IP, pass: c.Pass}).unlock(true)
+		} else if kindOf(m) == "whatsminer" {
+			// проверка пароля: безвредная команда; «запись выключена» — пароль верный
+			if _, err = wmEncCmd(m.IP, c.Pass, map[string]any{"cmd": "set_led", "param": "auto"}); errors.Is(err, errWMNoWrite) {
+				err = nil
+			}
 		} else {
 			err = stockReq(m.IP, "GET", "get_miner_conf.cgi", c.User, c.Pass, nil, nil)
 		}

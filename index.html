@@ -611,7 +611,7 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
   </div>
   <dialog id="as-cdlg"><form method="dialog">
     <h2>Вход на ASIC <span id="as-cip"></span></h2>
-    <p class="hint">Панель пробует заводские данные (сток Antminer — root / root, Vnish — пароль admin). Если на ASIC свой пароль — введите его. Хранится только на роутере; пустые поля — вернуть заводские.</p>
+    <p class="hint">Панель пробует заводские данные (сток Antminer — root / root, Vnish и Whatsminer — пароль admin). Если на ASIC свой пароль — введите его. Хранится только на роутере; пустые поля — вернуть заводские.</p>
     <label id="as-cul">Логин<input id="as-cu" autocomplete="off" spellcheck="false"></label>
     <label>Пароль<input id="as-cp" type="password" autocomplete="new-password"></label>
     <div id="as-cm" class="msg"></div>
@@ -1234,7 +1234,8 @@ async function asLoad(){if(view!=='asic')return;
 let asLive=localStorage.getItem('rn-aslive')==='1',asTick=0;
 $('as-live').checked=asLive;$('as-live').onchange=e=>{asLive=e.target.checked;localStorage.setItem('rn-aslive',asLive?'1':'0');asLoad()};
 setInterval(()=>{asTick++;if(view==='asic'&&!document.hidden&&!busy&&(asLive||asTick%3===0))asLoad()},5000);
-function asCtl(m){return m.control&&(m.fw==='vnish'||m.fw==='stock')}
+function asCtl(m){return m.control&&['vnish','stock','whatsminer'].includes(m.kind||m.fw)}
+const asKind=m=>m.kind||m.fw;
 let asPreSel={};
 function asRender(){const j=asS,ms=j.miners||[];
   const ae=document.activeElement,inTab=ae&&ae.closest&&ae.closest('#as-tab'),inRules=ae&&ae.closest&&ae.closest('#as-rules');
@@ -1271,11 +1272,13 @@ function asDetail(m){
   if(asS.customCreds&&asS.customCreds[m.ip])g+=row('Вход','свои логин и пароль');
   let a='';
   if(asCtl(m)&&m.fw==='vnish')a+='<select id="as-pre" style="width:auto;max-width:340px"><option value="">профиль…</option></select> <button class="o" data-a="preset">Применить сейчас</button>';
-  if(asCtl(m)&&m.fw==='stock')a+='<button class="o" data-a="on">Включить</button><button class="o" data-a="off">Выключить (сон)</button>';
+  if(asCtl(m)&&asKind(m)==='stock')a+='<button class="o" data-a="on">Включить</button><button class="o" data-a="off">Выключить (сон)</button>';
+  if(asCtl(m)&&asKind(m)==='whatsminer')a+='<button class="o" data-a="on">Включить</button><button class="o" data-a="off">Выключить</button> <span class="hint" style="display:inline">режим:</span> '+['low','normal','high'].map(v=>'<button class="o'+(m.modeId===v?' p':'')+'" data-a="wm" data-v="'+v+'">'+{low:'Low',normal:'Normal',high:'High'}[v]+'</button>').join('')+
+    (m.noWrite?'<p class="hint warn">Запись по API на этом Whatsminer выключена — включите её в WhatsMinerTool (API → Enable), иначе панель только показывает данные.</p>':'');
   if(asCtl(m)){const hd=asS.holds&&asS.holds[m.ip];a+='<br><span class="hint" style="display:inline">Не применять график до </span><input type="datetime-local" id="as-hold" style="width:auto" value="'+(hd?esc(hd.slice(0,16)):'')+'"> <button class="o" data-a="hold">'+(hd?'Изменить':'Поставить паузу')+'</button>'+(hd?'<button class="o" data-a="unhold">Снять паузу</button>':'')}
-  if(m.fw==='vnish'||(m.fw==='stock'&&m.maker==='Bitmain'))a+='<br><button class="o" data-a="creds">Данные входа</button>';
+  if(asKind(m)!=='other')a+='<br><button class="o" data-a="creds">Данные входа</button>';
   a+='<button class="d" data-a="forget">Убрать из списка</button>';
-  if(m.fw==='other'||m.maker==='MicroBT')a+='<p class="hint">Этой прошивкой панель пока только показывает показатели — режимы не меняет.</p>';
+  if(asKind(m)==='other')a+='<p class="hint">Этой прошивкой панель пока только показывает показатели — режимы не меняет.</p>';
   return '<div class="grid">'+g+'</div><div style="margin-top:10px" id="as-acts" data-ip="'+esc(m.ip)+'">'+a+'</div>';
 }
 async function asPresetsFor(ip){if(asPresets[ip])return asPresets[ip];const j=await api('/api/asic/presets?ip='+encodeURIComponent(ip));asPresets[ip]=j.presets||[];return asPresets[ip]}
@@ -1285,11 +1288,12 @@ function asBind(){const box=$('as-acts');if(!box)return;const ip=box.dataset.ip,
   box.querySelectorAll('button[data-a]').forEach(b=>b.onclick=e=>{e.stopPropagation();const a=b.dataset.a;
     if(a==='preset'){const v=$('as-pre').value;if(!v)return;if(confirm('Переключить '+ip+' на профиль «'+$('as-pre').selectedOptions[0].text+'»? Vnish перезапустит майнинг, хешрейт просядет на несколько минут.'))act($('as-m'),()=>api('/api/asic/apply',{ip,action:v}),'Переключаю профиль…')}
     if(a==='on'&&confirm('Включить '+ip+' (обычный режим)?'))act($('as-m'),()=>api('/api/asic/apply',{ip,action:'on'}),'Включаю…');
-    if(a==='off'&&confirm('Перевести '+ip+' в сон? Майнинг остановится до включения.'))act($('as-m'),()=>api('/api/asic/apply',{ip,action:'off'}),'Перевожу в сон…');
+    if(a==='wm'&&confirm('Переключить '+ip+' в режим '+b.textContent+'? Whatsminer перезапустит майнинг на пару минут.'))act($('as-m'),()=>api('/api/asic/apply',{ip,action:b.dataset.v}),'Переключаю режим…');
+    if(a==='off'&&confirm(asKind(m)==='whatsminer'?'Выключить майнинг на '+ip+'? Whatsminer остановится до включения.':'Перевести '+ip+' в сон? Майнинг остановится до включения.'))act($('as-m'),()=>api('/api/asic/apply',{ip,action:'off'}),'Перевожу в сон…');
     if(a==='hold'){const v=$('as-hold').value;if(!v)return;act($('as-m'),()=>api('/api/asic/hold',{ip,until:v}).then(()=>({message:'График для '+ip+' не применяется до '+v.replace('T',' ')})))}
     if(a==='unhold')act($('as-m'),()=>api('/api/asic/hold',{ip,until:''}).then(()=>({message:'Пауза снята'})));
     if(a==='forget'&&confirm('Убрать '+ip+' из списка? Его данные входа и место в правилах графика удалятся. Если он в сети, поиск найдёт его снова.'))act($('as-m'),()=>api('/api/asic/forget',{ip}));
-    if(a==='creds'){$('as-cip').textContent=ip;$('as-cul').hidden=m.fw==='vnish';$('as-cu').value=m.fw==='vnish'?'':'root';$('as-cp').value='';msg($('as-cm'),'','');$('as-cdlg').dataset.ip=ip;$('as-cdlg').showModal()}
+    if(a==='creds'){$('as-cip').textContent=ip;$('as-cul').hidden=asKind(m)!=='stock';$('as-cu').value=asKind(m)==='stock'?'root':asKind(m)==='whatsminer'?'admin':'';$('as-cp').value='';msg($('as-cm'),'','');$('as-cdlg').dataset.ip=ip;$('as-cdlg').showModal()}
   });
 }
 $('as-cgo').onclick=async e=>{e.preventDefault();const ip=$('as-cdlg').dataset.ip;msg($('as-cm'),'wait','Проверяю вход…');
@@ -1299,14 +1303,15 @@ $('as-del').onclick=()=>{if(!confirm('Удалить модуль ASIC? Граф
   const purge=confirm('Удалить заодно сохранённые пароли ASIC и график?\n\nОК — удалить всё, Отмена — оставить.');install(purge?'asic-purge':'asic-remove',$('as-dm'))};
 $('as-scan').onclick=()=>act($('as-m'),async()=>{const j=await api('/api/asic/scan',{});setTimeout(asLoad,8000);setTimeout(asLoad,20000);return j},'Запускаю поиск…');
 $('as-addb').onclick=()=>{const ip=prompt('IP-адрес ASIC в домашней сети (например 192.168.1.50):');if(ip)act($('as-m'),()=>api('/api/asic/add',{ip:ip.trim()}),'Проверяю '+ip+'…')};
-function asRuleKind(r){const m=(asS.miners||[]).find(x=>(r.ips||[]).includes(x.ip));return r._kind||(m?m.fw:(r.action==='on'||r.action==='off'?'stock':'vnish'))}
+function asRuleKind(r){const m=(asS.miners||[]).find(x=>(r.ips||[]).includes(x.ip));return r._kind||(m?asKind(m):(['low','normal','high'].includes(r.action)?'whatsminer':r.action==='on'||r.action==='off'?'stock':'vnish'))}
 const asCol=['#0096e1','#8b5cf6','#16a34a','#d97706','#db2777','#0d9488','#64748b','#dc2626'];
 const asColOf=i=>asCol[i%asCol.length];
 function asDaysText(d){d=[...(d||[])].sort((a,b)=>a-b);const k=d.join(',');
   if(k==='1,2,3,4,5,6,7')return 'каждый день';if(k==='1,2,3,4,5')return 'будни';if(k==='6,7')return 'выходные';if(!d.length)return 'дни не выбраны';
   const runs=[];let a=d[0],b=d[0];for(const x of d.slice(1)){if(x===b+1)b=x;else{runs.push([a,b]);a=b=x}}runs.push([a,b]);
   return runs.map(([a,b])=>a===b?asDays[a-1]:b===a+1?asDays[a-1]+', '+asDays[b-1]:asDays[a-1]+'–'+asDays[b-1]).join(', ')}
-function asActText(r){if(r.action==='on')return 'ВКЛ';if(r.action==='off')return 'ВЫКЛ (сон)';if(!r.action)return 'режим не выбран';
+function asActText(r){if(r.action==='on')return 'ВКЛ';if(r.action==='off')return asRuleKind(r)==='whatsminer'?'ВЫКЛ':'ВЫКЛ (сон)';
+  if(['low','normal','high'].includes(r.action))return {low:'Low',normal:'Normal',high:'High'}[r.action];if(!r.action)return 'режим не выбран';
   if(r.action.startsWith('th:'))return '~'+r.action.slice(3)+' TH';
   for(const ip of r.ips||[]){const p=(asPresets[ip]||[]).find(x=>x.name===r.action);if(p)return p.pretty}return 'профиль '+r.action}
 const asMin=r=>{const [h,m]=(r.at||'').split(':').map(Number);return isNaN(h)?null:h*60+(m||0)};
@@ -1325,10 +1330,11 @@ function asRulesRender(){if(!asRules)return;const ms=(asS.miners||[]).filter(asC
     return '<div><b>'+esc(m.ip)+'</b> <span class="hint" style="display:inline">'+esc(m.model)+'</span><br>сейчас: '+esc(m.mode||'—')+(c?' · по графику <span style="color:'+asColOf(c.i)+'">●</span> '+esc(asActText(asRules[c.i])):'')+
       (hd?'<br><span class="warn">пауза графика до '+esc(hd.slice(0,16).replace('T',' '))+'</span>':n&&(!c||n.i!==c.i)?'<br><span class="nx">дальше: '+asWhen(n.t)+' → '+esc(asActText(asRules[n.i]))+'</span>':'')+'</div>'}).join('');
   if(!asRules.length){$('as-rules').innerHTML='<div class="empty" style="padding:18px 0">Правил нет — режимы не переключаются.<br><button class="o" style="margin-top:10px" onclick="$(\'as-radd\').click()">Добавить первое правило</button></div>';$('as-tl').innerHTML='';return}
-  $('as-rules').innerHTML=asRules.map((r,i)=>{const k=asRuleKind(r),targets=ms.filter(m=>m.fw===k),sel=r.ips||[];
+  $('as-rules').innerHTML=asRules.map((r,i)=>{const k=asRuleKind(r),targets=ms.filter(m=>asKind(m)===k),sel=r.ips||[];
     const title=asDaysText(r.days)+' с '+(r.at||'—')+' → '+asActText(r);
     let act;
     if(k==='stock')act='<div class="aseg"><button data-f="act" data-v="on" class="'+(r.action==='on'?'on':'')+'">ВКЛ</button><button data-f="act" data-v="off" class="'+(r.action==='off'?'on off':'')+'">ВЫКЛ (сон)</button></div>';
+    else if(k==='whatsminer')act='<div class="aseg">'+[['on','ВКЛ'],['off','ВЫКЛ'],['low','Low'],['normal','Normal'],['high','High']].map(([v,t])=>'<button data-f="act" data-v="'+v+'" class="'+(r.action===v?'on'+(v==='off'?' off':''):'')+'">'+t+'</button>').join('')+'</div><div class="hint" style="margin:4px 0 0">Low / Normal / High — режим мощности; ВКЛ — майнинг в текущем режиме.</div>';
     else{const byTh=!r.action||r.action.startsWith('th:')||r._th;
       act='<div class="aseg" style="margin-bottom:8px"><button data-f="vm" data-v="th" class="'+(byTh?'on':'')+'">По хешрейту</button><button data-f="vm" data-v="pr" class="'+(byTh?'':'on')+'">Точный профиль</button></div><br>'+
         (byTh?'<input type="number" data-f="th" min="1" max="2000" step="1" style="width:110px" value="'+esc(r.action&&r.action.startsWith('th:')?r.action.slice(3):'')+'" placeholder="200"> TH <span class="hint" style="display:inline">— каждому ASIC ближайший профиль его прошивки</span><div class="pills" data-f="prev" style="margin-top:6px"></div>'
@@ -1341,7 +1347,7 @@ function asRulesRender(){if(!asRules)return;const ms=(asS.miners||[]).filter(asC
         '<div class="k">Дни</div><div class="pills">'+asDays.map((d,di)=>'<button class="pill'+((r.days||[]).includes(di+1)?' on':'')+'" data-f="day" data-v="'+(di+1)+'">'+d+'</button>').join('')+
           '<button class="pill q" data-f="days" data-v="1,2,3,4,5">будни</button><button class="pill q" data-f="days" data-v="6,7">выходные</button><button class="pill q" data-f="days" data-v="1,2,3,4,5,6,7">все</button></div>'+
         '<div class="k">Время</div><div><input type="time" data-f="at" value="'+esc(r.at||'')+'"></div>'+
-        '<div class="k">Прошивка</div><div class="aseg"><button data-f="kind" data-v="vnish" class="'+(k==='vnish'?'on':'')+'">Vnish — профиль</button><button data-f="kind" data-v="stock" class="'+(k==='stock'?'on':'')+'">Сток — ВКЛ / ВЫКЛ</button></div>'+
+        '<div class="k">Прошивка</div><div class="aseg"><button data-f="kind" data-v="vnish" class="'+(k==='vnish'?'on':'')+'">Vnish</button><button data-f="kind" data-v="stock" class="'+(k==='stock'?'on':'')+'">Сток Antminer</button><button data-f="kind" data-v="whatsminer" class="'+(k==='whatsminer'?'on':'')+'">Whatsminer</button></div>'+
         '<div class="k">Режим</div><div>'+act+'</div>'+
         '<div class="k">ASIC</div><div class="pills">'+(targets.length?targets.map(m=>'<button class="pill'+(sel.includes(m.ip)?' on':'')+'" data-f="ip" data-v="'+esc(m.ip)+'">'+esc(m.ip.split('.').slice(-1)[0]==m.ip?m.ip:m.ip)+'<small>'+esc(m.model.replace('Antminer ',''))+'</small></button>').join('')+
           (targets.length>1?'<button class="pill q" data-f="all">'+(targets.every(m=>sel.includes(m.ip))?'снять все':'выбрать все')+'</button>':''):'<span class="hint" style="margin:0">нет ASIC с этой прошивкой, которыми панель может управлять</span>')+
@@ -1351,12 +1357,12 @@ function asRulesRender(){if(!asRules)return;const ms=(asS.miners||[]).filter(asC
     const on=(f,fn)=>el.querySelectorAll('[data-f='+f+']').forEach(b=>b.onclick=e=>{e.preventDefault();fn(b);asMark();asRulesRender()});
     on('day',b=>{const v=+b.dataset.v;r.days=(r.days||[]).includes(v)?r.days.filter(x=>x!==v):[...(r.days||[]),v]});
     on('days',b=>{r.days=b.dataset.v.split(',').map(Number)});
-    on('kind',b=>{if(asRuleKind(r)===b.dataset.v)return;r._kind=b.dataset.v;r.ips=[];r.action=r._kind==='stock'?'on':'th:200'});
+    on('kind',b=>{if(asRuleKind(r)===b.dataset.v)return;r._kind=b.dataset.v;r.ips=[];r.action=r._kind==='vnish'?'th:200':'on'});
     on('act',b=>{r.action=b.dataset.v});
     on('vm',b=>{if(b.dataset.v==='th'){r._th=true;if(!(r.action||'').startsWith('th:'))r.action=''}else{r._th=false;if((r.action||'').startsWith('th:'))r.action=''}});
     const ti=el.querySelector('[data-f=th]');if(ti){ti.onchange=e=>{const v=Math.round(+e.target.value);r.action=v>0?'th:'+v:'';asMark();asRulesRender()};asThPreview(el,r)}
     on('ip',b=>{const v=b.dataset.v;r.ips=(r.ips||[]).includes(v)?r.ips.filter(x=>x!==v):[...(r.ips||[]),v]});
-    on('all',()=>{const t=ms.filter(m=>m.fw===asRuleKind(r)).map(m=>m.ip);r.ips=t.every(x=>(r.ips||[]).includes(x))?[]:t});
+    on('all',()=>{const t=ms.filter(m=>asKind(m)===asRuleKind(r)).map(m=>m.ip);r.ips=t.every(x=>(r.ips||[]).includes(x))?[]:t});
     on('del',()=>{asRules.splice(i,1)});
     on('dup',()=>{asRules.splice(i+1,0,Object.assign(JSON.parse(JSON.stringify(r)),{id:''}))});
     el.querySelector('[data-f=en]').onchange=e=>{r.disabled=!e.target.checked;asMark();asRulesRender()};
@@ -1397,8 +1403,8 @@ function asTimeline(){const ms=(asS.miners||[]).filter(asCtl).filter(m=>asRules.
     $('as-tl').innerHTML=h}
   const s=$('as-tlsel');if(s)s.onchange=e=>{asTlIp=e.target.value;localStorage.setItem('rn-astl',asTlIp);asTimeline()};
 }
-$('as-radd').onclick=()=>{if(!asRules)asRules=[];const v=(asS.miners||[]).filter(asCtl);const k=v.some(m=>m.fw==='vnish')?'vnish':'stock';
-  asRules.push({days:[1,2,3,4,5],at:'18:00',ips:[],action:k==='stock'?'on':'th:200',_kind:k});asMark();asRulesRender();
+$('as-radd').onclick=()=>{if(!asRules)asRules=[];const v=(asS.miners||[]).filter(asCtl);const k=v.some(m=>asKind(m)==='vnish')?'vnish':v.length?asKind(v[0]):'vnish';
+  asRules.push({days:[1,2,3,4,5],at:'18:00',ips:[],action:k==='vnish'?'th:200':'on',_kind:k});asMark();asRulesRender();
   const els=document.querySelectorAll('#as-rules .rc');if(els.length)els[els.length-1].scrollIntoView({behavior:'smooth',block:'center'})};
 $('as-rsave').onclick=()=>act($('as-rm'),async()=>{const rules=asRules.map(r=>({id:r.id||'',name:r.name||'',days:r.days||[],at:r.at||'',ips:r.ips||[],action:r.action||'',disabled:!!r.disabled}));const j=await api('/api/asic/rules',{rules});asDirty=false;$('as-dirty').hidden=true;return j},'Сохраняю график…');
 async function rsLoad(){if(view!=='set')return;try{rsRender(await api('/api/resources'))}catch(e){}}
