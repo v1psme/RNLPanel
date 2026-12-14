@@ -12,7 +12,8 @@ import (
 	"time"
 )
 
-// Rule — правило графика. Action: имя профиля Vnish («3700») или «on»/«off» для стока.
+// Rule — правило графика. Action: «th:200» (Vnish — ближайший профиль к 200 TH на каждом ASIC),
+// имя профиля Vnish («3700») или «on»/«off» для стока.
 type Rule struct {
 	ID     string   `json:"id"`
 	Name   string   `json:"name,omitempty"`
@@ -111,7 +112,11 @@ func validateRules(rules []Rule, fwOf func(string) string) error {
 			case fw == "":
 				return fmt.Errorf("правило %d: ASIC %s не найден", i+1, ip)
 			case fw == "vnish" && (r.Action == "on" || r.Action == "off"):
-				return fmt.Errorf("правило %d: для Vnish выберите профиль", i+1)
+				return fmt.Errorf("правило %d: для Vnish выберите профиль или хешрейт", i+1)
+			case fw == "vnish" && strings.HasPrefix(r.Action, "th:"):
+				if v, err := strconv.ParseFloat(strings.TrimPrefix(r.Action, "th:"), 64); err != nil || v <= 0 || v > 2000 {
+					return fmt.Errorf("правило %d: хешрейт — число TH", i+1)
+				}
 			case fw == "stock" && r.Action != "on" && r.Action != "off":
 				return fmt.Errorf("правило %d: для заводской прошивки — только ВКЛ или ВЫКЛ", i+1)
 			case fw == "other":

@@ -160,3 +160,33 @@ func TestUnits(t *testing.T) {
 		t.Fatal(m.HashHs)
 	}
 }
+
+func TestNearestPreset(t *testing.T) {
+	var ps []Preset
+	fixture(t, "vnish_presets.json", &ps)
+	cases := map[float64]string{200: "3700", 125: "2160", 113: "1950", 1000: ""}
+	for th, want := range cases {
+		p, ok := nearestPreset(ps, th)
+		if want == "" {
+			if !ok || p.Name == "" {
+				t.Fatal("must pick the top preset")
+			}
+			continue
+		}
+		if !ok || p.Name != want {
+			t.Errorf("%v TH: got %q want %q", th, p.Name, want)
+		}
+	}
+	// 1.2.7: «4100 watt ~ 218 TH» и «3870 watt ~ 212 TH» — к 213 ближе 212
+	p, _ := nearestPreset([]Preset{{Name: "3870", Pretty: "3870 watt ~ 212 TH"}, {Name: "4100", Pretty: "4100 watt ~ 218 TH"}}, 213)
+	if p.Name != "3870" {
+		t.Fatal(p)
+	}
+	fw := func(string) string { return "vnish" }
+	if err := validateRules([]Rule{{Days: []int{1}, At: "18:00", IPs: []string{"v"}, Action: "th:200"}}, fw); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateRules([]Rule{{Days: []int{1}, At: "18:00", IPs: []string{"v"}, Action: "th:abc"}}, fw); err == nil {
+		t.Fatal("bad th must fail")
+	}
+}

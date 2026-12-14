@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"regexp"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -249,4 +252,63 @@ func vnSetPreset(ip, pass, preset string) error {
 		return c.do("POST", "/mining/restart", nil, true, nil)
 	}
 	return nil
+}
+
+var (
+	psMu    sync.Mutex
+	psCache = map[string]struct {
+		at   time.Time
+		list []Preset
+	}{}
+)
+
+// presetsCached — профили ASIC с кэшем на 30 минут (набор зависит от модели и версии Vnish).
+func presetsCached(ip, pass string) ([]Preset, error) {
+	psMu.Lock()
+	c, ok := psCache[ip]
+	psMu.Unlock()
+	if ok && time.Since(c.at) < 30*time.Minute {
+		return c.list, nil
+	}
+	ps, err := vnPresets(ip, pass)
+	if err != nil {
+		return nil, err
+	}
+	psMu.Lock()
+	psCache[ip] = struct {
+		at   time.Time
+		list []Preset
+	}{time.Now(), ps}
+	psMu.Unlock()
+	return ps, nil
+}
+
+var presetRe = regexp.MustCompile(`(?i)(\d+)\s*watt\s*~\s*(\d+(?:\.\d+)?)\s*TH`)
+
+// presetTH — мощность и хешрейт из названия профиля («3700 watt ~ 200 TH»).
+func presetTH(p Preset) (w, th float64, ok bool) {
+	m := presetRe.FindStringSubmatch(p.Pretty)
+	if m == nil {
+		return 0, 0, false
+	}
+	w, _ = strconv.ParseFloat(m[1], 64)
+	th, _ = strconv.ParseFloat(m[2], 64)
+	return w, th, true
+}
+
+// nearestPreset — профиль с хешрейтом, ближайшим к цели (при равенстве — с меньшей мощностью).
+func nearestPreset(ps []Preset, target float64) (Preset, bool) {
+	var best Preset
+	bd, bw := math.MaxFloat64, math.MaxFloat64
+	for _, p := range ps {
+		w, th, ok := presetTH(p)
+		if !ok {
+			continue
+		}
+		d := math.Abs(th - target)
+		if d < bd-1e-9 || (math.Abs(d-bd) < 1e-9 && w < bw) {
+			best, bd, bw = p, d, w
+		}
+	}
+	return best, bd != math.MaxFloat64
 }

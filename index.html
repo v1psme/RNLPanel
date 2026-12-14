@@ -111,6 +111,29 @@ details>summary::-webkit-details-marker{display:none}
 .atbl tr.ad td{background:var(--tile)}.atw{overflow-x:auto;margin-top:14px}
 .arule{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:10px 0;display:grid;gap:8px}.arule .rw{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .arule label.d{display:inline-flex;gap:4px;align-items:center;font-size:13px;cursor:pointer}.arule input[type=time]{width:auto}.arule select{width:auto;max-width:320px}.arule input[type=checkbox]{width:auto}
+.sch-now{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;margin:4px 0 14px}
+.sch-now>div{background:var(--tile);border:1px solid var(--tile-line);border-radius:10px;padding:8px 11px;font-size:12.5px;line-height:1.45}
+.sch-now b{font-size:13px}.sch-now .nx{color:var(--mut)}
+.rc{border:1px solid var(--line);border-left:4px solid var(--rc,var(--acc));border-radius:12px;padding:12px 14px;margin:10px 0;background:var(--card)}
+.rc.off{opacity:.55}.rc .rh{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.rc .rt{font-weight:600;font-size:14px}.rc .rs{color:var(--mut);font-size:12.5px}
+.rc .rh .sp{margin-left:auto;display:flex;gap:6px;align-items:center}
+.rc .rb{display:grid;grid-template-columns:110px 1fr;gap:10px 12px;align-items:center;margin-top:12px}
+.rc .rb>.k{font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--mut)}
+.pills{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pill{border:1px solid var(--tile-line);background:var(--bg);color:var(--fg);border-radius:999px;padding:4px 11px;font-size:12.5px;cursor:pointer;margin:0;line-height:1.4;user-select:none}
+.pill:hover{border-color:var(--acc)}.pill.on{background:var(--acc);border-color:var(--acc);color:var(--acc-fg)}
+.pill.q{border-style:dashed;color:var(--mut);background:transparent}.pill small{opacity:.7;margin-left:4px}
+.rc .rb>.aseg{justify-self:start}.aseg{display:inline-flex;border:1px solid var(--tile-line);border-radius:9px;overflow:hidden}.aseg button{border:0;border-radius:0;margin:0;padding:5px 12px;font-size:12.5px;background:var(--bg);color:var(--fg)}
+.aseg button.on{background:var(--acc);color:var(--acc-fg)}.aseg button.on.off{background:var(--mut)}
+.rc input[type=time]{width:auto;font-size:15px;padding:5px 8px}.rc select{width:auto;max-width:100%}
+.tl{margin-top:16px}.tl .tlh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}.tl .tlh select{width:auto}
+.tlg{display:grid;grid-template-columns:28px 1fr;gap:4px 8px;font-size:11.5px;align-items:center}
+.tlb{position:relative;height:18px;border-radius:5px;background:var(--tile);overflow:hidden}.tlb i{position:absolute;top:0;bottom:0;display:block}
+.tlb i span{position:absolute;left:4px;top:1px;font-size:10.5px;color:#fff;white-space:nowrap;font-style:normal;text-shadow:0 0 2px rgba(0,0,0,.5)}
+.tlx{position:relative;height:14px;color:var(--mut);font-size:10px}.tlx span{position:absolute;transform:translateX(-50%)}
+.tln{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--bad);z-index:2}
+.tll{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:12px;color:var(--mut)}.tll b{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+@media (max-width:560px){.rc .rb{grid-template-columns:1fr}}
 .evl{max-height:220px;overflow:auto;font-size:12px;background:var(--tile);border-radius:9px;padding:8px 10px;margin:0;white-space:pre-wrap}
 .rtab{display:grid;grid-template-columns:1fr 90px 110px 1fr;gap:6px 14px;font-size:13px;align-items:center}
 .rtab .h{font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--mut)}
@@ -571,9 +594,11 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
       </div>
       <div class="card">
         <div class="ph"><h2>График и режим работы</h2><div class="acts"><button class="o" id="as-radd">Добавить правило</button></div></div>
-        <p class="hint">Правило: дни недели, время начала и режим. Для каждого ASIC действует последнее сработавшее правило — например, «Пн–Пт с 18:00 → 200 TH» и «Пт–Вс с 20:00 → 125 TH». Vnish — профиль разгона, заводская прошивка Antminer — только ВКЛ или ВЫКЛ (сон). Время — по часам роутера (<span id="as-now"></span>). Если режим поменяли вручную, график не откатывает его до следующего срабатывания.</p>
+        <div class="sch-now" id="as-snow"></div>
         <div id="as-rules"></div>
-        <button class="p" id="as-rsave">Сохранить график</button>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="p" id="as-rsave">Сохранить график</button><span class="hint warn" id="as-dirty" hidden style="margin:0">есть несохранённые изменения</span></div>
+        <div class="tl" id="as-tl"></div>
+        <details class="sec" style="margin-top:12px"><summary>Как работает график</summary><p class="hint">Правило — дни недели, время начала и режим. Для каждого ASIC действует последнее сработавшее правило: «Пн–Пт с 18:00 → 200 TH» и «Пт–Вс с 20:00 → 125 TH» дают 200 TH с вечера понедельника до пятницы 20:00, дальше 125 TH до понедельника 18:00. Vnish — профиль разгона, заводская прошивка Antminer — ВКЛ или ВЫКЛ (сон). Режим включается один раз в момент срабатывания: если поменять его вручную, график не откатит до следующего правила. Время — по часам роутера (<span id="as-now"></span>).</p></details>
         <div id="as-rm" class="msg"></div>
       </div>
       <div class="card">
@@ -1268,29 +1293,107 @@ $('as-del').onclick=()=>{if(!confirm('Удалить модуль ASIC? Граф
 $('as-scan').onclick=()=>act($('as-m'),async()=>{const j=await api('/api/asic/scan',{});setTimeout(asLoad,8000);setTimeout(asLoad,20000);return j},'Запускаю поиск…');
 $('as-addb').onclick=()=>{const ip=prompt('IP-адрес ASIC в домашней сети (например 192.168.1.50):');if(ip)act($('as-m'),()=>api('/api/asic/add',{ip:ip.trim()}),'Проверяю '+ip+'…')};
 function asRuleKind(r){const m=(asS.miners||[]).find(x=>(r.ips||[]).includes(x.ip));return r._kind||(m?m.fw:(r.action==='on'||r.action==='off'?'stock':'vnish'))}
+const asCol=['#0096e1','#8b5cf6','#16a34a','#d97706','#db2777','#0d9488','#64748b','#dc2626'];
+const asColOf=i=>asCol[i%asCol.length];
+function asDaysText(d){d=[...(d||[])].sort((a,b)=>a-b);const k=d.join(',');
+  if(k==='1,2,3,4,5,6,7')return 'каждый день';if(k==='1,2,3,4,5')return 'будни';if(k==='6,7')return 'выходные';if(!d.length)return 'дни не выбраны';
+  const runs=[];let a=d[0],b=d[0];for(const x of d.slice(1)){if(x===b+1)b=x;else{runs.push([a,b]);a=b=x}}runs.push([a,b]);
+  return runs.map(([a,b])=>a===b?asDays[a-1]:b===a+1?asDays[a-1]+', '+asDays[b-1]:asDays[a-1]+'–'+asDays[b-1]).join(', ')}
+function asActText(r){if(r.action==='on')return 'ВКЛ';if(r.action==='off')return 'ВЫКЛ (сон)';if(!r.action)return 'режим не выбран';
+  if(r.action.startsWith('th:'))return '~'+r.action.slice(3)+' TH';
+  for(const ip of r.ips||[]){const p=(asPresets[ip]||[]).find(x=>x.name===r.action);if(p)return p.pretty}return 'профиль '+r.action}
+const asMin=r=>{const [h,m]=(r.at||'').split(':').map(Number);return isNaN(h)?null:h*60+(m||0)};
+// события недели для ASIC: [{t: минута недели 0..10079, i: индекс правила}]
+function asWeekEvents(ip){const ev=[];asRules.forEach((r,i)=>{if(r.disabled||!(r.ips||[]).includes(ip))return;const m=asMin(r);if(m==null)return;(r.days||[]).forEach(d=>ev.push({t:(d-1)*1440+m,i}))});return ev.sort((a,b)=>a.t-b.t||a.i-b.i)}
+function asNowMin(){const d=new Date(),wd=(d.getDay()+6)%7;return wd*1440+d.getHours()*60+d.getMinutes()}
+function asAt(ip,t){const ev=asWeekEvents(ip);if(!ev.length)return null;let cur=ev[ev.length-1];for(const e of ev){if(e.t<=t)cur=e;else break}return cur}
+function asNext(ip,t){const ev=asWeekEvents(ip);if(!ev.length)return null;return ev.find(e=>e.t>t)||Object.assign({},ev[0],{wrap:true})}
+const asWhen=t=>asDays[Math.floor(t/1440)%7]+' '+String(Math.floor(t%1440/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
+function asMark(){asDirty=true;$('as-dirty').hidden=false}
 function asRulesRender(){if(!asRules)return;const ms=(asS.miners||[]).filter(asCtl);
-  if(!asRules.length){$('as-rules').innerHTML='<div class="empty" style="padding:14px 0">Правил нет — режимы не переключаются</div>';return}
-  $('as-rules').innerHTML=asRules.map((r,i)=>{const k=asRuleKind(r),targets=ms.filter(m=>m.fw===k);
-    return '<div class="arule" data-i="'+i+'"><div class="rw">'+asDays.map((d,di)=>'<label class="d"><input type="checkbox" data-f="day" value="'+(di+1)+'"'+((r.days||[]).includes(di+1)?' checked':'')+'>'+d+'</label>').join('')+
-      ' с <input type="time" data-f="at" value="'+esc(r.at||'')+'">'+
-      ' <select data-f="kind"><option value="vnish"'+(k==='vnish'?' selected':'')+'>Vnish — профиль</option><option value="stock"'+(k==='stock'?' selected':'')+'>Сток — ВКЛ / ВЫКЛ</option></select>'+
-      ' <select data-f="action">'+(k==='stock'?'<option value="on"'+(r.action==='on'?' selected':'')+'>ВКЛ</option><option value="off"'+(r.action==='off'?' selected':'')+'>ВЫКЛ (сон)</option>':'<option value="'+esc(r.action||'')+'">'+esc(r.action?('профиль '+r.action):'профиль…')+'</option>')+'</select>'+
-      ' <label class="d"><input type="checkbox" data-f="off"'+(r.disabled?' checked':'')+'>выключено</label>'+
-      ' <button class="d" data-f="del" style="margin-left:auto">Удалить</button></div>'+
-      '<div class="rw"><span class="hint" style="margin:0">ASIC'+(k==='vnish'?' (профиль должен быть у каждого — у S21 и T21 они разные)':'')+':</span>'+(targets.length?targets.map(m=>'<label class="d"><input type="checkbox" data-f="ip" value="'+esc(m.ip)+'"'+((r.ips||[]).includes(m.ip)?' checked':'')+'>'+esc(m.ip)+' <span class="hint" style="display:inline">'+esc(m.model)+'</span></label>').join(''):'<span class="hint" style="margin:0">нет ASIC с такой прошивкой, которыми панель может управлять</span>')+'</div></div>'}).join('');
-  document.querySelectorAll('#as-rules .arule').forEach(el=>{const r=asRules[+el.dataset.i];
-    const sync=()=>{asDirty=true;r.days=[...el.querySelectorAll('[data-f=day]:checked')].map(x=>+x.value);r.at=el.querySelector('[data-f=at]').value;r.ips=[...el.querySelectorAll('[data-f=ip]:checked')].map(x=>x.value);r.action=el.querySelector('[data-f=action]').value;r.disabled=el.querySelector('[data-f=off]').checked};
-    el.querySelectorAll('input').forEach(x=>x.onchange=()=>{sync();if(x.dataset.f==='ip')asRuleActs(el,r)});
-    el.querySelector('[data-f=action]').onchange=sync;
-    el.querySelector('[data-f=kind]').onchange=e=>{asDirty=true;r._kind=e.target.value;r.ips=[];r.action=r._kind==='stock'?'on':'';asRulesRender()};
-    el.querySelector('[data-f=del]').onclick=()=>{asDirty=true;asRules.splice(+el.dataset.i,1);asRulesRender()};
-    if(asRuleKind(r)==='vnish')asRuleActs(el,r);
+  $('as-dirty').hidden=!asDirty;
+  // сейчас / следующее
+  const nowT=asNowMin(),inRules=ms.filter(m=>asRules.some(r=>!r.disabled&&(r.ips||[]).includes(m.ip)));
+  $('as-snow').innerHTML=inRules.map(m=>{const c=asAt(m.ip,nowT),n=asNext(m.ip,nowT),hd=asS.holds&&asS.holds[m.ip];
+    return '<div><b>'+esc(m.ip)+'</b> <span class="hint" style="display:inline">'+esc(m.model)+'</span><br>сейчас: '+esc(m.mode||'—')+(c?' · по графику <span style="color:'+asColOf(c.i)+'">●</span> '+esc(asActText(asRules[c.i])):'')+
+      (hd?'<br><span class="warn">пауза графика до '+esc(hd.slice(0,16).replace('T',' '))+'</span>':n&&(!c||n.i!==c.i)?'<br><span class="nx">дальше: '+asWhen(n.t)+' → '+esc(asActText(asRules[n.i]))+'</span>':'')+'</div>'}).join('');
+  if(!asRules.length){$('as-rules').innerHTML='<div class="empty" style="padding:18px 0">Правил нет — режимы не переключаются.<br><button class="o" style="margin-top:10px" onclick="$(\'as-radd\').click()">Добавить первое правило</button></div>';$('as-tl').innerHTML='';return}
+  $('as-rules').innerHTML=asRules.map((r,i)=>{const k=asRuleKind(r),targets=ms.filter(m=>m.fw===k),sel=r.ips||[];
+    const title=asDaysText(r.days)+' с '+(r.at||'—')+' → '+asActText(r);
+    let act;
+    if(k==='stock')act='<div class="aseg"><button data-f="act" data-v="on" class="'+(r.action==='on'?'on':'')+'">ВКЛ</button><button data-f="act" data-v="off" class="'+(r.action==='off'?'on off':'')+'">ВЫКЛ (сон)</button></div>';
+    else{const byTh=!r.action||r.action.startsWith('th:')||r._th;
+      act='<div class="aseg" style="margin-bottom:8px"><button data-f="vm" data-v="th" class="'+(byTh?'on':'')+'">По хешрейту</button><button data-f="vm" data-v="pr" class="'+(byTh?'':'on')+'">Точный профиль</button></div><br>'+
+        (byTh?'<input type="number" data-f="th" min="1" max="2000" step="1" style="width:110px" value="'+esc(r.action&&r.action.startsWith('th:')?r.action.slice(3):'')+'" placeholder="200"> TH <span class="hint" style="display:inline">— каждому ASIC ближайший профиль его прошивки</span><div class="pills" data-f="prev" style="margin-top:6px"></div>'
+        :'<select data-f="action"><option value="'+esc(r.action||'')+'">'+esc(r.action?asActText(r):'выберите профиль…')+'</option></select><div class="hint warn" data-f="prwarn" hidden style="margin:4px 0 0">У выбранных ASIC разные наборы профилей (модель или версия Vnish) — такого профиля может не быть у всех. Выберите «По хешрейту» или разнесите ASIC по правилам.</div>')}
+    return '<div class="rc'+(r.disabled?' off':'')+'" data-i="'+i+'" style="--rc:'+asColOf(i)+'">'+
+      '<div class="rh"><span class="rt">'+esc(title)+'</span><span class="rs">'+(sel.length?sel.length+' ASIC':'ASIC не выбраны')+'</span>'+
+        '<span class="sp"><label class="chk" style="margin:0" title="Правило включено"><span class="sw"><input type="checkbox" data-f="en"'+(r.disabled?'':' checked')+'><i></i></span></label>'+
+        '<button class="ic" data-f="dup" title="Копировать правило">⧉</button><button class="ic" data-f="del" title="Удалить правило">✕</button></span></div>'+
+      '<div class="rb">'+
+        '<div class="k">Дни</div><div class="pills">'+asDays.map((d,di)=>'<button class="pill'+((r.days||[]).includes(di+1)?' on':'')+'" data-f="day" data-v="'+(di+1)+'">'+d+'</button>').join('')+
+          '<button class="pill q" data-f="days" data-v="1,2,3,4,5">будни</button><button class="pill q" data-f="days" data-v="6,7">выходные</button><button class="pill q" data-f="days" data-v="1,2,3,4,5,6,7">все</button></div>'+
+        '<div class="k">Время</div><div><input type="time" data-f="at" value="'+esc(r.at||'')+'"></div>'+
+        '<div class="k">Прошивка</div><div class="aseg"><button data-f="kind" data-v="vnish" class="'+(k==='vnish'?'on':'')+'">Vnish — профиль</button><button data-f="kind" data-v="stock" class="'+(k==='stock'?'on':'')+'">Сток — ВКЛ / ВЫКЛ</button></div>'+
+        '<div class="k">Режим</div><div>'+act+'</div>'+
+        '<div class="k">ASIC</div><div class="pills">'+(targets.length?targets.map(m=>'<button class="pill'+(sel.includes(m.ip)?' on':'')+'" data-f="ip" data-v="'+esc(m.ip)+'">'+esc(m.ip.split('.').slice(-1)[0]==m.ip?m.ip:m.ip)+'<small>'+esc(m.model.replace('Antminer ',''))+'</small></button>').join('')+
+          (targets.length>1?'<button class="pill q" data-f="all">'+(targets.every(m=>sel.includes(m.ip))?'снять все':'выбрать все')+'</button>':''):'<span class="hint" style="margin:0">нет ASIC с этой прошивкой, которыми панель может управлять</span>')+
+          '</div>'+
+      '</div></div>'}).join('');
+  document.querySelectorAll('#as-rules .rc').forEach(el=>{const i=+el.dataset.i,r=asRules[i];
+    const on=(f,fn)=>el.querySelectorAll('[data-f='+f+']').forEach(b=>b.onclick=e=>{e.preventDefault();fn(b);asMark();asRulesRender()});
+    on('day',b=>{const v=+b.dataset.v;r.days=(r.days||[]).includes(v)?r.days.filter(x=>x!==v):[...(r.days||[]),v]});
+    on('days',b=>{r.days=b.dataset.v.split(',').map(Number)});
+    on('kind',b=>{if(asRuleKind(r)===b.dataset.v)return;r._kind=b.dataset.v;r.ips=[];r.action=r._kind==='stock'?'on':'th:200'});
+    on('act',b=>{r.action=b.dataset.v});
+    on('vm',b=>{if(b.dataset.v==='th'){r._th=true;if(!(r.action||'').startsWith('th:'))r.action=''}else{r._th=false;if((r.action||'').startsWith('th:'))r.action=''}});
+    const ti=el.querySelector('[data-f=th]');if(ti){ti.onchange=e=>{const v=Math.round(+e.target.value);r.action=v>0?'th:'+v:'';asMark();asRulesRender()};asThPreview(el,r)}
+    on('ip',b=>{const v=b.dataset.v;r.ips=(r.ips||[]).includes(v)?r.ips.filter(x=>x!==v):[...(r.ips||[]),v]});
+    on('all',()=>{const t=ms.filter(m=>m.fw===asRuleKind(r)).map(m=>m.ip);r.ips=t.every(x=>(r.ips||[]).includes(x))?[]:t});
+    on('del',()=>{asRules.splice(i,1)});
+    on('dup',()=>{asRules.splice(i+1,0,Object.assign(JSON.parse(JSON.stringify(r)),{id:''}))});
+    el.querySelector('[data-f=en]').onchange=e=>{r.disabled=!e.target.checked;asMark();asRulesRender()};
+    el.querySelector('[data-f=at]').onchange=e=>{r.at=e.target.value;asMark();asRulesRender()};
+    const sa=el.querySelector('select[data-f=action]');if(sa){sa.onchange=e=>{r.action=e.target.value;asMark();asRulesRender()};asRuleActs(sa,r);asPrWarn(el,r)}
   });
+  asTimeline();
 }
-async function asRuleActs(el,r){if(asRuleKind(r)!=='vnish')return;const ip=(r.ips||[])[0]||((asS.miners||[]).find(m=>m.fw==='vnish'&&asCtl(m))||{}).ip;if(!ip)return;
-  try{const ps=await asPresetsFor(ip),sel=el.querySelector('[data-f=action]');sel.innerHTML='<option value="">профиль…</option>'+ps.map(p=>'<option value="'+esc(p.name)+'"'+(p.name===r.action?' selected':'')+'>'+esc(p.pretty)+'</option>').join('')}catch(e){}}
-$('as-radd').onclick=()=>{if(!asRules)asRules=[];asDirty=true;asRules.push({days:[1,2,3,4,5],at:'18:00',ips:[],action:''});asRulesRender()};
-$('as-rsave').onclick=()=>act($('as-rm'),async()=>{const rules=asRules.map(r=>({id:r.id||'',name:r.name||'',days:r.days||[],at:r.at||'',ips:r.ips||[],action:r.action||'',disabled:!!r.disabled}));const j=await api('/api/asic/rules',{rules});asDirty=false;return j},'Сохраняю график…');
+async function asRuleActs(sel,r){const ip=(r.ips||[])[0]||((asS.miners||[]).find(m=>m.fw==='vnish'&&asCtl(m))||{}).ip;if(!ip)return;
+  try{const ps=await asPresetsFor(ip);sel.innerHTML='<option value="">выберите профиль…</option>'+ps.map(p=>'<option value="'+esc(p.name)+'"'+(p.name===r.action?' selected':'')+'>'+esc(p.pretty)+(p.status==='tuned'?' · настроен':'')+'</option>').join('')}catch(e){}}
+const asPth=p=>{const m=/(\d+)\s*watt\s*~\s*(\d+(?:\.\d+)?)\s*TH/i.exec(p.pretty||'');return m?{w:+m[1],th:+m[2]}:null};
+function asNearest(ps,t){let b=null,bd=1e18,bw=1e18;for(const p of ps){const x=asPth(p);if(!x)continue;const d=Math.abs(x.th-t);if(d<bd-1e-9||(Math.abs(d-bd)<1e-9&&x.w<bw)){b=p;bd=d;bw=x.w}}return b}
+async function asThPreview(el,r){const box=el.querySelector('[data-f=prev]');if(!box)return;const t=+(r.action||'').slice(3);
+  if(!(r.action||'').startsWith('th:')||!t||!(r.ips||[]).length){box.innerHTML='';return}
+  const out=[];for(const ip of r.ips){try{const p=asNearest(await asPresetsFor(ip),t);out.push('<span class="pill" style="cursor:default">'+esc(ip)+' → '+esc(p?p.pretty.replace(' watt',' Вт'):'нет профиля')+'</span>')}catch(e){out.push('<span class="pill" style="cursor:default">'+esc(ip)+' → профили не получены</span>')}}
+  box.innerHTML=out.join('')}
+async function asPrWarn(el,r){const w=el.querySelector('[data-f=prwarn]');if(!w||(r.ips||[]).length<2)return;
+  try{const sets=await Promise.all(r.ips.map(ip=>asPresetsFor(ip).then(ps=>ps.map(p=>p.name+'|'+p.pretty).join(','))));w.hidden=new Set(sets).size<2;
+    if(r.action&&!r.action.startsWith('th:')){const miss=[];for(const ip of r.ips){const ps=await asPresetsFor(ip);if(!ps.some(p=>p.name===r.action))miss.push(ip)}if(miss.length){w.hidden=false;w.textContent='Профиля '+r.action+' нет у '+miss.join(', ')+' — график не сохранится. Выберите «По хешрейту» или разнесите ASIC по правилам.'}}}catch(e){}}
+let asTlIp=localStorage.getItem('rn-astl')||'';
+function asTimeline(){const ms=(asS.miners||[]).filter(asCtl).filter(m=>asRules.some(r=>(r.ips||[]).includes(m.ip)));
+  if(!ms.length){$('as-tl').innerHTML='';return}
+  if(!ms.some(m=>m.ip===asTlIp))asTlIp=ms[0].ip;
+  const ev=asWeekEvents(asTlIp),nowT=asNowMin();
+  let h='<div class="tlh"><span class="lbl" style="margin:0">Неделя по графику</span><select id="as-tlsel">'+ms.map(m=>'<option value="'+esc(m.ip)+'"'+(m.ip===asTlIp?' selected':'')+'>'+esc(m.ip+' · '+m.model)+'</option>').join('')+'</select></div>';
+  if(!ev.length){$('as-tl').innerHTML=h+'<div class="hint">Для этого ASIC нет включённых правил.</div>';}else{
+    h+='<div class="tlg">';
+    for(let d=0;d<7;d++){const a=d*1440,b=a+1440;let bars='';
+      // сегменты, пересекающие день
+      for(let k=0;k<ev.length;k++){const s=ev[k].t,e=k+1<ev.length?ev[k+1].t:ev[0].t+10080;
+        for(const off of [0,-10080]){const ss=Math.max(s+off,a),ee=Math.min(e+off,b);if(ee>ss){const r=asRules[ev[k].i];
+          bars+='<i style="left:'+((ss-a)/14.4).toFixed(2)+'%;width:'+((ee-ss)/14.4).toFixed(2)+'%;background:'+asColOf(ev[k].i)+(r.action==='off'?';opacity:.45':'')+'" title="'+esc(asActText(r))+'">'+(ee-ss>=180?'<span>'+esc(asActText(r).replace(' watt',' Вт'))+'</span>':'')+'</i>'}}}
+      if(nowT>=a&&nowT<b)bars+='<b class="tln" style="left:'+((nowT-a)/14.4).toFixed(2)+'%" title="сейчас"></b>';
+      h+='<div>'+asDays[d]+'</div><div class="tlb">'+bars+'</div>'}
+    h+='<div></div><div class="tlx">'+[0,3,6,9,12,15,18,21,24].map(x=>'<span style="left:'+(x/24*100)+'%">'+x+'</span>').join('')+'</div></div>';
+    const used=[...new Set(ev.map(e=>e.i))];
+    h+='<div class="tll">'+used.map(i=>'<span><b style="background:'+asColOf(i)+'"></b>'+esc(asDaysText(asRules[i].days)+' с '+asRules[i].at+' → '+asActText(asRules[i]))+'</span>').join('')+'<span><b style="background:var(--bad);width:3px"></b>сейчас</span></div>';
+    $('as-tl').innerHTML=h}
+  const s=$('as-tlsel');if(s)s.onchange=e=>{asTlIp=e.target.value;localStorage.setItem('rn-astl',asTlIp);asTimeline()};
+}
+$('as-radd').onclick=()=>{if(!asRules)asRules=[];const v=(asS.miners||[]).filter(asCtl);const k=v.some(m=>m.fw==='vnish')?'vnish':'stock';
+  asRules.push({days:[1,2,3,4,5],at:'18:00',ips:[],action:k==='stock'?'on':'th:200',_kind:k});asMark();asRulesRender();
+  const els=document.querySelectorAll('#as-rules .rc');if(els.length)els[els.length-1].scrollIntoView({behavior:'smooth',block:'center'})};
+$('as-rsave').onclick=()=>act($('as-rm'),async()=>{const rules=asRules.map(r=>({id:r.id||'',name:r.name||'',days:r.days||[],at:r.at||'',ips:r.ips||[],action:r.action||'',disabled:!!r.disabled}));const j=await api('/api/asic/rules',{rules});asDirty=false;$('as-dirty').hidden=true;return j},'Сохраняю график…');
 async function rsLoad(){if(view!=='set')return;try{rsRender(await api('/api/resources'))}catch(e){}}
 function rsRender(r){
   const ps=r.procs||[],me=ps.find(p=>p.key==='panel')||{},tot=r.memTotalMB||0,used=tot-(r.memAvailMB||0);

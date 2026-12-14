@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -311,13 +312,36 @@ func fwTitle(fw string) string {
 	return "другая"
 }
 
+// resolveAction — «th:200» → имя ближайшего профиля этого ASIC; остальное без изменений.
+func resolveAction(m Miner, action string) (string, error) {
+	if m.FW != "vnish" || !strings.HasPrefix(action, "th:") {
+		return action, nil
+	}
+	target, err := strconv.ParseFloat(strings.TrimPrefix(action, "th:"), 64)
+	if err != nil {
+		return "", errors.New("неверный хешрейт в правиле")
+	}
+	ps, err := presetsCached(m.IP, credFor(m).Pass)
+	if err != nil {
+		return "", err
+	}
+	p, ok := nearestPreset(ps, target)
+	if !ok {
+		return "", errors.New("у ASIC нет профилей с хешрейтом в названии")
+	}
+	return p.Name, nil
+}
+
 // applyAction — выполнить действие на ASIC и проверить результат.
 func applyAction(m Miner, action string) error {
 	if !controllable(m) {
 		return errNoControl
 	}
+	action, err := resolveAction(m, action)
+	if err != nil {
+		return err
+	}
 	c := credFor(m)
-	var err error
 	if m.FW == "vnish" {
 		err = vnSetPreset(m.IP, c.Pass, action)
 	} else {
@@ -341,6 +365,9 @@ func applyAction(m Miner, action string) error {
 }
 
 func actionTitle(m Miner, action string) string {
+	if strings.HasPrefix(action, "th:") {
+		return "~" + strings.TrimPrefix(action, "th:") + " TH"
+	}
 	switch action {
 	case "on":
 		return "ВКЛ"
@@ -395,7 +422,7 @@ func schedTick(now time.Time) {
 		a.Tries++
 		a.Last = time.Now()
 		mu.Unlock()
-		if modeMatches(j.m, j.action) {
+		if res, err := resolveAction(j.m, j.action); err == nil && modeMatches(j.m, res) {
 			mu.Lock()
 			a.Done = true
 			saveLocked()
@@ -691,7 +718,7 @@ func main() {
 // checkPresets — профиль правила есть у каждого выбранного Vnish (у разных моделей наборы разные).
 func checkPresets(rules []Rule) error {
 	for i, r := range rules {
-		if r.Action == "on" || r.Action == "off" {
+		if r.Action == "on" || r.Action == "off" || strings.HasPrefix(r.Action, "th:") {
 			continue
 		}
 		for _, ip := range r.IPs {
