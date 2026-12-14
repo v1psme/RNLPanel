@@ -1,0 +1,86 @@
+diff --git a/go_client/group.go b/go_client/group.go
+index e25f99a..30f4353 100644
+--- a/go_client/group.go
++++ b/go_client/group.go
+@@ -278,12 +278,7 @@ func WorkerGroup(
+ 						strings.Contains(errStrLower, "attribute not found")
+ 					isTurnQuota := strings.Contains(errStrLower, "quota") || strings.Contains(errStr, "486")
+ 					quotaRetry = isTurnQuota
+-					turnCredRefreshNeeded := !isTurnQuota && (turnAllocAttrMissing ||
+-						strings.Contains(errStrLower, "turn allocate auth") ||
+-						strings.Contains(errStrLower, "invalid credential") ||
+-						strings.Contains(errStrLower, "stale nonce") ||
+-						strings.Contains(errStrLower, "allocation mismatch") ||
+-						strings.Contains(errStrLower, "error 508"))
++					turnCredRefreshNeeded := !isTurnQuota && (turnAllocAttrMissing || turnNeedsCredRefresh(errStrLower))
+ 
+ 					if hint := workerErrorHint(sessErr); hint != "" {
+ 						errStr += " | " + hint
+@@ -427,3 +422,16 @@ type Credentials struct {
+ 	TurnURLs      []string
+ 	CacheStreamID int
+ }
++
++// turnNeedsCredRefresh: ошибка, после которой группе нужны новые TURN-креды. Сюда входит и
++// 401 от Allocate: handleAuthError сбрасывает только общий кэш, а группа держит свою копию
++// кредов и без refreshCreds часами повторяет Allocate со старыми (цикл 401 до перезапуска).
++func turnNeedsCredRefresh(errStrLower string) bool {
++	return strings.Contains(errStrLower, "turn allocate auth") ||
++		strings.Contains(errStrLower, "invalid credential") ||
++		strings.Contains(errStrLower, "stale nonce") ||
++		strings.Contains(errStrLower, "allocation mismatch") ||
++		strings.Contains(errStrLower, "error 508") ||
++		(strings.Contains(errStrLower, "turn allocate") &&
++			(strings.Contains(errStrLower, "401") || strings.Contains(errStrLower, "unauthorized")))
++}
+diff --git a/go_client/group_refresh_test.go b/go_client/group_refresh_test.go
+new file mode 100644
+index 0000000..32f1712
+--- /dev/null
++++ b/go_client/group_refresh_test.go
+@@ -0,0 +1,30 @@
++package main
++
++import (
++	"strings"
++	"testing"
++)
++
++func TestTurnNeedsCredRefresh(t *testing.T) {
++	yes := []string{
++		"TURN Allocate: Allocate error response (error 401: Unauthorized)",
++		"turn allocate: 401",
++		"TURN Allocate auth failed",
++		"stale nonce",
++	}
++	no := []string{
++		"TURN Allocate: timeout",
++		"connection reset by peer",
++		"Allocate quota reached (486)",
++	}
++	for _, s := range yes {
++		if !turnNeedsCredRefresh(strings.ToLower(s)) {
++			t.Errorf("want refresh for %q", s)
++		}
++	}
++	for _, s := range no {
++		if turnNeedsCredRefresh(strings.ToLower(s)) {
++			t.Errorf("no refresh expected for %q", s)
++		}
++	}
++}
+diff --git a/go_client/main.go b/go_client/main.go
+index ba7e15a..55a670a 100644
+--- a/go_client/main.go
++++ b/go_client/main.go
+@@ -203,6 +203,10 @@ func main() {
+ 	diagTrigger := flag.String("diag-trigger", "", "файл-триггер: появился — запустить проверку (для приложения)")
+ 
+ 	flag.Parse()
++	// пароль можно передать через окружение, чтобы он не был виден в списке процессов
++	if *connPassword == "" {
++		*connPassword = os.Getenv("QWDTT_PASSWORD")
++	}
+ 	activeConnMode := strings.ToLower(strings.TrimSpace(*connMode))
+ 	if activeConnMode != "socks" && activeConnMode != "rawtun" {
+ 		activeConnMode = "vpn"

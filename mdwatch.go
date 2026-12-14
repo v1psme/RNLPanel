@@ -30,7 +30,7 @@ func parseMdSamples(text string) []mdSample {
 		if m == nil {
 			continue
 		}
-		at, err := time.ParseInLocation("2006/01/02 15:04:05", m[1], time.Local)
+		at, err := time.ParseInLocation("2006/01/02 15:04:05", m[1], time.UTC) // пояс неважен: см. mdLogClock
 		if err != nil {
 			continue
 		}
@@ -61,6 +61,38 @@ func mdDead(ss []mdSample, since, now time.Time) bool {
 	return true
 }
 
+var mdStampRe = regexp.MustCompile(`(?m)^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) `)
+
+// mdLogClock — сдвиг часов журнала относительно часов панели. Клиент пишет время в своём поясе
+// (на роутерах — UTC), панель живёт по местному (МСК): без поправки замеры кажутся старыми на 3 ч
+// и сторож не срабатывал (49.1, 14.12). Последняя строка с временем записана примерно в mtime файла.
+func mdLogClock(text string, mtime time.Time) time.Duration {
+	all := mdStampRe.FindAllStringSubmatch(text, -1)
+	if len(all) == 0 {
+		return 0
+	}
+	last, err := time.ParseInLocation("2006/01/02 15:04:05", all[len(all)-1][1], time.UTC)
+	if err != nil {
+		return 0
+	}
+	return mtime.Sub(last).Round(15 * time.Minute) // пояса кратны 15 мин; задержку записи округление съест
+}
+
+// mdReadSamples — замеры из хвоста журнала во времени панели.
+func mdReadSamples(p string) []mdSample {
+	st, err := os.Stat(p)
+	if err != nil {
+		return nil
+	}
+	text := tailFile(p, 32<<10)
+	off := mdLogClock(text, st.ModTime())
+	ss := parseMdSamples(text)
+	for i := range ss {
+		ss[i].At = ss[i].At.Add(off)
+	}
+	return ss
+}
+
 func tailFile(p string, n int64) string {
 	f, err := os.Open(p)
 	if err != nil {
@@ -82,7 +114,7 @@ func mdWatchLoop() {
 			continue
 		}
 		now := time.Now()
-		if !mdDead(parseMdSamples(tailFile(logPath, 32<<10)), since, now) {
+		if !mdDead(mdReadSamples(logPath), since, now) {
 			continue
 		}
 		log.Printf("masterdns: auto restart (3 замера подряд без ответов сервера — мёртвая сессия)")

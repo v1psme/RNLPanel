@@ -163,7 +163,15 @@ func qwEnv(q QWDTTLink, st qwState) string {
 	return "PEER=" + shq(peer) + "\nPASS=" + shq(q.Pass) + "\nN=" + strconv.Itoa(n) + "\nAUTH=" + shq(auth) +
 		"\nVK=" + shq(vk) + "\nDEVID=" + shq(devid) + "\nLISTEN=" + shq("127.0.0.1:"+strconv.Itoa(qwPort)) +
 		"\nCAP=" + shq(firstNonEmpty(st.Captcha, "auto")) + "\nOBFS=" + shq(firstNonEmpty(st.Obfs, "audio")) +
-		"\nGODNS=" + shq(firstNonEmpty(st.GoDNS, "yandex")) + "\nTT=" + shq(st.TurnTr) + "\n"
+		"\nGODNS=" + shq(firstNonEmpty(st.GoDNS, "yandex")) + "\nTT=" + shq(st.TurnTr) + "\nPWENV=" + qwPassEnv(qwSpec.installed()) + "\n"
+}
+
+// qwPassEnv — клиент 1.5.1-rn2+ берёт пароль из QWDTT_PASSWORD (не виден в ps); старым — флагом.
+func qwPassEnv(ver string) string {
+	if semverNewer(ver, "1.5.1-rn1") {
+		return "1"
+	}
+	return ""
 }
 
 func splitHostPortLoose(s string) (string, string, error) {
@@ -184,10 +192,11 @@ loop() {
   while :; do
     . $DIR/run.env
     mkdir -p $DIR/run; cd $DIR/run
+    PW="$PASS"; [ -n "$PWENV" ] && { export QWDTT_PASSWORD="$PASS"; PW=; }
     if [ -n "$VK" ]; then
-      $BIN -peer "$PEER" -password "$PASS" -n "$N" -vk-auth "$AUTH" -vk "$VK" -listen "$LISTEN" -device-id "$DEVID" -captcha-mode "$CAP" -obfs "$OBFS" -go-dns "$GODNS" ${TT:+-turn-transport "$TT"} 2>&1 | sed '/╔/,/╚/d' >>$LOG
+      $BIN -peer "$PEER" ${PW:+-password "$PW"} -n "$N" -vk-auth "$AUTH" -vk "$VK" -listen "$LISTEN" -device-id "$DEVID" -captcha-mode "$CAP" -obfs "$OBFS" -go-dns "$GODNS" ${TT:+-turn-transport "$TT"} 2>&1 | sed '/╔/,/╚/d' >>$LOG
     else
-      $BIN -peer "$PEER" -password "$PASS" -n "$N" -vk-auth "$AUTH" -teams-cache $DIR/teams.json -listen "$LISTEN" -device-id "$DEVID" -captcha-mode "$CAP" -obfs "$OBFS" -go-dns "$GODNS" ${TT:+-turn-transport "$TT"} 2>&1 | sed '/╔/,/╚/d' >>$LOG
+      $BIN -peer "$PEER" ${PW:+-password "$PW"} -n "$N" -vk-auth "$AUTH" -teams-cache $DIR/teams.json -listen "$LISTEN" -device-id "$DEVID" -captcha-mode "$CAP" -obfs "$OBFS" -go-dns "$GODNS" ${TT:+-turn-transport "$TT"} 2>&1 | sed '/╔/,/╚/d' >>$LOG
     fi
     logger -t rn-qwdtt "exited, restart in 10 s"
     sleep 10
@@ -374,9 +383,12 @@ func qwLoop() {
 	if en && pidOf("rn-qwdtt") == "" {
 		qwService("start")
 	}
-	for {
+	for i := 0; ; i++ {
 		qwApplyConf(false)
 		qwAutoRestart()
+		if i%6 == 5 {
+			qwAuthLoopCheck()
+		}
 		time.Sleep(10 * time.Second)
 	}
 }
@@ -407,7 +419,7 @@ func qwAutoRestart() {
 		return
 	}
 	// много отказов авторизации VK в журнале — сбросить сохранённые креды VK Teams, клиент получит новые
-	if n := strings.Count(tailFile(qwLog, 64<<10), "Ошибка авторизации TURN"); n >= 20 {
+	if n := qwAuthFails(tailFile(qwLog, 64<<10)); n >= 20 {
 		os.Remove(qwDir() + "/teams.json")
 		why += fmt.Sprintf("; %d отказов авторизации VK — креды VK Teams сброшены", n)
 	}
@@ -417,6 +429,63 @@ func qwAutoRestart() {
 	qwMu.Unlock()
 	qwService("restart")
 	go qwApplyConf(true)
+}
+
+// qwAuthFails — сколько отказов авторизации TURN (401) в журнале после последнего поднятого потока.
+// Клиент пишет «TURN Allocate: Allocate error response (error 401: Unauthorized)»; «Ошибка авторизации
+// TURN» — только первые отказы на каждых кредах.
+func qwAuthFails(text string) int {
+	if i := strings.LastIndex(text, "[READY]"); i >= 0 {
+		text = text[i:]
+	}
+	n := 0
+	for _, l := range strings.Split(text, "\n") {
+		if strings.Contains(l, "error 401") || strings.Contains(l, "401: Unauthorized") || strings.Contains(l, "Ошибка авторизации TURN") {
+			n++
+		}
+	}
+	return n
+}
+
+// qwAuthLoopCheck — цикл 401 без единого рабочего потока: сбросить креды VK Teams и перезапустить клиент.
+// Не зависит от «автопереподключения» (по умолчанию выключено, 14.12 так висели 10 роутеров).
+func qwAuthLoopCheck() {
+	qwMu.Lock()
+	s := qw
+	qwMu.Unlock()
+	if !s.Enabled || time.Since(s.restarted) < 10*time.Minute || time.Since(s.started) < 2*time.Minute || pidOf("rn-qwdtt") == "" {
+		return
+	}
+	n := qwAuthFails(tailFile(qwLog, 64<<10))
+	if n < 50 {
+		return
+	}
+	os.Remove(qwDir() + "/teams.json")
+	log.Printf("qwdtt: auto restart (%d отказов авторизации VK без рабочих потоков — креды VK Teams сброшены)", n)
+	qwMu.Lock()
+	qw.restarted, qw.started = time.Now(), time.Now()
+	qwMu.Unlock()
+	qwService("restart")
+	go qwApplyConf(true)
+}
+
+// qwRestart — перезапуск клиента из панели (кнопка / API), креды VK Teams сохраняются.
+func qwRestart() (string, error) {
+	qwMu.Lock()
+	qwLoad()
+	en := qw.Enabled
+	if en {
+		qw.restarted, qw.started = time.Now(), time.Now()
+	}
+	qwMu.Unlock()
+	if !en {
+		return "", errors.New("qwdtt не запущен")
+	}
+	if err := qwService("restart"); err != nil {
+		return "", err
+	}
+	go qwApplyConf(true)
+	return "qwdtt перезапущен.", nil
 }
 
 // qwRunStatus — для карточки qwdtt.
@@ -576,6 +645,8 @@ func handleQWRun(in qwInput) (any, error) {
 		return qwStart(in.Node, w)
 	case "stop":
 		return qwStop()
+	case "restart":
+		return qwRestart()
 	case "remove":
 		return qwRemove()
 	}

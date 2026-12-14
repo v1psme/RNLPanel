@@ -158,9 +158,20 @@ func mdnsNewer(latest, installed string) bool {
 func semverNewer(latest, cur string) bool {
 	p := func(s string) []int {
 		var r []int
+		rn := 0 // «-rnN» — наша сборка поверх версии апстрима: 1.5.1-rn2 новее 1.5.1-rn1 и 1.5.1
 		for _, x := range strings.Split(strings.TrimPrefix(s, "v"), ".") {
-			n, _ := strconv.Atoi(strings.SplitN(x, "-", 2)[0])
+			parts := strings.SplitN(x, "-", 2)
+			n, _ := strconv.Atoi(parts[0])
 			r = append(r, n)
+			if len(parts) == 2 && strings.HasPrefix(parts[1], "rn") {
+				rn, _ = strconv.Atoi(parts[1][2:])
+			}
+		}
+		if rn > 0 {
+			for len(r) < 3 {
+				r = append(r, 0)
+			}
+			r = append(r, rn)
 		}
 		return r
 	}
