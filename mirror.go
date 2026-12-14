@@ -111,7 +111,7 @@ func mirrorRelease(r string, need []string) *release {
 		}
 		for _, n := range need {
 			if rel.find(n) == nil {
-				log.Printf("mirror: %s %s has no %s, using GitHub", name, t.Latest, n)
+				logOnce("mirror-miss:"+name+t.Latest+n, "mirror: %s %s has no %s, using GitHub", name, t.Latest, n)
 				return nil
 			}
 		}
@@ -171,4 +171,20 @@ func (t mirrorTool) toolIs(r string) bool {
 		}
 	}
 	return false
+}
+
+var (
+	onceMu   sync.Mutex
+	onceSeen = map[string]bool{}
+)
+
+// logOnce — сообщение в журнал один раз за запуск панели (повторяющиеся проверки не засоряют журнал).
+func logOnce(key, f string, a ...any) {
+	onceMu.Lock()
+	seen := onceSeen[key]
+	onceSeen[key] = true
+	onceMu.Unlock()
+	if !seen {
+		log.Printf(f, a...)
+	}
 }

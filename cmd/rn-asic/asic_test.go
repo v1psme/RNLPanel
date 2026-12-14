@@ -388,3 +388,11 @@ func TestTempDecide(t *testing.T) {
 		t.Fatal("temp validation")
 	}
 }
+
+func TestWatchNegatives(t *testing.T) {
+	for _, w := range []Watch{{TempC: -5, Action: "notify"}, {MinHs: -1, Action: "notify"}, {MinHs: -1, TempC: 85, Action: "notify"}, {Pct: -10, Action: "notify"}} {
+		if validateWatch(w) == nil {
+			t.Errorf("must reject %+v", w)
+		}
+	}
+}

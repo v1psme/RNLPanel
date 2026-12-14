@@ -245,11 +245,23 @@ func asicSendInventory() error {
 		}
 		list = append(list, asicItem(m, s.Watch[m.IP]))
 	}
-	_, _, _, err := siteCall("POST", "/api/device/asics", devToken(), "", map[string]any{"asics": list, "control": asicTgEnabled()})
+	_, body, _, err := siteCall("POST", "/api/device/asics", devToken(), "", map[string]any{"asics": list, "control": asicTgEnabled()})
 	if err != nil {
-		log.Printf("asic: список для бота не отправлен: %v", err)
+		log.Printf("asic: список для подписки не отправлен: %v", err)
+		return err
 	}
-	return err
+	var r struct {
+		Accepted int               `json:"accepted"`
+		Rejected []json.RawMessage `json:"rejected"`
+	}
+	if json.Unmarshal(body, &r) == nil {
+		if len(r.Rejected) > 0 {
+			log.Printf("asic: сайт принял %d ASIC, отклонил %d: %s", r.Accepted, len(r.Rejected), strings.TrimSpace(string(body)))
+		} else {
+			logOnce(fmt.Sprintf("asic-inv-%d", r.Accepted), "asic: список для подписки принят сайтом (%d ASIC)", r.Accepted)
+		}
+	}
+	return nil
 }
 
 type siteCommand struct {
