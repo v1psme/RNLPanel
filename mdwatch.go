@@ -46,7 +46,7 @@ func parseMdSamples(text string) []mdSample {
 func mdDead(ss []mdSample, since, now time.Time) bool {
 	var fresh []mdSample
 	for _, s := range ss {
-		if s.At.After(since) && now.Sub(s.At) < 6*time.Minute {
+		if age := now.Sub(s.At); s.At.After(since) && age < 6*time.Minute && age > -time.Minute { // из «будущего» — сдвиг неверен
 			fresh = append(fresh, s)
 		}
 	}
@@ -75,8 +75,16 @@ func mdLogClock(text string, mtime time.Time) time.Duration {
 	if err != nil {
 		return 0
 	}
-	return mtime.Sub(last).Round(15 * time.Minute) // пояса кратны 15 мин; задержку записи округление съест
+	d := mtime.Sub(last)
+	off := d.Round(15 * time.Minute) // пояса кратны 15 мин; задержку записи округление съест
+	if r := d - off; r > 2*time.Minute || r < -2*time.Minute {
+		return mdClockUnknown // mtime менял кто-то другой (обрезка журнала) — сдвигу не верим
+	}
+	return off
 }
+
+// mdClockUnknown — сдвиг часов журнала не определён: замеры не используем.
+const mdClockUnknown = time.Duration(1<<62 - 1)
 
 // mdReadSamples — замеры из хвоста журнала во времени панели.
 func mdReadSamples(p string) []mdSample {
@@ -86,6 +94,9 @@ func mdReadSamples(p string) []mdSample {
 	}
 	text := tailFile(p, 32<<10)
 	off := mdLogClock(text, st.ModTime())
+	if off == mdClockUnknown {
+		return nil
+	}
 	ss := parseMdSamples(text)
 	for i := range ss {
 		ss[i].At = ss[i].At.Add(off)

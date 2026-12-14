@@ -70,30 +70,33 @@ type Miner struct {
 	FW     string `json:"fw"` // stock | vnish | other
 	FWVer  string `json:"fwVer,omitempty"`
 	Manual bool   `json:"manual,omitempty"` // добавлен вручную
+	MAC    string `json:"mac,omitempty"`    // из ARP при обнаружении: защита от смены IP по DHCP
+	Moved  bool   `json:"moved,omitempty"`  // по этому IP теперь другое устройство
 
-	Online  bool      `json:"online"`
-	Err     string    `json:"error,omitempty"`
-	NoAuth  bool      `json:"noAuth,omitempty"` // стандартный пароль не подошёл
-	State   string    `json:"state,omitempty"`
-	HashHs  float64   `json:"hashHs"` // H/s
-	Algo    string    `json:"algo"`   // sha256 | scrypt | ethash | …
-	TempMax int       `json:"tempMax,omitempty"`
-	PowerW  int       `json:"powerW,omitempty"`
-	InputV  float64   `json:"inputV,omitempty"` // напряжение сети (Whatsminer)
-	BoardV  float64   `json:"boardV,omitempty"` // напряжение на платах (Vnish)
-	Mode    string    `json:"mode,omitempty"`
-	ModeID  string    `json:"modeId,omitempty"`
-	Fans    []int     `json:"fans,omitempty"`
-	Chains  []Chain   `json:"chains,omitempty"`
-	Pool    string    `json:"pool,omitempty"`
-	Uptime  int       `json:"uptime,omitempty"`
-	Seen    time.Time `json:"seen"`
-	Control bool      `json:"control"`             // панель может менять режим
-	Kind    string    `json:"kind"`                // для графика: vnish | stock (Antminer) | whatsminer | other
-	NoWrite bool      `json:"noWrite,omitempty"`   // Whatsminer: запись по API выключена
-	Tuning  bool      `json:"tuning,omitempty"`    // автотюнинг / запуск / разгон — хешрейт ещё не рабочий
-	DevFee  string    `json:"devfee,omitempty"`    // Vnish: статус пула DevFee
-	PoolSt  string    `json:"poolState,omitempty"` // active | offline
+	Online    bool      `json:"online"`
+	Err       string    `json:"error,omitempty"`
+	NoAuth    bool      `json:"noAuth,omitempty"` // стандартный пароль не подошёл
+	State     string    `json:"state,omitempty"`
+	HashHs    float64   `json:"hashHs"`              // H/s
+	NominalHs float64   `json:"nominalHs,omitempty"` // номинал текущего режима / профиля, H/s
+	Algo      string    `json:"algo"`                // sha256 | scrypt | ethash | …
+	TempMax   int       `json:"tempMax,omitempty"`
+	PowerW    int       `json:"powerW,omitempty"`
+	InputV    float64   `json:"inputV,omitempty"` // напряжение сети (Whatsminer)
+	BoardV    float64   `json:"boardV,omitempty"` // напряжение на платах (Vnish)
+	Mode      string    `json:"mode,omitempty"`
+	ModeID    string    `json:"modeId,omitempty"`
+	Fans      []int     `json:"fans,omitempty"`
+	Chains    []Chain   `json:"chains,omitempty"`
+	Pool      string    `json:"pool,omitempty"`
+	Uptime    int       `json:"uptime,omitempty"`
+	Seen      time.Time `json:"seen"`
+	Control   bool      `json:"control"`             // панель может менять режим
+	Kind      string    `json:"kind"`                // для графика: vnish | stock (Antminer) | whatsminer | other
+	NoWrite   bool      `json:"noWrite,omitempty"`   // Whatsminer: запись по API выключена
+	Tuning    bool      `json:"tuning,omitempty"`    // автотюнинг / запуск / разгон — хешрейт ещё не рабочий
+	DevFee    string    `json:"devfee,omitempty"`    // Vnish: статус пула DevFee
+	PoolSt    string    `json:"poolState,omitempty"` // active | offline
 }
 
 type cred struct{ User, Pass string }
@@ -107,12 +110,13 @@ type applied struct {
 }
 
 type store struct {
-	Miners map[string]*Miner      `json:"miners"`
-	Rules  []Rule                 `json:"rules"`
-	Holds  map[string]time.Time   `json:"holds"`
-	Apply  map[string]*applied    `json:"applied"`
-	Watch  map[string]*Watch      `json:"watch"`
-	WState map[string]*watchState `json:"wstate"`
+	Miners   map[string]*Miner      `json:"miners"`
+	Rules    []Rule                 `json:"rules"`
+	Holds    map[string]time.Time   `json:"holds"`
+	Apply    map[string]*applied    `json:"applied"`
+	Watch    map[string]*Watch      `json:"watch"`
+	PrevMode map[string]int         `json:"prevMode"` // сток: режим до сна
+	WState   map[string]*watchState `json:"wstate"`
 }
 
 var (
@@ -128,6 +132,8 @@ var (
 	lastPoll time.Time
 	polling  bool
 	events   []string
+	inflight = map[string]bool{}      // график сейчас применяет действие к ASIC
+	actBusy  = map[string]time.Time{} // ip → когда началось/закончилось последнее действие
 )
 
 func event(f string, a ...any) {
@@ -164,6 +170,9 @@ func load() {
 	}
 	if st.Watch == nil {
 		st.Watch = map[string]*Watch{}
+	}
+	if st.PrevMode == nil {
+		st.PrevMode = map[string]int{}
 	}
 	if st.WState == nil {
 		st.WState = map[string]*watchState{}
@@ -222,10 +231,14 @@ func controllable(m Miner) bool {
 	return kindOf(m) != "other" && !m.NoAuth
 }
 
-// poll — обновить показатели одного ASIC.
-func poll(m Miner) Miner {
+// poll — обновить показатели одного ASIC. Показатели собираются с нуля: от прошлого опроса
+// остаются только опознание и NoWrite, иначе залипают флаги (Tuning, State) из прошлых опросов.
+func poll(prev Miner) Miner {
+	m := Miner{IP: prev.IP, Model: prev.Model, Maker: prev.Maker, FW: prev.FW, FWVer: prev.FWVer,
+		Manual: prev.Manual, MAC: prev.MAC, NoWrite: prev.NoWrite, Seen: prev.Seen}
+	m.Kind = kindOf(m)
+	m.Algo = algoOf(m.Model)
 	c := credFor(m)
-	m.Err, m.NoAuth = "", false
 	keep := m
 	var err error
 	switch {
@@ -248,17 +261,14 @@ func poll(m Miner) Miner {
 		err = cgStatus(m.IP, &m)
 	}
 	if err != nil {
-		keep.Online, keep.Err = false, shortErr(err)
-		keep.Control = false
+		keep.Online, keep.Err, keep.NoAuth = false, shortErr(err), m.NoAuth
 		return keep
 	}
 	m.Online, m.Seen = true, time.Now()
-	m.Kind = kindOf(m)
 	// только что запустился (включение, перезагрузка, пропадало питание) — хешрейт ещё не рабочий
 	if m.Uptime > 0 && m.Uptime < startupGrace {
 		m.Tuning = true
 	}
-	m.Algo = algoOf(m.Model)
 	m.Control = controllable(m)
 	if m.NoAuth {
 		m.Err = "нет доступа — укажите логин и пароль ASIC"
@@ -291,21 +301,49 @@ func pollAll() {
 		list = append(list, *m)
 	}
 	mu.Unlock()
+	macs := arpMACs(*arpPath)
 	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8) // слабые роутеры: не больше 8 опросов сразу
 	res := make([]Miner, len(list))
 	for i, m := range list {
+		if mac := macs[m.IP]; m.MAC != "" && mac != "" && !strings.EqualFold(mac, m.MAC) {
+			// DHCP отдал адрес другому устройству — не шлём ему пароли и команды
+			m.Online, m.Control, m.Moved = false, false, true
+			m.Err = "по этому адресу теперь другое устройство (сменился MAC) — ASIC найдётся по новому адресу при поиске"
+			res[i] = m
+			continue
+		}
 		wg.Add(1)
-		go func(i int, m Miner) { defer wg.Done(); res[i] = poll(m) }(i, m)
+		go func(i int, m Miner) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			res[i] = poll(m)
+		}(i, m)
 	}
 	wg.Wait()
 	mu.Lock()
 	for _, m := range res {
-		if cur := st.Miners[m.IP]; cur != nil {
-			m.Manual = cur.Manual
-			*cur = m
-		}
+		mergeLocked(m)
 	}
 	mu.Unlock()
+}
+
+// mergeLocked — записать свежие показатели (под mu). NoWrite мог поменять applyAction во время опроса;
+// смена режима мимо панели (веб-интерфейс ASIC) — пауза контроля хеша, как после смены панелью.
+func mergeLocked(n Miner) {
+	cur := st.Miners[n.IP]
+	if cur == nil {
+		return
+	}
+	if cur.ModeID != "" && n.ModeID != "" && cur.ModeID != n.ModeID {
+		lastChange[n.IP] = time.Now()
+	}
+	if n.MAC == "" {
+		n.MAC = cur.MAC
+	}
+	n.Manual, n.NoWrite = cur.Manual, cur.NoWrite
+	*cur = n
 }
 
 // doScan — найти ASIC среди соседей роутера и добавленных вручную.
@@ -329,10 +367,23 @@ func doScan() int {
 		}
 	}
 	found := scan(cands)
+	macs := arpMACs(*arpPath)
 	mu.Lock()
 	for _, m := range found {
 		mm := m
+		mm.MAC = macs[m.IP]
+		if old := findByMACLocked(mm.MAC, m.IP); old != "" {
+			migrateIPLocked(old, m.IP) // тот же ASIC получил новый адрес — переносим правила, пароль, контроль
+			event("%s сменил адрес: %s → %s", mm.Model, old, m.IP)
+			st.Miners[m.IP].MAC = mm.MAC
+			continue
+		}
 		st.Miners[m.IP] = &mm
+	}
+	for ip, m := range st.Miners { // старым записям без MAC — запомнить
+		if m.MAC == "" && !m.Moved && macs[ip] != "" {
+			m.MAC = macs[ip]
+		}
 	}
 	if len(found) > 0 {
 		saveLocked()
@@ -380,6 +431,10 @@ func applyAction(m Miner, action string) error {
 	if !controllable(m) {
 		return errNoControl
 	}
+	if !actLock(m.IP) {
+		return errBusy
+	}
+	defer actUnlock(m.IP)
 	action, err := resolveAction(m, action)
 	if err != nil {
 		return err
@@ -400,7 +455,20 @@ func applyAction(m Miner, action string) error {
 		}
 		mu.Unlock()
 	default:
-		err = stockSetPower(m.IP, c.User, c.Pass, action == "on")
+		mode := 1
+		if action == "on" { // включить — вернуть режим, в котором ASIC был до сна (обычный или пониженный)
+			mode = 0
+			mu.Lock()
+			if p, ok := st.PrevMode[m.IP]; ok && (p == 0 || p == 2) {
+				mode = p
+			}
+			mu.Unlock()
+		} else if m.ModeID == "0" || m.ModeID == "2" {
+			mu.Lock()
+			st.PrevMode[m.IP], _ = strconv.Atoi(m.ModeID)
+			mu.Unlock()
+		}
+		err = stockSetPower(m.IP, c.User, c.Pass, mode)
 	}
 	mu.Lock()
 	lastChange[m.IP] = time.Now() // контроль хеша подождёт, пока ASIC выйдет на новый режим
@@ -418,10 +486,7 @@ func applyAction(m Miner, action string) error {
 		}
 	}
 	mu.Lock()
-	if cur := st.Miners[m.IP]; cur != nil {
-		n.Manual = cur.Manual
-		*cur = n
-	}
+	mergeLocked(n)
 	mu.Unlock()
 	if !modeMatches(n, action) {
 		return fmt.Errorf("ASIC принял команду, но режим пока «%s»", n.Mode)
@@ -451,13 +516,19 @@ func actionTitle(m Miner, action string) string {
 }
 
 // schedTick — пройти по ASIC с правилами и выполнить сработавшие.
+var schedMu sync.Mutex // один проход графика за раз (тик из loops и проход после сохранения правил)
+
 func schedTick(now time.Time) {
+	if !schedMu.TryLock() {
+		return
+	}
+	defer schedMu.Unlock()
 	mu.Lock()
 	rules := append([]Rule(nil), st.Rules...)
 	type job struct {
 		m      Miner
 		action string
-		key    string
+		a      *applied
 	}
 	var jobs []job
 	for ip, m := range st.Miners {
@@ -471,49 +542,58 @@ func schedTick(now time.Time) {
 			}
 			delete(st.Holds, ip)
 		}
-		key := r.ID + "@" + ft.Format(time.RFC3339)
+		// в ключе и действие: поменяли режим в правиле — применится сразу, а не со следующего срабатывания
+		key := r.ID + "|" + r.Action + "@" + ft.Format(time.RFC3339)
 		a := st.Apply[ip]
 		if a != nil && a.Key == key && (a.Done || a.Tries >= 3 || now.Sub(a.Last) < 3*time.Minute) {
 			continue
 		}
-		if !m.Online || !m.Control {
+		if !m.Online || !m.Control || inflight[ip] {
 			continue
 		}
-		jobs = append(jobs, job{*m, r.Action, key})
+		if a == nil || a.Key != key {
+			a = &applied{Key: key}
+			st.Apply[ip] = a
+		}
+		a.Tries++ // отметка при отборе — второй проход этот ASIC не возьмёт
+		a.Last = now
+		inflight[ip] = true
+		jobs = append(jobs, job{*m, r.Action, a})
+	}
+	if len(jobs) > 0 {
+		saveLocked()
 	}
 	mu.Unlock()
+	// ASIC переключаются параллельно (не больше 4), цикл опроса и контроль хеша не ждут
+	sem := make(chan struct{}, 4)
 	for _, j := range jobs {
-		mu.Lock()
-		a := st.Apply[j.m.IP]
-		if a == nil || a.Key != j.key {
-			a = &applied{Key: j.key}
-			st.Apply[j.m.IP] = a
-		}
-		a.Tries++
-		a.Last = time.Now()
-		mu.Unlock()
-		if res, err := resolveAction(j.m, j.action); err == nil && modeMatches(j.m, res) {
+		go func(j job) {
+			sem <- struct{}{}
+			defer func() { <-sem; mu.Lock(); delete(inflight, j.m.IP); mu.Unlock() }()
+			if res, err := resolveAction(j.m, j.action); err == nil && modeMatches(j.m, res) {
+				mu.Lock()
+				j.a.Done = true
+				saveLocked()
+				mu.Unlock()
+				return
+			}
+			err := applyAction(j.m, j.action)
 			mu.Lock()
-			a.Done = true
+			if err == nil {
+				j.a.Done = true
+			}
+			if errors.Is(err, errBusy) {
+				j.a.Tries-- // не попытка: повторим, когда ASIC освободится
+			}
+			tries := j.a.Tries
 			saveLocked()
 			mu.Unlock()
-			continue
-		}
-		err := applyAction(j.m, j.action)
-		mu.Lock()
-		if err == nil {
-			a.Done = true
-		}
-		if errors.Is(err, errBusy) {
-			a.Tries-- // не попытка: повторим, когда Vnish закончит
-		}
-		saveLocked()
-		mu.Unlock()
-		if err != nil {
-			event("график: %s → %s — ошибка (попытка %d из 3): %v", j.m.IP, actionTitle(j.m, j.action), a.Tries, err)
-		} else {
-			event("график: %s → %s — ок", j.m.IP, actionTitle(j.m, j.action))
-		}
+			if err != nil {
+				event("график: %s → %s — ошибка (попытка %d из 3): %v", j.m.IP, actionTitle(j.m, j.action), tries, err)
+			} else {
+				event("график: %s → %s — ок", j.m.IP, actionTitle(j.m, j.action))
+			}
+		}(j)
 	}
 }
 
@@ -597,6 +677,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		Until  string  `json:"until"`
 		Rules  []Rule  `json:"rules"`
 		MinHs  float64 `json:"minHs"`
+		Pct    float64 `json:"pct"`
 		Off    bool    `json:"disabled"`
 	}
 	if r.Method == http.MethodPost {
@@ -615,7 +696,14 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		}
 		return *m, true
 	}
-	switch strings.TrimPrefix(r.URL.Path, "/api/") {
+	op := strings.TrimPrefix(r.URL.Path, "/api/")
+	// чтение — GET, всё, что меняет состояние или трогает ASIC, — только POST (защита от <img src=…>)
+	readOnly := map[string]bool{"state": true, "alerts": true, "presets": true, "open": true}
+	if readOnly[op] != (r.Method == http.MethodGet) {
+		jsonOut(w, 405, map[string]any{"error": "метод не разрешён"})
+		return
+	}
+	switch op {
 	case "state":
 		// «в реальном времени»: панель спрашивает каждые 5 с — опрашиваем ASIC, если данные старше 4 с
 		if r.URL.Query().Get("live") == "1" {
@@ -642,6 +730,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		m.Manual = true
+		m.MAC = arpMACs(*arpPath)[m.IP]
 		m = poll(m)
 		mu.Lock()
 		st.Miners[m.IP] = &m
@@ -688,9 +777,13 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		if m.FW == "vnish" {
 			_, err = (&vnishClient{ip: m.IP, pass: c.Pass}).unlock(true)
 		} else if kindOf(m) == "whatsminer" {
-			// проверка пароля: безвредная команда; «запись выключена» — пароль верный
-			if _, err = wmEncCmd(m.IP, c.Pass, map[string]any{"cmd": "set_led", "param": "auto"}); errors.Is(err, errWMNoWrite) {
-				err = nil
+			// проверка пароля: set_led auto — только если светодиод и так в auto (иначе не трогаем ASIC)
+			if mi, e := wmCmd(m.IP, map[string]any{"cmd": "get_miner_info", "info": "ledstat"}); e == nil && str(wmMsg(mi)["ledstat"]) == "auto" {
+				if _, err = wmEncCmd(m.IP, c.Pass, map[string]any{"cmd": "set_led", "param": "auto"}); errors.Is(err, errWMNoWrite) {
+					err = nil
+				}
+			} else {
+				_, err = wmLogin(m.IP, c.Pass) // хотя бы получить токен; пароль проверится при первой команде
 			}
 		} else {
 			err = stockReq(m.IP, "GET", "get_miner_conf.cgi", c.User, c.Pass, nil, nil)
@@ -705,10 +798,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		mu.Unlock()
 		n := poll(m)
 		mu.Lock()
-		if cur := st.Miners[m.IP]; cur != nil {
-			n.Manual = cur.Manual
-			*cur = n
-		}
+		mergeLocked(n)
 		mu.Unlock()
 		jsonOut(w, 200, map[string]any{"ok": true, "message": "Вход проверен, данные сохранены."})
 	case "open":
@@ -721,7 +811,9 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		}
 		u := "http://" + m.IP + "/"
 		c := credFor(m)
+		withCreds := r.URL.Query().Get("creds") == "1" && !m.Moved
 		switch {
+		case !withCreds:
 		case m.FW == "vnish":
 			if tok, err := vnish(m.IP, c.Pass).unlock(false); err == nil {
 				u += "?token=" + url.QueryEscape(tok)
@@ -729,13 +821,9 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		case m.FW == "stock" && m.Maker == "Bitmain":
 			u = "http://" + url.UserPassword(c.User, c.Pass).String() + "@" + m.IP + "/"
 		}
-		if r.URL.Query().Get("go") == "1" {
-			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("Referrer-Policy", "no-referrer")
-			http.Redirect(w, r, u, http.StatusFound)
-			return
-		}
-		jsonOut(w, 200, map[string]any{"url": u})
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		http.Redirect(w, r, u, http.StatusFound)
 	case "reboot":
 		m, ok := miner()
 		if !ok {
@@ -757,7 +845,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		mu.Lock()
-		if in.MinHs == 0 && in.Action == "" { // убрать контроль
+		if in.MinHs == 0 && in.Pct == 0 && in.Action == "" { // убрать контроль
 			delete(st.Watch, m.IP)
 			delete(st.WState, m.IP)
 			saveLocked()
@@ -765,7 +853,10 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 200, map[string]any{"ok": true, "message": "Контроль хеша выключен."})
 			return
 		}
-		wt := Watch{MinHs: in.MinHs, Action: in.Action, Off: in.Off}
+		wt := Watch{MinHs: in.MinHs, Pct: in.Pct, Action: in.Action, Off: in.Off}
+		if wt.Pct > 0 {
+			wt.MinHs = 0
+		}
 		if err := validateWatch(wt); err != nil {
 			mu.Unlock()
 			jsonOut(w, 400, map[string]any{"error": err.Error()})
@@ -784,8 +875,12 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		if wt.Action == "reboot" {
 			act = "перезагрузка и уведомление"
 		}
-		event("контроль хеша %s: не менее %s, при падении — %s", m.IP, fmtHs(wt.MinHs), act)
-		jsonOut(w, 200, map[string]any{"ok": true, "message": "Контроль хеша сохранён: не менее " + fmtHs(wt.MinHs) + ", при падении — " + act + "."})
+		thr := fmtHs(wt.MinHs)
+		if wt.Pct > 0 {
+			thr = strconv.FormatFloat(wt.Pct, 'f', -1, 64) + "% от номинала"
+		}
+		event("контроль хеша %s: не менее %s, при падении — %s", m.IP, thr, act)
+		jsonOut(w, 200, map[string]any{"ok": true, "message": "Контроль хеша сохранён: не менее " + thr + ", при падении — " + act + "."})
 	case "alerts":
 		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 		mu.Lock()
@@ -826,6 +921,9 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		event("вручную: %s → %s — ок", m.IP, actionTitle(m, in.Action))
 		jsonOut(w, 200, map[string]any{"ok": true, "message": "Готово: " + actionTitle(m, in.Action) + "."})
 	case "hold":
+		if _, ok := miner(); !ok {
+			return
+		}
 		mu.Lock()
 		if in.Until == "" {
 			delete(st.Holds, in.IP)
@@ -923,4 +1021,76 @@ func checkPresets(rules []Rule) error {
 		}
 	}
 	return nil
+}
+
+func findByMACLocked(mac, except string) string {
+	if mac == "" {
+		return ""
+	}
+	for ip, m := range st.Miners {
+		if ip != except && strings.EqualFold(m.MAC, mac) {
+			return ip
+		}
+	}
+	return ""
+}
+
+// migrateIPLocked — ASIC переехал на новый IP: перенести запись, пароль, правила, контроль, паузу.
+func migrateIPLocked(old, nw string) {
+	m := st.Miners[old]
+	delete(st.Miners, old)
+	m.IP, m.Moved, m.Err = nw, false, ""
+	st.Miners[nw] = m
+	if c, ok := creds[old]; ok {
+		creds[nw] = c
+		delete(creds, old)
+		saveCredsLocked()
+	}
+	for i := range st.Rules {
+		for j, ip := range st.Rules[i].IPs {
+			if ip == old {
+				st.Rules[i].IPs[j] = nw
+			}
+		}
+	}
+	for _, mp := range []any{st.Watch, st.WState, st.Holds, st.Apply} {
+		switch x := mp.(type) {
+		case map[string]*Watch:
+			if v, ok := x[old]; ok {
+				x[nw] = v
+				delete(x, old)
+			}
+		case map[string]*watchState:
+			if v, ok := x[old]; ok {
+				x[nw] = v
+				delete(x, old)
+			}
+		case map[string]time.Time:
+			if v, ok := x[old]; ok {
+				x[nw] = v
+				delete(x, old)
+			}
+		case map[string]*applied:
+			delete(x, old)
+		}
+	}
+	saveLocked()
+}
+
+// actLock — одно действие на ASIC за раз и пауза 60 с между действиями (график, вручную, Telegram,
+// контроль хеша идут через неё): защита от повторов и наложения команд.
+func actLock(ip string) bool {
+	mu.Lock()
+	defer mu.Unlock()
+	if t, ok := actBusy[ip]; ok && (t.IsZero() || time.Since(t) < time.Minute) {
+		return false
+	}
+	actBusy[ip] = time.Time{} // ноль — выполняется
+	return true
+}
+
+func actUnlock(ip string) {
+	mu.Lock()
+	actBusy[ip] = time.Now()
+	mu.Unlock()
 }

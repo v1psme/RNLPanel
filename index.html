@@ -1252,8 +1252,11 @@ async function asLoad(){if(view!=='asic')return;
     $('as-none').hidden=true;$('as-main').hidden=false;asS=j;if($('as-m').dataset.down){$('as-m').dataset.down='';msg($('as-m'),'','')}if(!asDirty)asRules=JSON.parse(JSON.stringify(j.rules||[]));asRender()}
   catch(e){$('as-none').hidden=true;$('as-main').hidden=false;msg($('as-m'),'err',e.message);$('as-m').dataset.down='1'}}
 let asLive=localStorage.getItem('rn-aslive')==='1',asTick=0;
-$('as-live').checked=asLive;$('as-live').onchange=e=>{asLive=e.target.checked;localStorage.setItem('rn-aslive',asLive?'1':'0');asLoad()};
-setInterval(()=>{asTick++;if(view==='asic'&&!document.hidden&&!busy&&(asLive||asTick%3===0))asLoad()},5000);
+let asLiveAt=Date.now();
+$('as-live').checked=asLive;$('as-live').onchange=e=>{asLive=e.target.checked;asLiveAt=Date.now();localStorage.setItem('rn-aslive',asLive?'1':'0');asLoad()};
+setInterval(()=>{asTick++;
+  if(asLive&&Date.now()-asLiveAt>10*60e3){asLive=false;$('as-live').checked=false;localStorage.setItem('rn-aslive','0');msg($('as-m'),'ok','Обновление в реальном времени выключено через 10 минут — чтобы не нагружать роутер. Включите снова при необходимости.')}
+  if(view==='asic'&&!document.hidden&&!busy&&(asLive||asTick%3===0))asLoad()},5000);
 function asCtl(m){return m.control&&['vnish','stock','whatsminer'].includes(m.kind||m.fw)}
 const asKind=m=>m.kind||m.fw;
 let asPreSel={};
@@ -1270,7 +1273,7 @@ function asRender(){const j=asS,ms=j.miners||[];
   let h='<table class="atbl"><tr><th>IP</th><th>Модель</th><th>Производитель</th><th>Прошивка</th><th class="n">Хешрейт</th><th class="n">Темп.</th><th class="n">Мощность</th><th class="n">Сеть</th><th>Режим</th><th>Контроль хеша</th><th>Статус</th></tr>';
   for(const m of ms){
     const st=!m.online?dot('r')+esc(m.error||'не отвечает'):m.noAuth?dot('y')+'нет доступа':dot('g')+(m.state==='stopped'?'остановлен':'работает');
-    h+='<tr class="ar" data-ip="'+esc(m.ip)+'"><td><a class="alink" data-ip="'+esc(m.ip)+'" href="/api/asic/open?go=1&ip='+encodeURIComponent(m.ip)+'" target="_blank" rel="noopener noreferrer" title="Открыть веб-интерфейс ASIC (вход выполнится сам)">'+esc(m.ip)+' ↗</a></td><td>'+esc(m.model)+'</td><td>'+esc(m.maker||'—')+'</td><td>'+esc(asFw[m.fw]||m.fw)+(m.fwVer&&m.fw!=='stock'?' <span class="hint" style="display:inline">'+esc(m.fwVer)+'</span>':'')+'</td>'+
+    h+='<tr class="ar" data-ip="'+esc(m.ip)+'"><td><a class="alink" data-ip="'+esc(m.ip)+'" href="/api/asic/open?go=1&ip='+encodeURIComponent(m.ip)+'" target="_blank" rel="noopener noreferrer" title="'+((last.settings||{}).requireLogin?'Открыть веб-интерфейс ASIC (вход выполнится сам)':'Открыть веб-интерфейс ASIC. Автовход — только когда вход в панель защищён паролем роутера (Настройки → Вход)')+'">'+esc(m.ip)+' ↗</a></td><td>'+esc(m.model)+'</td><td>'+esc(m.maker||'—')+'</td><td>'+esc(asFw[m.fw]||m.fw)+(m.fwVer&&m.fw!=='stock'?' <span class="hint" style="display:inline">'+esc(m.fwVer)+'</span>':'')+'</td>'+
       '<td class="n">'+(m.online?asHs(m.hashHs)+'/s'+(m.algo&&m.algo!=='sha256'?' <span class="hint" style="display:inline">'+esc(asAlgo[m.algo]||m.algo)+'</span>':''):'—')+'</td><td class="n">'+(m.tempMax?m.tempMax+' °C':'—')+'</td><td class="n">'+(m.powerW?m.powerW+' Вт':'—')+'</td><td class="n">'+(m.inputV?asNum(m.inputV,0)+' В':'—')+'</td>'+
       '<td>'+esc(m.mode||'—')+(j.holds&&j.holds[m.ip]?' <span class="tag n">пауза графика</span>':'')+'</td><td>'+asWatchCell(m)+'</td><td>'+st+'</td></tr>';
     if(asOpen===m.ip)h+='<tr class="ad"><td colspan="11">'+asDetail(m)+'</td></tr>';
@@ -1282,8 +1285,8 @@ function asRender(){const j=asS,ms=j.miners||[];
 }
 const asUnit=m=>['scrypt','ethash','x11','equihash'].includes(m.algo)?['GH',1e9]:['TH',1e12];
 function asWatchCell(m){const w=(asS.watch||{})[m.ip];if(!w)return '<span class="hint" style="display:inline">—</span>';
-  const [u,k]=asUnit(m),bad=w.disabled?false:(!m.online||m.hashHs<w.minHs);
-  return (w.disabled?'<span class="hint" style="display:inline">выкл · </span>':'')+'<span style="color:'+(bad?'var(--bad)':'inherit')+'">≥ '+(+(w.minHs/k).toFixed(1))+' '+u+'</span> <span class="hint" style="display:inline">'+(w.action==='reboot'?'↻ ребут':'🔔')+'</span>'}
+  const [u,k]=asUnit(m),thr=w.pct?m.nominalHs*w.pct/100:w.minHs,bad=w.disabled||!thr?false:(!m.online||m.hashHs<thr);
+  return (w.disabled?'<span class="hint" style="display:inline">выкл · </span>':'')+'<span style="color:'+(bad?'var(--bad)':'inherit')+'" title="'+(w.pct&&thr?'сейчас ≥ '+(+(thr/k).toFixed(1))+' '+u:'')+'">≥ '+(w.pct?w.pct+'% ном.':(+(w.minHs/k).toFixed(1))+' '+u)+'</span> <span class="hint" style="display:inline">'+(w.action==='reboot'?'↻ ребут':'🔔')+'</span>'}
 function asTgHint(){const d=last.device||{};if(!d.paired)return 'Роутер не привязан к подписке RedNetLine — уведомления только в журнале модуля.';
   if(d.telegramLinked===true)return 'Уведомления придут в Telegram от бота RedNetLine.';
   if(d.telegramLinked===false)return '<span class="warn">Telegram не привязан к подписке</span> — привяжите его в личном кабинете, чтобы получать уведомления от бота RedNetLine.';
@@ -1300,10 +1303,10 @@ function asDetail(m){
   if(asS.customCreds&&asS.customCreds[m.ip])g+=row('Вход','свои логин и пароль');
   const w=(asS.watch||{})[m.ip]||{},[u,k]=asUnit(m);
   let wc='<div class="k" style="font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--mut);margin:12px 0 6px">Контроль хеша</div>'+
-    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">не менее <input type="number" id="as-wmin" min="0" step="0.1" style="width:100px" value="'+(w.minHs?+(w.minHs/k).toFixed(1):'')+'" placeholder="'+(m.hashHs?Math.floor(m.hashHs/k*0.9):'')+'"> '+u+'/s'+
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">не менее <input type="number" id="as-wmin" min="0" step="0.1" style="width:100px" value="'+(w.pct?w.pct:w.minHs?+(w.minHs/k).toFixed(1):'')+'" placeholder="'+(w.pct||!m.hashHs?'90':Math.floor(m.hashHs/k*0.9))+'"> <select id="as-wunit" style="width:auto"><option value="abs"'+(w.pct?'':' selected')+'>'+u+'/s</option><option value="pct"'+(w.pct?' selected':'')+(m.nominalHs?'':' disabled')+'>% от номинала</option></select>'+
     ' <span class="hint" style="display:inline">при падении:</span> <select id="as-wact" style="width:auto"><option value="notify"'+(w.action!=='reboot'?' selected':'')+'>только уведомление</option><option value="reboot"'+(w.action==='reboot'?' selected':'')+(asCtl(m)?'':' disabled')+'>перезагрузка + уведомление</option></select>'+
     ' <button class="o" data-a="wsave">Сохранить</button>'+(w.minHs?'<button class="o" data-a="wdel">Выключить</button>':'')+'</div>'+
-    '<p class="hint">Тревога — если хешрейт ниже порога дольше 10 минут (или ASIC не отвечает). Не срабатывает, пока ASIC выключен или спит по команде панели, и 20 минут после смены режима. Перезагрузка — не чаще раза в час; если после неё хешрейт не вернулся — только уведомление. '+asTgHint()+'</p>';
+    '<p class="hint">«% от номинала» — от номинала текущего профиля / режима'+(m.nominalHs?' (сейчас '+asHs(m.nominalHs)+'/s)':', ASIC его не сообщает')+': ночной профиль по графику не вызовет ложной тревоги. Тревога — если хешрейт ниже порога дольше 10 минут (или ASIC не отвечает). Не срабатывает, пока ASIC выключен или спит по команде панели, и 20 минут после смены режима. Перезагрузка — не чаще раза в час; если после неё хешрейт не вернулся — только уведомление. '+asTgHint()+'</p>';
   let a='';
   if(asCtl(m)&&m.fw==='vnish')a+=(m.state==='stopped'?'<button class="o" data-a="on">Запустить майнинг</button>':'<button class="o" data-a="off">Остановить майнинг</button>')+'<br>';
   if(asCtl(m)&&m.fw==='vnish')a+='<select id="as-pre" style="width:auto;max-width:340px"><option value="">профиль…</option></select> <button class="o" data-a="preset">Применить сейчас</button>';
@@ -1328,8 +1331,9 @@ function asBind(){const box=$('as-acts');if(!box)return;const ip=box.dataset.ip,
     if(a==='hold'){const v=$('as-hold').value;if(!v)return;act($('as-m'),()=>api('/api/asic/hold',{ip,until:v}).then(()=>({message:'График для '+ip+' не применяется до '+v.replace('T',' ')})))}
     if(a==='unhold')act($('as-m'),()=>api('/api/asic/hold',{ip,until:''}).then(()=>({message:'Пауза снята'})));
     if(a==='wsave'){const v=parseFloat($('as-wmin').value);if(!(v>0)){msg($('as-m'),'err','Укажите порог хешрейта');return}
-      const [u,k]=asUnit(m);act($('as-m'),()=>api('/api/asic/watch',{ip,minHs:v*k,action:$('as-wact').value}),'Сохраняю…')}
-    if(a==='wdel')act($('as-m'),()=>api('/api/asic/watch',{ip,minHs:0,action:''}));
+      const [u,k]=asUnit(m),pct=$('as-wunit').value==='pct';if(pct&&v>100){msg($('as-m'),'err','Процент — от 1 до 100');return}
+      act($('as-m'),()=>api('/api/asic/watch',pct?{ip,pct:v,action:$('as-wact').value}:{ip,minHs:v*k,action:$('as-wact').value}),'Сохраняю…')}
+    if(a==='wdel')act($('as-m'),()=>api('/api/asic/watch',{ip,minHs:0,pct:0,action:''}));
     if(a==='forget'&&confirm('Убрать '+ip+' из списка? Его данные входа и место в правилах графика удалятся. Если он в сети, поиск найдёт его снова.'))act($('as-m'),()=>api('/api/asic/forget',{ip}));
     if(a==='creds'){$('as-cip').textContent=ip;$('as-cul').hidden=asKind(m)!=='stock';$('as-cu').value=asKind(m)==='stock'?'root':asKind(m)==='whatsminer'?'admin':'';$('as-cp').value='';msg($('as-cm'),'','');$('as-cdlg').dataset.ip=ip;$('as-cdlg').showModal()}
   });
@@ -1444,7 +1448,12 @@ function asTimeline(){const ms=(asS.miners||[]).filter(asCtl).filter(m=>asRules.
 $('as-radd').onclick=()=>{if(!asRules)asRules=[];const v=(asS.miners||[]).filter(asCtl);const k=v.some(m=>asKind(m)==='vnish')?'vnish':v.length?asKind(v[0]):'vnish';
   asRules.push({days:[1,2,3,4,5],at:'18:00',ips:[],action:k==='vnish'?'th:200':'on',_kind:k});asMark();asRulesRender();
   const els=document.querySelectorAll('#as-rules .rc');if(els.length)els[els.length-1].scrollIntoView({behavior:'smooth',block:'center'})};
-$('as-rsave').onclick=()=>act($('as-rm'),async()=>{const rules=asRules.map(r=>({id:r.id||'',name:r.name||'',days:r.days||[],at:r.at||'',ips:r.ips||[],action:r.action||'',disabled:!!r.disabled}));const j=await api('/api/asic/rules',{rules});asDirty=false;$('as-dirty').hidden=true;return j},'Сохраняю график…');
+$('as-rsave').onclick=()=>{const nowT=asNowMin(),sw=[];
+  for(const m of (asS.miners||[]).filter(asCtl)){const c=asAt(m.ip,nowT);if(!c)continue;const r=asRules[c.i];
+    if(r.action==='on'&&(m.modeId==='1'||m.modeId==='off'||m.state==='stopped')||r.action==='off'&&!(m.modeId==='1'||m.modeId==='off'||m.state==='stopped')||(r.action&&!['on','off'].includes(r.action)&&r.action!==m.modeId&&!r.action.startsWith('th:')))sw.push(m.ip+' → '+asActText(r))}
+  if(sw.length&&!confirm('По графику сейчас должны переключиться:\n'+sw.join('\n')+'\n\nСохранить и переключить?'))return;
+  asSaveRules()};
+const asSaveRules=()=>act($('as-rm'),async()=>{const rules=asRules.map(r=>({id:r.id||'',name:r.name||'',days:r.days||[],at:r.at||'',ips:r.ips||[],action:r.action||'',disabled:!!r.disabled}));const j=await api('/api/asic/rules',{rules});asDirty=false;$('as-dirty').hidden=true;return j},'Сохраняю график…');
 async function rsLoad(){if(view!=='set')return;try{rsRender(await api('/api/resources'))}catch(e){}}
 function rsRender(r){
   const ps=r.procs||[],me=ps.find(p=>p.key==='panel')||{},tot=r.memTotalMB||0,used=tot-(r.memAvailMB||0);

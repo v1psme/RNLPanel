@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"strconv"
@@ -101,7 +102,7 @@ func asicBoot() {
 	}
 }
 
-var asicHTTP = &http.Client{Timeout: 90 * time.Second,
+var asicHTTP = &http.Client{Timeout: 200 * time.Second, // применение режима с проверкой — до ~2 мин
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func handleASIC(w http.ResponseWriter, r *http.Request) {
@@ -109,10 +110,26 @@ func handleASIC(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, resp{"notInstalled": true})
 		return
 	}
-	path := "/api/" + strings.TrimPrefix(r.URL.Path, "/api/asic/")
-	u := "http://" + asicAddr + path
-	if r.URL.RawQuery != "" {
-		u += "?" + r.URL.RawQuery
+	op := strings.TrimPrefix(r.URL.Path, "/api/asic/")
+	// чтение — GET, остальное только POST (POST панель пропускает лишь с X-Requested-With: mdui)
+	readOnly := map[string]bool{"state": true, "alerts": true, "presets": true, "open": true}
+	if readOnly[op] != (r.Method == http.MethodGet) {
+		jsonOut(w, 405, resp{"error": "метод не разрешён"})
+		return
+	}
+	q := r.URL.Query()
+	if op == "open" {
+		// логин и пароль ASIC в адресе — только если вход в панель защищён паролем роутера:
+		// иначе любой в домашней сети (гости, «умные» устройства) получил бы пароли ASIC
+		nq := url.Values{"ip": {q.Get("ip")}}
+		if loginRequired() {
+			nq.Set("creds", "1")
+		}
+		q = nq
+	}
+	u := "http://" + asicAddr + "/api/" + op
+	if len(q) > 0 {
+		u += "?" + q.Encode()
 	}
 	req, err := http.NewRequest(r.Method, u, io.LimitReader(r.Body, 1<<20))
 	if err != nil {
@@ -182,7 +199,7 @@ func asicAlertLoop() {
 			if !asicSpamOK(a.IP, a.Kind, time.Now()) {
 				continue
 			}
-			queueASICEvent(a.Kind, asicEvent{IP: a.IP, Model: a.Model, Hashrate: a.Hashrate, Threshold: a.Threshold, Action: a.Action})
+			queueASICEvent(a.Kind, asicEvent{IP: a.IP, Model: cleanModel(a.Model), Hashrate: a.Hashrate, Threshold: a.Threshold, Action: a.Action})
 		}
 		if len(out.Alerts) > 0 {
 			writeSecret(lastFile, []byte(strconv.FormatInt(last, 10)+"\n"))

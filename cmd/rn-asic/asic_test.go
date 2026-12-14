@@ -138,7 +138,7 @@ func TestSchedule(t *testing.T) {
 	if err := validateRules([]Rule{{Days: []int{1, 7}, At: "08:30", IPs: []string{"v"}, Action: "3700"}, {Days: []int{2}, At: "00:00", IPs: []string{"s"}, Action: "off"}}, fw); err != nil {
 		t.Error(err)
 	}
-	if !modeMatches(Miner{FW: "vnish", ModeID: "3700"}, "3700") || !modeMatches(Miner{FW: "stock", ModeID: "1"}, "off") || modeMatches(Miner{FW: "stock", ModeID: "0"}, "off") {
+	if !modeMatches(Miner{FW: "vnish", ModeID: "3700"}, "3700") || !modeMatches(Miner{FW: "stock", ModeID: "1"}, "off") || modeMatches(Miner{FW: "stock", ModeID: "0"}, "off") || !modeMatches(Miner{FW: "stock", ModeID: "2"}, "on") {
 		t.Error("modeMatches")
 	}
 }
@@ -192,20 +192,23 @@ func TestNearestPreset(t *testing.T) {
 }
 
 func TestSetupBusy(t *testing.T) {
-	msk := time.FixedZone("MSK", 3*3600)
-	now := time.Date(2026, 12, 14, 23, 44, 30, 0, msk)
 	busy := "[2026/12/11 14:47:03] INFO: Start mining\n[2026/12/14 23:44:02] INFO: Switching preset to 3520 watt ~ 193 TH\n"
-	if !setupBusy(busy, now) {
+	if !setupBusy(busy) {
 		t.Fatal("must be busy right after switching")
 	}
 	done := busy + "[2026/12/14 23:45:30] INFO: Performance settings setup completed\n"
-	if setupBusy(done, now) {
+	if setupBusy(done) {
 		t.Fatal("completed must not be busy")
 	}
-	if setupBusy(busy, now.Add(20*time.Minute)) {
+	// по часам журнала: прошло 20 минут без завершения — не держим вечно
+	if setupBusy(busy + "[2026/12/15 00:04:30] INFO: Auto-tuning\n") {
 		t.Fatal("stale switching must not block forever")
 	}
-	if setupBusy("[2026/12/14 23:40:00] INFO: Auto-tuning\n", now) {
+	// тюнинг после переключения (до completed) — ещё занят
+	if !setupBusy(busy + "[2026/12/14 23:44:40] INFO: Auto-tuning\n") {
+		t.Fatal("switching in progress")
+	}
+	if setupBusy("[2026/12/14 23:40:00] INFO: Auto-tuning\n") {
 		t.Fatal("auto-tuning is not busy")
 	}
 }
@@ -316,5 +319,28 @@ func TestWatchTuning(t *testing.T) {
 	wmApplySummary(&wmm, sum)
 	if !wmm.Tuning {
 		t.Fatal("upfreq in progress must be tuning")
+	}
+}
+
+func TestWatchPercent(t *testing.T) {
+	t0 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	w := Watch{Pct: 90, Action: "notify"}
+	night := Miner{Online: true, FW: "vnish", HashHs: 100e12, NominalHs: 103e12, State: "mining"} // ночной профиль 100 TH
+	s := watchState{LowSince: t0}
+	if _, act := watchDecide(w, s, night, t0.Add(30*time.Minute), time.Time{}); act != "" {
+		t.Fatal("97% of nominal is fine")
+	}
+	bad := night
+	bad.HashHs = 80e12
+	if _, act := watchDecide(w, s, bad, t0.Add(30*time.Minute), time.Time{}); act != "alert" {
+		t.Fatal("78% of nominal must alert")
+	}
+	unknown := bad
+	unknown.NominalHs = 0
+	if _, act := watchDecide(w, s, unknown, t0.Add(30*time.Minute), time.Time{}); act != "" {
+		t.Fatal("unknown nominal: no guessing")
+	}
+	if validateWatch(Watch{Pct: 150, Action: "notify"}) == nil || validateWatch(Watch{Pct: 90, Action: "notify"}) != nil {
+		t.Fatal("pct validation")
 	}
 }

@@ -117,3 +117,16 @@ func TestASICRunCommand(t *testing.T) {
 		t.Fatal("reboot", last())
 	}
 }
+
+func TestCmdGuards(t *testing.T) {
+	if cmdSeen("a1") || !cmdSeen("a1") {
+		t.Fatal("dedupe")
+	}
+	now := time.Now()
+	if !cmdRateOK("192.168.1.9", now) || cmdRateOK("192.168.1.9", now.Add(time.Minute)) || !cmdRateOK("192.168.1.9", now.Add(6*time.Minute)) {
+		t.Fatal("rate")
+	}
+	if cleanModel("Antminer S21 XP Hyd./x") != "Antminer S21 XP Hyd. x" || cleanModel("Ватсмайнер") != "ASIC" || cleanModel("Whatsminer M30S++_VH70") != "Whatsminer M30S++_VH70" {
+		t.Fatal(cleanModel("Antminer S21 XP Hyd./x"), cleanModel("Ватсмайнер"))
+	}
+}

@@ -45,6 +45,7 @@ func wmApplySummary(m *Miner, sum map[string]any) {
 	if m.HashHs == 0 {
 		m.HashHs = num(s["MHS 5s"]) * 1e6
 	}
+	m.NominalHs = num(s["Target MHS"]) * 1e6
 	m.PowerW = int(num(s["Power"]))
 	m.TempMax = int(num(s["Chip Temp Max"]))
 	m.Uptime = int(num(s["Elapsed"]))

@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"regexp"
 	"strconv"
@@ -128,7 +129,7 @@ func asicItem(m asicMiner, w *asicWatch) map[string]any {
 	case m.State == "stopped" || m.ModeID == "off" || (m.Kind == "stock" && m.ModeID == "1"):
 		st = "stopped"
 	}
-	it := map[string]any{"ip": m.IP, "model": trimTo(m.Model, 64), "hashrate": trimTo(fmtHashrate(m.HashHs), 64),
+	it := map[string]any{"ip": m.IP, "model": cleanModel(m.Model), "hashrate": trimTo(fmtHashrate(m.HashHs), 64),
 		"threshold": nil, "autoReboot": false, "state": st, "tempC": nil, "pool": nil, "devfee": nil}
 	if !m.Online {
 		it["hashrate"] = "нет ответа"
@@ -147,6 +148,21 @@ func asicItem(m asicMiner, w *asicWatch) map[string]any {
 		it["devfee"] = m.DevFee
 	}
 	return it
+}
+
+var modelBad = regexp.MustCompile(`[^A-Za-z0-9 +()_.\-]+`)
+
+// cleanModel — модель в формате сайта: латиница, цифры, пробел, + ( ) _ . -, до 48 символов.
+func cleanModel(s string) string {
+	s = strings.TrimSpace(modelBad.ReplaceAllString(s, " "))
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 48 {
+		s = strings.TrimSpace(s[:48])
+	}
+	if s == "" {
+		return "ASIC"
+	}
+	return s
 }
 
 func trimTo(s string, n int) string {
@@ -243,6 +259,42 @@ type siteCommand struct {
 }
 
 // asicPollCommands — выполнить команды бота; true — были команды.
+var (
+	cmdIDRe   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	cmdTypes  = map[string]bool{"asic_status": true, "asic_reboot": true, "asic_power": true, "asic_threshold": true}
+	cmdMu     sync.Mutex
+	cmdDone   = map[string]bool{} // уже выполненные id — сайт может прислать команду повторно
+	cmdOrder  []string
+	cmdRateIP = map[string]time.Time{} // ip → последняя перезагрузка / вкл-выкл из бота
+)
+
+// cmdSeen — команда уже выполнялась (запоминаем последние 200 id).
+func cmdSeen(id string) bool {
+	cmdMu.Lock()
+	defer cmdMu.Unlock()
+	if cmdDone[id] {
+		return true
+	}
+	cmdDone[id] = true
+	cmdOrder = append(cmdOrder, id)
+	if len(cmdOrder) > 200 {
+		delete(cmdDone, cmdOrder[0])
+		cmdOrder = cmdOrder[1:]
+	}
+	return false
+}
+
+// cmdRateOK — перезагрузка / вкл-выкл одного ASIC из бота не чаще раза в 5 минут.
+func cmdRateOK(ip string, now time.Time) bool {
+	cmdMu.Lock()
+	defer cmdMu.Unlock()
+	if t, ok := cmdRateIP[ip]; ok && now.Sub(t) < 5*time.Minute {
+		return false
+	}
+	cmdRateIP[ip] = now
+	return true
+}
+
 func asicPollCommands() bool {
 	_, body, _, err := siteCall("GET", "/api/device/commands", devToken(), "", nil)
 	if err != nil {
@@ -254,11 +306,29 @@ func asicPollCommands() bool {
 	if json.Unmarshal(body, &r) != nil || len(r.Commands) == 0 {
 		return false
 	}
+	if len(r.Commands) > 20 {
+		r.Commands = r.Commands[:20]
+	}
 	for _, c := range r.Commands {
-		ok, code := asicRunCommand(c)
+		// проверки — до выполнения: без годного id результат не вернуть, и такую команду не выполняем
+		id := strings.Trim(string(c.ID), `"`)
+		if !cmdIDRe.MatchString(id) || !cmdTypes[c.Type] || net.ParseIP(c.IP).To4() == nil {
+			log.Printf("asic: команда сайта отброшена (неверный id / тип / ip)")
+			continue
+		}
+		if cmdSeen(id) {
+			continue
+		}
+		var ok bool
+		var code string
+		if (c.Type == "asic_reboot" || c.Type == "asic_power") && !cmdRateOK(c.IP, time.Now()) {
+			ok, code = false, "busy"
+		} else {
+			ok, code = asicRunCommand(c)
+		}
 		var item any
 		var s asicState
-		if asicGet("/api/state?live=1", &s) == nil {
+		if asicGet("/api/state", &s) == nil {
 			for _, m := range s.Miners {
 				if m.IP == c.IP {
 					item = asicItem(m, s.Watch[m.IP])
@@ -268,10 +338,6 @@ func asicPollCommands() bool {
 		res := map[string]any{"ok": ok, "error": nil, "asic": item}
 		if !ok {
 			res["error"] = code
-		}
-		id := strings.Trim(string(c.ID), `"`)
-		if _, err := strconv.Atoi(id); err != nil && !regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`).MatchString(id) {
-			continue
 		}
 		if _, _, _, err := siteCall("POST", "/api/device/commands/"+id+"/result", devToken(), "", res); err != nil {
 			log.Printf("asic: результат команды %s не отправлен: %v", id, err)

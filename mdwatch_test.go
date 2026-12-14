@@ -50,3 +50,12 @@ func TestMdLogClock(t *testing.T) {
 		t.Fatal("want 0 without stamps")
 	}
 }
+
+func TestMdLogClockForeignMtime(t *testing.T) {
+	msk := time.FixedZone("MSK", 3*3600)
+	text := "2026/12/14 15:30:15 [INFO] x\n"
+	// mtime сдвинут на 7 минут сверх пояса (обрезка журнала) — сдвигу не верим
+	if off := mdLogClock(text, time.Date(2026, 12, 14, 18, 37, 15, 0, msk)); off != mdClockUnknown {
+		t.Fatal(off)
+	}
+}

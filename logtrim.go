@@ -27,6 +27,7 @@ var trimmedLogs = []string{
 	xkeenJobLog,
 	"/opt/var/log/rn-freeturn.log",
 	"/opt/var/log/rn-qwdtt.log",
+	"/opt/var/log/rn-asic.log",
 }
 
 // trimLog — обрезать файл до последних keep байт, если он больше max; true — обрезан.

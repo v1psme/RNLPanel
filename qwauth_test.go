@@ -14,6 +14,9 @@ func TestQwAuthFails(t *testing.T) {
 	if n := qwAuthFails(text); n != 1 {
 		t.Fatalf("after READY got %d, want 1", n)
 	}
+	if n := qwAuthFails(strings.Repeat(line, 60) + "x [PANEL-RESTART] y\n" + line + line); n != 2 {
+		t.Fatalf("after restart marker got %d, want 2", n)
+	}
 }
 
 func TestSemverRn(t *testing.T) {

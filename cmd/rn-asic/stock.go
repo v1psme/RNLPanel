@@ -116,14 +116,15 @@ func stockReq(ip, method, cgi, user, pass string, body []byte, out any) error {
 
 type stockStats struct {
 	Stats []struct {
-		Elapsed  float64 `json:"elapsed"`
-		Rate5s   float64 `json:"rate_5s"`
-		Rate30m  float64 `json:"rate_30m"`
-		RateUnit string  `json:"rate_unit"`
-		Fan      []int   `json:"fan"`
-		Mode     int     `json:"miner-mode"`
-		Power    float64 `json:"power"` // есть не у всех прошивок
-		Chain    []struct {
+		Elapsed   float64 `json:"elapsed"`
+		Rate5s    float64 `json:"rate_5s"`
+		Rate30m   float64 `json:"rate_30m"`
+		RateIdeal float64 `json:"rate_ideal"`
+		RateUnit  string  `json:"rate_unit"`
+		Fan       []int   `json:"fan"`
+		Mode      int     `json:"miner-mode"`
+		Power     float64 `json:"power"` // есть не у всех прошивок
+		Chain     []struct {
 			Index    int       `json:"index"`
 			FreqAvg  float64   `json:"freq_avg"`
 			RateReal float64   `json:"rate_real"`
@@ -142,6 +143,7 @@ func stockApplyStats(m *Miner, s stockStats) {
 	if st.Rate30m > 0 { // мгновенное значение у E9/L9 скачет в разы
 		m.HashHs = st.Rate30m * k
 	}
+	m.NominalHs = st.RateIdeal * k
 	m.Uptime = int(st.Elapsed)
 	m.Fans = st.Fan
 	m.PowerW = int(st.Power)
@@ -190,23 +192,33 @@ func stockStatus(m *Miner, user, pass string) error {
 	return nil
 }
 
-// stockSetPower: «on» — обычный режим, «off» — сон. Форма — как у веб-интерфейса Bitmain: текущие
-// пулы (с паролями воркеров, они уходят только обратно на сам ASIC), вентиляторы и частота без изменений.
-func stockSetPower(ip, user, pass string, on bool) error {
+// stockSetPower — режим работы стока: 1 — сон, 0 — обычный, 2 — пониженное потребление.
+// Форма — как у веб-интерфейса Bitmain: текущие пулы (с паролями воркеров — они уходят только обратно
+// на сам ASIC), вентиляторы и частота без изменений. Если ASIC отдал настройки не полностью — не пишем:
+// неполная форма могла бы стереть пулы.
+func stockSetPower(ip, user, pass string, mode int) error {
 	var conf map[string]any
 	if err := stockReq(ip, "GET", "get_miner_conf.cgi", user, pass, nil, &conf); err != nil {
 		return err
 	}
-	mode := 1
-	if on {
-		mode = 0
+	ps, ok := conf["pools"].([]any)
+	if !ok || len(ps) == 0 || conf["bitmain-fan-pwm"] == nil || conf["bitmain-freq-level"] == nil {
+		return errors.New("ASIC отдал настройки не полностью — режим не меняю, чтобы не стереть пулы")
 	}
 	var pools []map[string]string
-	if ps, _ := conf["pools"].([]any); ps != nil {
-		for _, x := range ps {
-			p, _ := x.(map[string]any)
-			pools = append(pools, map[string]string{"url": str(p["url"]), "user": str(p["user"]), "pass": str(p["pass"])})
+	urls := 0
+	for _, x := range ps {
+		p, _ := x.(map[string]any)
+		if p == nil {
+			return errors.New("ASIC отдал пулы в незнакомом виде — режим не меняю")
 		}
+		if str(p["url"]) != "" {
+			urls++
+		}
+		pools = append(pools, map[string]string{"url": str(p["url"]), "user": str(p["user"]), "pass": str(p["pass"])})
+	}
+	if urls == 0 {
+		return errors.New("на ASIC не настроен ни один пул — режим не меняю")
 	}
 	for len(pools) < 3 {
 		pools = append(pools, map[string]string{"url": "", "user": "", "pass": ""})

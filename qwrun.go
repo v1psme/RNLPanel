@@ -431,12 +431,24 @@ func qwAutoRestart() {
 	go qwApplyConf(true)
 }
 
+var qwAuthBackoff = 10 * time.Minute
+
+// qwMarkLog — отметка в журнале клиента: старые отказы до неё не считаются.
+func qwMarkLog() {
+	if f, err := os.OpenFile(qwLog, os.O_APPEND|os.O_WRONLY, 0644); err == nil {
+		f.WriteString(time.Now().Format("2006/01/02 15:04:05") + " [PANEL-RESTART] перезапуск панелью\n")
+		f.Close()
+	}
+}
+
 // qwAuthFails — сколько отказов авторизации TURN (401) в журнале после последнего поднятого потока.
 // Клиент пишет «TURN Allocate: Allocate error response (error 401: Unauthorized)»; «Ошибка авторизации
 // TURN» — только первые отказы на каждых кредах.
 func qwAuthFails(text string) int {
-	if i := strings.LastIndex(text, "[READY]"); i >= 0 {
-		text = text[i:]
+	for _, mark := range []string{"[READY]", "[PANEL-RESTART]"} {
+		if i := strings.LastIndex(text, mark); i >= 0 {
+			text = text[i:]
+		}
 	}
 	n := 0
 	for _, l := range strings.Split(text, "\n") {
@@ -456,10 +468,20 @@ func qwAuthLoopCheck() {
 	if !s.Enabled || time.Since(s.restarted) < 10*time.Minute || time.Since(s.started) < 2*time.Minute || pidOf("rn-qwdtt") == "" {
 		return
 	}
-	n := qwAuthFails(tailFile(qwLog, 64<<10))
-	if n < 50 {
+	if time.Since(s.restarted) < qwAuthBackoff {
 		return
 	}
+	n := qwAuthFails(tailFile(qwLog, 64<<10))
+	if n < 50 {
+		qwAuthBackoff = 10 * time.Minute // поток поднялся / отказов нет — пауза снова короткая
+		return
+	}
+	// следующий такой перезапуск — через вдвое больший интервал (до 6 ч): если клиент не поднимается
+	// по другой причине (нет сети), не стираем креды VK каждые 10 минут
+	if qwAuthBackoff < 6*time.Hour {
+		qwAuthBackoff *= 2
+	}
+	qwMarkLog()
 	os.Remove(qwDir() + "/teams.json")
 	log.Printf("qwdtt: auto restart (%d отказов авторизации VK без рабочих потоков — креды VK Teams сброшены)", n)
 	qwMu.Lock()

@@ -169,6 +169,7 @@ type Preset struct {
 func vnApplySummary(m *Miner, s vnSummary) {
 	m.State = s.Miner.MinerStatus.State
 	m.HashHs = s.Miner.HrRealtime * 1e9 // GH/s (hr_measure)
+	m.NominalHs = s.Miner.HrNominal * 1e9
 	m.TempMax = int(s.Miner.ChipTemp.Max)
 	m.PowerW = int(s.Miner.Power)
 	m.Fans = nil
@@ -260,9 +261,18 @@ func vnSetPreset(ip, pass, preset string) error {
 	if oc == nil {
 		return errors.New("Vnish не отдал настройки разгона")
 	}
-	if busy, err := vnSetupBusy(c); err == nil && busy {
+	vnSwMu.Lock()
+	recent := time.Since(vnLastSwitch[ip]) < 3*time.Minute
+	vnSwMu.Unlock()
+	if recent {
 		return errBusy
 	}
+	if busy, _ := vnSetupBusy(c); busy {
+		return errBusy
+	}
+	vnSwMu.Lock()
+	vnLastSwitch[ip] = time.Now()
+	vnSwMu.Unlock()
 	oc["preset"] = preset
 	var res struct {
 		Restart bool `json:"restart_required"`
@@ -286,19 +296,21 @@ var errBusy = errors.New("Vnish ещё применяет прошлый про�
 // («Performance settings setup completed», «Start mining» или «Mining stopped» после него) и было не раньше 15 мин назад.
 func vnSetupBusy(c *vnishClient) (bool, error) {
 	var raw json.RawMessage
-	if err := c.do("GET", "/logs/status", nil, true, &raw); err != nil {
-		// журнал может прийти не JSON-ом — читаем текстом
-		b, err2 := c.text("/logs/status")
-		if err2 != nil {
-			return false, err
+	err := c.do("GET", "/logs/status", nil, true, &raw)
+	var log string
+	if err != nil {
+		if strings.Contains(err.Error(), "HTTP 404") {
+			return false, nil // прошивка без этого журнала — проверить нечем, остаётся локальная пауза
 		}
-		return setupBusy(b, time.Now()), nil
+		b, err2 := c.text("/logs/status") // журнал может прийти не JSON-ом
+		if err2 != nil {
+			return true, err // не прочитали — считаем занятым (лучше отложить, чем сорвать майнинг)
+		}
+		log = b
+	} else if json.Unmarshal(raw, &log) != nil {
+		log = string(raw)
 	}
-	var s string
-	if json.Unmarshal(raw, &s) != nil {
-		s = string(raw)
-	}
-	return setupBusy(s, time.Now()), nil
+	return setupBusy(log), nil
 }
 
 func (c *vnishClient) text(p string) (string, error) {
@@ -320,24 +332,48 @@ func (c *vnishClient) text(p string) (string, error) {
 	return string(b), nil
 }
 
-func setupBusy(log string, now time.Time) bool {
+// setupBusy — по журналу статуса Vnish: последнее «Switching preset» ещё не завершилось
+// («Performance settings setup completed», «Start mining» или «Mining stopped» после него).
+// Возраст считаем по часам самого журнала (последняя строка со временем), а не по часам роутера:
+// пояса ASIC и роутера могут различаться (UTC и МСК).
+func setupBusy(log string) bool {
 	lines := strings.Split(log, "\n")
+	var logNow time.Time
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-400; i-- {
+		if t, ok := logStamp(lines[i]); ok {
+			logNow = t
+			break
+		}
+	}
 	for i := len(lines) - 1; i >= 0 && i >= len(lines)-400; i-- {
 		l := lines[i]
 		switch {
 		case strings.Contains(l, "Performance settings setup completed"), strings.Contains(l, "Start mining"), strings.Contains(l, "Mining stopped"):
 			return false
 		case strings.Contains(l, "Switching preset"):
-			if len(l) > 21 && l[0] == '[' {
-				if t, err := time.ParseInLocation("2006/01/02 15:04:05", l[1:20], now.Location()); err == nil && now.Sub(t) > 15*time.Minute {
-					return false
-				}
+			if t, ok := logStamp(l); ok && !logNow.IsZero() && logNow.Sub(t) > 15*time.Minute {
+				return false
 			}
 			return true
 		}
 	}
 	return false
 }
+
+func logStamp(l string) (time.Time, bool) {
+	if len(l) > 21 && l[0] == '[' {
+		if t, err := time.Parse("2006/01/02 15:04:05", l[1:20]); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// vnLastSwitch — когда панель сама меняла профиль: не чаще раза в 3 минуты, даже если журнал не помог.
+var (
+	vnSwMu       sync.Mutex
+	vnLastSwitch = map[string]time.Time{}
+)
 
 var (
 	psMu    sync.Mutex

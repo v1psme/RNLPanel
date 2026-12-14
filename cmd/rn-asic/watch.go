@@ -23,8 +23,9 @@ const (
 
 // Watch — настройка контроля для ASIC (хранится в state.json).
 type Watch struct {
-	MinHs  float64 `json:"minHs"`  // H/s
-	Action string  `json:"action"` // notify | reboot
+	MinHs  float64 `json:"minHs"`         // H/s (если Pct не задан)
+	Pct    float64 `json:"pct,omitempty"` // порог в % от номинала текущего режима / профиля
+	Action string  `json:"action"`        // notify | reboot
 	Off    bool    `json:"disabled,omitempty"`
 }
 
@@ -96,15 +97,28 @@ func intentionallyOff(m Miner) bool {
 
 // watchDecide — что делать с ASIC на этом шаге (чистая функция для тестов).
 // Возвращает новое состояние и действие: "" | "alert" | "reboot" | "recovered".
+// threshold — порог для ASIC сейчас (H/s); 0 — проверить нельзя (номинал неизвестен).
+func (w Watch) threshold(m Miner) float64 {
+	if w.Pct > 0 {
+		return m.NominalHs * w.Pct / 100
+	}
+	return w.MinHs
+}
+
 func watchDecide(w Watch, s watchState, m Miner, now, changed time.Time) (watchState, string) {
-	if w.Off || w.MinHs <= 0 {
+	if w.Off || (w.MinHs <= 0 && w.Pct <= 0) {
 		return watchState{LastReboot: s.LastReboot}, ""
+	}
+	thr := w.threshold(m)
+	if m.Online && thr <= 0 { // порог в % без известного номинала — не гадаем
+		s.LowSince = time.Time{}
+		return s, ""
 	}
 	if m.Online && (intentionallyOff(m) || m.Tuning) || now.Sub(changed) < watchAfterChange {
 		s.LowSince = time.Time{}
 		return s, ""
 	}
-	low := !m.Online || m.HashHs < w.MinHs
+	low := !m.Online || m.HashHs < thr
 	if !low {
 		if s.Alerted {
 			return watchState{LastReboot: s.LastReboot}, "recovered"
@@ -128,6 +142,10 @@ func watchDecide(w Watch, s watchState, m Miner, now, changed time.Time) (watchS
 }
 
 func rebootMiner(m Miner) error {
+	if !actLock(m.IP) {
+		return errBusy
+	}
+	defer actUnlock(m.IP)
 	c := credFor(m)
 	switch kindOf(m) {
 	case "vnish":
@@ -150,6 +168,7 @@ func watchTick(now time.Time) {
 		action string
 	}
 	var jobs []job
+	dirty := false
 	for ip, w := range st.Watch {
 		m := st.Miners[ip]
 		if m == nil || w == nil {
@@ -165,6 +184,9 @@ func watchTick(now time.Time) {
 			changed = now // пауза графика — не мешаем ручной работе
 		}
 		ns, act := watchDecide(*w, *s, *m, now, changed)
+		if ns != *s {
+			dirty = true
+		}
 		*s = ns
 		if act != "" {
 			jobs = append(jobs, job{*m, *w, act})
@@ -177,7 +199,10 @@ func watchTick(now time.Time) {
 		if m.Online {
 			have = fmtHs(m.HashHs)
 		}
-		need := fmtHs(w.MinHs)
+		need := fmtHs(w.threshold(m))
+		if w.Pct > 0 && m.NominalHs <= 0 {
+			need = fmtHs(0)
+		}
 		switch j.action {
 		case "recovered":
 			event("контроль хеша: %s восстановился — %s (порог %s)", m.IP, have, need)
@@ -210,16 +235,22 @@ func watchTick(now time.Time) {
 			mu.Unlock()
 		}
 	}
-	mu.Lock()
-	saveLocked()
-	mu.Unlock()
+	if dirty || len(jobs) > 0 { // не писать state.json каждую минуту — флеш роутера
+		mu.Lock()
+		saveLocked()
+		mu.Unlock()
+	}
 }
 
 func validateWatch(w Watch) error {
 	if w.Off {
 		return nil
 	}
-	if w.MinHs <= 0 || math.IsNaN(w.MinHs) || math.IsInf(w.MinHs, 0) {
+	if w.Pct != 0 {
+		if !(w.Pct > 0 && w.Pct <= 100) {
+			return errors.New("порог в процентах — от 1 до 100")
+		}
+	} else if w.MinHs <= 0 || math.IsNaN(w.MinHs) || math.IsInf(w.MinHs, 0) {
 		return errors.New("укажите порог хешрейта больше нуля")
 	}
 	if w.Action != "notify" && w.Action != "reboot" {

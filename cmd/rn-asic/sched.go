@@ -147,7 +147,7 @@ func modeMatches(m Miner, action string) bool {
 	case m.FW == "vnish":
 		return m.ModeID == action
 	case action == "on":
-		return m.ModeID == "0"
+		return m.ModeID == "0" || m.ModeID == "2"
 	case action == "off":
 		return m.ModeID == "1"
 	}

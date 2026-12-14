@@ -24,6 +24,25 @@ func arpNeighbors(path string) []string {
 	return parseARP(f)
 }
 
+// arpMACs — ip → MAC (только разрешённые записи).
+func arpMACs(path string) map[string]string {
+	out := map[string]string{}
+	f, err := os.Open(path)
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Scan()
+	for sc.Scan() {
+		x := strings.Fields(sc.Text())
+		if len(x) >= 4 && x[2] == "0x2" && x[3] != "00:00:00:00:00:00" {
+			out[x[0]] = strings.ToLower(x[3])
+		}
+	}
+	return out
+}
+
 func parseARP(r io.Reader) []string {
 	var out []string
 	seen := map[string]bool{}
