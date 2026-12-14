@@ -161,8 +161,20 @@ func trimTo(s string, n int) string {
 
 // ---------- управление из бота ----------
 
+// asicShareEnabled — показывать ASIC в подписке (кабинет и бот).
+func asicShareEnabled() bool {
+	return getSettings().ASICShare && asicSpec.installed() != "" && siteKnowsASIC()
+}
+
+// asicTgEnabled — управлять ASIC из бота: только вместе с показом и при привязанном Telegram.
 func asicTgEnabled() bool {
-	return getSettings().ASICTgControl && asicSpec.installed() != "" && siteKnowsASIC()
+	return asicShareEnabled() && getSettings().ASICTgControl && telegramLinked()
+}
+
+func telegramLinked() bool {
+	devMu.Lock()
+	defer devMu.Unlock()
+	return devState.cfg != nil && devState.cfg.TelegramLinked != nil && *devState.cfg.TelegramLinked
 }
 
 func asicTgLoop() {
@@ -171,7 +183,7 @@ func asicTgLoop() {
 	_, err := os.Stat(rnDir + "/asic-shared")
 	wasOn := err == nil
 	for {
-		if !asicTgEnabled() && wasOn && siteKnowsASIC() {
+		if !asicShareEnabled() && wasOn && siteKnowsASIC() {
 			// доступ отозван — убрать ASIC из подписки (кабинет и бот)
 			if _, _, _, err := siteCall("POST", "/api/device/asics", devToken(), "", map[string]any{"asics": []any{}}); err == nil {
 				wasOn = false
@@ -180,7 +192,7 @@ func asicTgLoop() {
 				log.Printf("asic: доступ из подписки выключен — список ASIC на сайте очищен")
 			}
 		}
-		if asicTgEnabled() {
+		if asicShareEnabled() {
 			if !wasOn {
 				writeSecret(rnDir+"/asic-shared", []byte("1\n"))
 			}
@@ -190,7 +202,7 @@ func asicTgLoop() {
 					lastInv = time.Now()
 				}
 			}
-			if asicPollCommands() {
+			if asicTgEnabled() && asicPollCommands() {
 				lastInv = time.Time{} // после команды — свежий список
 			}
 		}
@@ -216,7 +228,7 @@ func asicSendInventory() error {
 		}
 		list = append(list, asicItem(m, s.Watch[m.IP]))
 	}
-	_, _, _, err := siteCall("POST", "/api/device/asics", devToken(), "", map[string]any{"asics": list})
+	_, _, _, err := siteCall("POST", "/api/device/asics", devToken(), "", map[string]any{"asics": list, "control": asicTgEnabled()})
 	if err != nil {
 		log.Printf("asic: список для бота не отправлен: %v", err)
 	}

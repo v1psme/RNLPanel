@@ -81,7 +81,8 @@ type Settings struct {
 	// ASIC и Telegram: уведомления (по умолчанию включены), управление из бота (по умолчанию выключено),
 	// защита от спама — не чаще раза в N минут на ASIC и тип уведомления
 	ASICNotifyOff bool `json:"asicNotifyOff"`
-	ASICTgControl bool `json:"asicTgControl"`
+	ASICShare     bool `json:"asicShare"`     // отображать мои устройства в подписке
+	ASICTgControl bool `json:"asicTgControl"` // управление ASIC через Telegram
 	ASICSpamMin   int  `json:"asicSpamMin"`
 }
 
@@ -815,10 +816,10 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 
 	case "/api/settings":
 		var in struct {
-			RequireLogin, AutoUpdate, Watchdog *bool
-			WatchInterval                      *int
-			ASICNotify, ASICTgControl          *bool
-			ASICSpamMin                        *int
+			RequireLogin, AutoUpdate, Watchdog   *bool
+			WatchInterval                        *int
+			ASICNotify, ASICTgControl, ASICShare *bool
+			ASICSpamMin                          *int
 		}
 		if readJSON(r, &in) != nil {
 			jsonOut(w, 400, resp{"error": "неверный запрос"})
@@ -842,9 +843,19 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			settings.ASICNotifyOff = !*in.ASICNotify
 			m = append(m, map[bool]string{true: "Уведомления ASIC в Telegram включены.", false: "Уведомления ASIC в Telegram выключены (в журнале модуля остаются)."}[*in.ASICNotify])
 		}
+		if in.ASICShare != nil {
+			settings.ASICShare = *in.ASICShare
+			if !*in.ASICShare {
+				settings.ASICTgControl = false // управление без показа не имеет смысла
+			}
+			m = append(m, map[bool]string{true: "Устройства показываются в подписке (появятся в течение минуты).", false: "Устройства скрыты из подписки, управление через Telegram выключено."}[*in.ASICShare])
+		}
 		if in.ASICTgControl != nil {
 			settings.ASICTgControl = *in.ASICTgControl
-			m = append(m, map[bool]string{true: "Доступ к ASIC из подписки включён: список появится в подписке в течение минуты.", false: "Доступ к ASIC из подписки выключен: список на сайте очистится в течение минуты."}[*in.ASICTgControl])
+			if *in.ASICTgControl {
+				settings.ASICShare = true
+			}
+			m = append(m, map[bool]string{true: "Управление ASIC через Telegram включено.", false: "Управление ASIC через Telegram выключено."}[*in.ASICTgControl])
 		}
 		if in.ASICSpamMin != nil {
 			v := *in.ASICSpamMin

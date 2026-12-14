@@ -666,7 +666,8 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
       <div class="ph"><h2>ASIC и Telegram</h2></div>
       <div class="hint" id="atg-st" style="margin:0 0 6px"></div>
       <label class="chk"><span class="sw"><input type="checkbox" id="atg-notify"><i></i></span><span>Уведомления контроля хеша в Telegram<br><span class="hint">Бот RedNetLine пришлёт сообщение, когда хешрейт ASIC упал ниже порога, ASIC перезагружен или восстановился. В журнале модуля ASIC события пишутся всегда.</span></span></label>
-      <label class="chk"><span class="sw"><input type="checkbox" id="atg-ctl"><i></i></span><span>Доступ к ASIC из подписки<br><span class="hint">ASIC роутера (модель, хешрейт, температура, состояние, порог) показываются в подписке — в личном кабинете RedNetLine и в Telegram-боте, и из бота ими можно управлять: перезагрузка, запуск / остановка майнинга, порог контроля хеша и автоперезагрузка. Команды принимаются только от Telegram, привязанного к этой подписке; перезагрузку и остановку бот подтверждает кнопкой. Пароли ASIC и воркеры пулов не передаются. Выключите — список ASIC на сайте сразу очистится.</span></span></label>
+      <label class="chk"><span class="sw"><input type="checkbox" id="atg-share"><i></i></span><span>Отображать мои устройства в подписке<br><span class="hint">ASIC роутера (модель, IP, хешрейт, температура, состояние, порог контроля хеша) видны в подписке — в личном кабинете RedNetLine и в Telegram-боте. Только просмотр. Пароли ASIC и воркеры пулов не передаются. Выключите — список на сайте сразу очистится.</span></span></label>
+      <label class="chk"><span class="sw"><input type="checkbox" id="atg-ctl"><i></i></span><span>Управление ASIC через Telegram<br><span class="hint">Бот подписки сможет перезагружать ASIC, запускать / останавливать майнинг, менять порог контроля хеша и автоперезагрузку. Команды принимаются только от Telegram, привязанного к этой подписке; перезагрузку и остановку бот подтверждает кнопкой. Требует включённого отображения устройств и привязанного Telegram.</span></span></label>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><span>Защита от спама: об одном ASIC не чаще раза в</span><input type="number" id="atg-spam" min="1" max="1440" style="width:80px"> мин <button class="o" id="b-atg-spam">Сохранить</button></div>
       <p class="hint">Контроль хеша и его журнал работают на роутере всегда — эти настройки касаются только Telegram.</p>
       <div id="atg-m" class="msg"></div>
@@ -998,8 +999,8 @@ async function refresh(){
   {const tg=d.telegramLinked,inst=!!(cl.asic&&cl.asic.installed);
    $('atg-st').innerHTML=!d.paired?'Роутер не привязан к подписке RedNetLine — Telegram недоступен.':tg===true?dot('g')+'Telegram привязан к подписке.':tg===false?dot('y')+'Telegram не привязан к подписке — привяжите его в личном кабинете RedNetLine.':dot('')+'Сайт RedNetLine ещё не поддерживает уведомления ASIC — заработает после его обновления.';
    if(!inst)$('atg-st').innerHTML+=' Модуль ASIC не установлен (вкладка «ASIC»).';
-   $('atg-notify').checked=!st.asicNotifyOff; $('atg-ctl').checked=!!st.asicTgControl;
-   $('atg-notify').disabled=tg!==true; $('atg-ctl').disabled=(!d.paired||tg===undefined)&&!st.asicTgControl;
+   $('atg-notify').checked=!st.asicNotifyOff; $('atg-share').checked=!!st.asicShare; $('atg-ctl').checked=!!st.asicTgControl;
+   $('atg-notify').disabled=tg!==true; $('atg-share').disabled=(!d.paired||tg===undefined)&&!st.asicShare; $('atg-ctl').disabled=tg!==true&&!st.asicTgControl;
    if(document.activeElement!==$('atg-spam'))$('atg-spam').value=st.asicSpamMin||5;}
   if(document.activeElement!==$('wdi'))$('wdi').value=st.watchInterval||60;
   $('out').hidden=!st.requireLogin; $('ver').textContent=s.panel||'';
@@ -1174,7 +1175,8 @@ $('wd').onchange=e=>setOpt($('pm'),{watchdog:e.target.checked});
 $('burst').onchange=e=>act($('rm'),()=>api('/api/action',{action:e.target.checked?'burst-on':'burst-off'}));
 $('autoupd').onchange=e=>setOpt($('um'),{autoUpdate:e.target.checked});
 $('atg-notify').onchange=e=>setOpt($('atg-m'),{asicNotify:e.target.checked});
-$('atg-ctl').onchange=e=>{if(e.target.checked&&!confirm('Показывать ASIC этого роутера в подписке RedNetLine (личный кабинет и Telegram-бот) и разрешить управлять ими из бота? Команды принимаются только от Telegram, привязанного к подписке.')){e.target.checked=false;return}setOpt($('atg-m'),{asicTgControl:e.target.checked})};
+$('atg-share').onchange=e=>{if(e.target.checked&&!confirm('Показывать ASIC этого роутера в подписке RedNetLine (личный кабинет и Telegram-бот)? Только просмотр, без паролей и воркеров.')){e.target.checked=false;return}setOpt($('atg-m'),{asicShare:e.target.checked})};
+$('atg-ctl').onchange=e=>{if(e.target.checked&&!confirm('Разрешить управлять ASIC этого роутера из Telegram-бота RedNetLine (перезагрузка, запуск / остановка, порог)? Команды принимаются только от Telegram, привязанного к подписке. Отображение устройств в подписке тоже включится.')){e.target.checked=false;return}setOpt($('atg-m'),{asicTgControl:e.target.checked})};
 $('b-atg-spam').onclick=()=>{const n=parseInt($('atg-spam').value,10);if(!(n>=1&&n<=1440)){msg($('atg-m'),'err','От 1 до 1440 минут');return}setOpt($('atg-m'),{asicSpamMin:n})};
 $('reqlogin').onchange=e=>{const on=e.target.checked;
   if(!on&&!confirm('Открывать панель без пароля для всех устройств домашней сети?')){e.target.checked=true;return}
