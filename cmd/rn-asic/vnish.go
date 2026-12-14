@@ -188,13 +188,32 @@ func vnApplySummary(m *Miner, s vnSummary) {
 	if vn > 0 {
 		m.BoardV = vsum / float64(vn) / 1000
 	}
-	m.Pool = ""
+	m.Pool, m.PoolSt, m.DevFee = "", "offline", ""
 	for _, p := range s.Miner.Pools {
-		if p.Type != "DevFee" && p.Status == "active" {
-			m.Pool = p.URL
-			break
+		switch {
+		case p.Type == "DevFee" || p.Type == "Refund":
+			if m.DevFee == "" || p.Status == "active" {
+				m.DevFee = p.Status
+			}
+		case p.Status == "active" && m.Pool == "":
+			m.Pool, m.PoolSt = p.URL, "active"
 		}
 	}
+	switch m.State {
+	case "auto-tuning", "starting", "initializing", "restarting", "tuning":
+		m.Tuning = true
+	default:
+		m.Tuning = false
+	}
+}
+
+// vnSetMining — остановить / запустить майнинг (как кнопки Stop / Start в веб-интерфейсе Vnish).
+func vnSetMining(ip, pass string, on bool) error {
+	p := "/mining/stop"
+	if on {
+		p = "/mining/start"
+	}
+	return vnish(ip, pass).do("POST", p, nil, true, nil)
 }
 
 func vnStatus(m *Miner, pass string) error {

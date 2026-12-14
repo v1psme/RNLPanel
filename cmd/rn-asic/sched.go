@@ -140,6 +140,10 @@ func modeMatches(m Miner, action string) bool {
 		}
 	}
 	switch {
+	case m.FW == "vnish" && action == "off":
+		return m.State == "stopped"
+	case m.FW == "vnish" && action == "on":
+		return m.State != "stopped" && m.State != ""
 	case m.FW == "vnish":
 		return m.ModeID == action
 	case action == "on":

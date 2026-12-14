@@ -5,11 +5,13 @@ package main
 // (вход в панель и защита от чужих сайтов — как у остальных запросов).
 
 import (
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -134,4 +136,64 @@ func handleASIC(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(res.StatusCode)
 	io.Copy(w, io.LimitReader(res.Body, 4<<20))
+}
+
+// asicAlertLoop — раз в минуту забрать уведомления модуля и поставить в очередь событий сайта
+// (сайт отправит их в Telegram, если он привязан к подписке). Номер последнего — в файле, чтобы
+// после перезапуска панели не слать повторно.
+func asicAlertLoop() {
+	lastFile := rnDir + "/asic-alerts.last"
+	var last int64
+	if b, err := os.ReadFile(lastFile); err == nil {
+		last, _ = strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	}
+	for {
+		time.Sleep(time.Minute)
+		if asicSpec.installed() == "" {
+			continue
+		}
+		res, err := asicHTTP.Get("http://" + asicAddr + "/api/alerts?after=" + strconv.FormatInt(last, 10))
+		if err != nil {
+			continue
+		}
+		var out struct {
+			Alerts []struct {
+				ID        int64  `json:"id"`
+				Kind      string `json:"kind"`
+				IP        string `json:"ip"`
+				Model     string `json:"model"`
+				Hashrate  string `json:"hashrate"`
+				Threshold string `json:"threshold"`
+				Action    string `json:"action"`
+			} `json:"alerts"`
+		}
+		json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out)
+		res.Body.Close()
+		for _, a := range out.Alerts {
+			if a.ID <= last {
+				continue
+			}
+			last = a.ID
+			if a.Kind != "asic_hash_low" && a.Kind != "asic_rebooted" && a.Kind != "asic_recovered" {
+				continue
+			}
+			if !siteKnowsASIC() || getSettings().ASICNotifyOff {
+				continue // сайт ещё не принимает события ASIC / уведомления выключены (в журнале модуля всё есть)
+			}
+			if !asicSpamOK(a.IP, a.Kind, time.Now()) {
+				continue
+			}
+			queueASICEvent(a.Kind, asicEvent{IP: a.IP, Model: a.Model, Hashrate: a.Hashrate, Threshold: a.Threshold, Action: a.Action})
+		}
+		if len(out.Alerts) > 0 {
+			writeSecret(lastFile, []byte(strconv.FormatInt(last, 10)+"\n"))
+		}
+	}
+}
+
+// siteKnowsASIC — сайт поддерживает уведомления ASIC (в конфиге есть telegramLinked).
+func siteKnowsASIC() bool {
+	devMu.Lock()
+	defer devMu.Unlock()
+	return dev.Token != "" && devState.cfg != nil && devState.cfg.TelegramLinked != nil
 }

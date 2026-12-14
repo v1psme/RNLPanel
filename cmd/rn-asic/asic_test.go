@@ -235,3 +235,86 @@ func TestWhatsminerRules(t *testing.T) {
 		t.Fatal("th for whatsminer must fail")
 	}
 }
+
+func TestWatchDecide(t *testing.T) {
+	t0 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	w := Watch{MinHs: 190e12, Action: "reboot"}
+	ok := Miner{Online: true, FW: "vnish", HashHs: 200e12, State: "mining"}
+	low := ok
+	low.HashHs = 120e12
+	var s watchState
+	var act string
+	s, act = watchDecide(w, s, ok, t0, time.Time{})
+	if act != "" {
+		t.Fatal("ok must be quiet")
+	}
+	s, act = watchDecide(w, s, low, t0.Add(time.Minute), time.Time{})
+	if act != "" || s.LowSince.IsZero() {
+		t.Fatal("first low sample starts the timer")
+	}
+	s, act = watchDecide(w, s, low, t0.Add(5*time.Minute), time.Time{})
+	if act != "" {
+		t.Fatal("within grace")
+	}
+	s, act = watchDecide(w, s, low, t0.Add(12*time.Minute), time.Time{})
+	if act != "reboot" || !s.Alerted {
+		t.Fatalf("must reboot after grace, got %q", act)
+	}
+	s, act = watchDecide(w, s, low, t0.Add(14*time.Minute), time.Time{})
+	if act != "" {
+		t.Fatal("one action per drop")
+	}
+	s, act = watchDecide(w, s, ok, t0.Add(40*time.Minute), time.Time{})
+	if act != "recovered" || s.Alerted {
+		t.Fatal("recovery must notify")
+	}
+	// повторное падение в течение часа после перезагрузки — только уведомление
+	s, _ = watchDecide(w, s, low, t0.Add(41*time.Minute), time.Time{})
+	s, act = watchDecide(w, s, low, t0.Add(52*time.Minute), time.Time{})
+	if act != "alert" {
+		t.Fatalf("second drop within an hour: want alert, got %q", act)
+	}
+	// после смены режима панелью — молчим
+	var s2 watchState
+	s2, act = watchDecide(w, s2, low, t0, t0.Add(-5*time.Minute))
+	if act != "" || !s2.LowSince.IsZero() {
+		t.Fatal("quiet after mode change")
+	}
+	// спит по команде — не тревога
+	sleep := Miner{Online: true, FW: "stock", Maker: "Bitmain", ModeID: "1"}
+	if _, act = watchDecide(Watch{MinHs: 1, Action: "notify"}, watchState{LowSince: t0}, sleep, t0.Add(time.Hour), time.Time{}); act != "" {
+		t.Fatal("sleeping miner is not an alarm")
+	}
+	// не отвечает — уведомление (перезагрузить нельзя)
+	off := Miner{Online: false, FW: "vnish"}
+	s3 := watchState{LowSince: t0}
+	if _, act = watchDecide(w, s3, off, t0.Add(11*time.Minute), time.Time{}); act != "alert" {
+		t.Fatalf("offline: want alert, got %q", act)
+	}
+	if fmtHs(190e12) != "190 TH/s" || fmtHs(15.6e9) != "15.6 GH/s" {
+		t.Fatal(fmtHs(190e12), fmtHs(15.6e9))
+	}
+}
+
+func TestWatchTuning(t *testing.T) {
+	t0 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	w := Watch{MinHs: 190e12, Action: "reboot"}
+	m := Miner{Online: true, FW: "vnish", HashHs: 50e12, State: "auto-tuning", Tuning: true}
+	s := watchState{LowSince: t0}
+	s, act := watchDecide(w, s, m, t0.Add(30*time.Minute), time.Time{})
+	if act != "" || !s.LowSince.IsZero() {
+		t.Fatal("no alarm while auto-tuning")
+	}
+	var sum map[string]any
+	fixture(t, "wm_summary.json", &sum)
+	wmm := Miner{FW: "stock", Maker: "MicroBT"}
+	wmApplySummary(&wmm, sum)
+	if wmm.Tuning {
+		t.Fatal("fixture is stable (Upfreq Complete=1)")
+	}
+	sum["SUMMARY"].([]any)[0].(map[string]any)["Upfreq Complete"] = 0.0
+	wmApplySummary(&wmm, sum)
+	if !wmm.Tuning {
+		t.Fatal("upfreq in progress must be tuning")
+	}
+}

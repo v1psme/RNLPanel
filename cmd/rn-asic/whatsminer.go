@@ -54,6 +54,8 @@ func wmApplySummary(m *Miner, sum map[string]any) {
 			m.Fans = append(m.Fans, int(v))
 		}
 	}
+	// разгон после запуска: Upfreq Complete = 0 или Hash Stable = false
+	m.Tuning = (s["Upfreq Complete"] != nil && num(s["Upfreq Complete"]) == 0) || s["Hash Stable"] == false
 	if pm := str(s["Power Mode"]); pm != "" {
 		m.Mode, m.ModeID = wmModeName(pm), strings.ToLower(pm)
 	}

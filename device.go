@@ -105,7 +105,8 @@ type SiteConfig struct {
 		MinClientVersion *string `json:"minClientVersion"`
 		MaxClientVersion *string `json:"maxClientVersion"`
 	} `json:"freeturn"`
-	QWDTT *struct {
+	TelegramLinked *bool `json:"telegramLinked"` // к подписке привязан Telegram (уведомления бота)
+	QWDTT          *struct {
 		Enabled    bool    `json:"enabled"`
 		LockedNode *string `json:"lockedNode"`
 		Nodes      []struct {
@@ -119,10 +120,20 @@ type SiteConfig struct {
 }
 
 type siteEvent struct {
-	TS     string `json:"ts"`
-	Type   string `json:"type"`
-	Client string `json:"client"`
-	Detail string `json:"detail,omitempty"`
+	TS     string     `json:"ts"`
+	Type   string     `json:"type"`
+	Client string     `json:"client"`
+	Detail string     `json:"detail,omitempty"`
+	ASIC   *asicEvent `json:"asic,omitempty"`
+}
+
+// asicEvent — данные уведомления о ASIC; русский текст для Telegram собирает сайт.
+type asicEvent struct {
+	IP        string `json:"ip"`
+	Model     string `json:"model"`
+	Hashrate  string `json:"hashrate"`
+	Threshold string `json:"threshold"`
+	Action    string `json:"action"`
 }
 
 var (
@@ -623,6 +634,15 @@ func queueEvent(typ, client, detail string) {
 	}
 }
 
+func queueASICEvent(typ string, a asicEvent) {
+	evMu.Lock()
+	defer evMu.Unlock()
+	evQueue = append(evQueue, siteEvent{TS: time.Now().Format(time.RFC3339), Type: typ, Client: "asic", ASIC: &a})
+	if len(evQueue) > eventsMax {
+		evQueue = evQueue[len(evQueue)-eventsMax:]
+	}
+}
+
 func sendEvents() {
 	devMu.Lock()
 	tok := dev.Token
@@ -710,6 +730,9 @@ func deviceStatus() resp {
 	c := devState.cfg
 	if c == nil || dev.Token == "" {
 		return st
+	}
+	if c.TelegramLinked != nil {
+		st["telegramLinked"] = *c.TelegramLinked
 	}
 	cs := c.Subscription
 	st["subscription"] = resp{"id": cs.ID, "active": cs.Active, "expiresAt": cs.ExpiresAt, "name": cs.Name, "plan": cs.Plan, "owner": cs.Owner}

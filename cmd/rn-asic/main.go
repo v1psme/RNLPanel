@@ -88,9 +88,12 @@ type Miner struct {
 	Pool    string    `json:"pool,omitempty"`
 	Uptime  int       `json:"uptime,omitempty"`
 	Seen    time.Time `json:"seen"`
-	Control bool      `json:"control"`           // панель может менять режим
-	Kind    string    `json:"kind"`              // для графика: vnish | stock (Antminer) | whatsminer | other
-	NoWrite bool      `json:"noWrite,omitempty"` // Whatsminer: запись по API выключена
+	Control bool      `json:"control"`             // панель может менять режим
+	Kind    string    `json:"kind"`                // для графика: vnish | stock (Antminer) | whatsminer | other
+	NoWrite bool      `json:"noWrite,omitempty"`   // Whatsminer: запись по API выключена
+	Tuning  bool      `json:"tuning,omitempty"`    // автотюнинг / запуск / разгон — хешрейт ещё не рабочий
+	DevFee  string    `json:"devfee,omitempty"`    // Vnish: статус пула DevFee
+	PoolSt  string    `json:"poolState,omitempty"` // active | offline
 }
 
 type cred struct{ User, Pass string }
@@ -104,10 +107,12 @@ type applied struct {
 }
 
 type store struct {
-	Miners map[string]*Miner    `json:"miners"`
-	Rules  []Rule               `json:"rules"`
-	Holds  map[string]time.Time `json:"holds"`
-	Apply  map[string]*applied  `json:"applied"`
+	Miners map[string]*Miner      `json:"miners"`
+	Rules  []Rule                 `json:"rules"`
+	Holds  map[string]time.Time   `json:"holds"`
+	Apply  map[string]*applied    `json:"applied"`
+	Watch  map[string]*Watch      `json:"watch"`
+	WState map[string]*watchState `json:"wstate"`
 }
 
 var (
@@ -156,6 +161,12 @@ func load() {
 	}
 	if st.Apply == nil {
 		st.Apply = map[string]*applied{}
+	}
+	if st.Watch == nil {
+		st.Watch = map[string]*Watch{}
+	}
+	if st.WState == nil {
+		st.WState = map[string]*watchState{}
 	}
 	if b, err := os.ReadFile(*dir + "/creds.json"); err == nil {
 		json.Unmarshal(b, &creds)
@@ -243,6 +254,10 @@ func poll(m Miner) Miner {
 	}
 	m.Online, m.Seen = true, time.Now()
 	m.Kind = kindOf(m)
+	// только что запустился (включение, перезагрузка, пропадало питание) — хешрейт ещё не рабочий
+	if m.Uptime > 0 && m.Uptime < startupGrace {
+		m.Tuning = true
+	}
 	m.Algo = algoOf(m.Model)
 	m.Control = controllable(m)
 	if m.NoAuth {
@@ -372,7 +387,11 @@ func applyAction(m Miner, action string) error {
 	c := credFor(m)
 	switch kindOf(m) {
 	case "vnish":
-		err = vnSetPreset(m.IP, c.Pass, action)
+		if action == "on" || action == "off" {
+			err = vnSetMining(m.IP, c.Pass, action == "on")
+		} else {
+			err = vnSetPreset(m.IP, c.Pass, action)
+		}
 	case "whatsminer":
 		err = wmApply(m.IP, c.Pass, action)
 		mu.Lock()
@@ -383,6 +402,9 @@ func applyAction(m Miner, action string) error {
 	default:
 		err = stockSetPower(m.IP, c.User, c.Pass, action == "on")
 	}
+	mu.Lock()
+	lastChange[m.IP] = time.Now() // контроль хеша подождёт, пока ASIC выйдет на новый режим
+	mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -504,6 +526,7 @@ func loops() {
 		t++
 		if t%2 == 0 {
 			pollAll()
+			watchTick(time.Now())
 		}
 		if t%10 == 0 {
 			doScan()
@@ -548,7 +571,7 @@ func stateResp() map[string]any {
 	for ip := range creds {
 		hasCreds[ip] = true
 	}
-	return map[string]any{"version": version, "miners": list, "rules": st.Rules, "holds": holds, "customCreds": hasCreds,
+	return map[string]any{"version": version, "miners": list, "rules": st.Rules, "holds": holds, "customCreds": hasCreds, "watch": st.Watch,
 		"scanning": scanning, "lastScan": lastScan, "lastPoll": lastPoll, "events": append([]string(nil), events...), "now": time.Now().Format("2006-01-02 15:04")}
 }
 
@@ -567,12 +590,14 @@ func ipLess(a, b string) bool {
 
 func handle(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		IP     string `json:"ip"`
-		User   string `json:"user"`
-		Pass   string `json:"pass"`
-		Action string `json:"action"`
-		Until  string `json:"until"`
-		Rules  []Rule `json:"rules"`
+		IP     string  `json:"ip"`
+		User   string  `json:"user"`
+		Pass   string  `json:"pass"`
+		Action string  `json:"action"`
+		Until  string  `json:"until"`
+		Rules  []Rule  `json:"rules"`
+		MinHs  float64 `json:"minHs"`
+		Off    bool    `json:"disabled"`
 	}
 	if r.Method == http.MethodPost {
 		if err := readJSON(r, &in); err != nil {
@@ -630,6 +655,8 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		delete(creds, in.IP)
 		delete(st.Holds, in.IP)
 		delete(st.Apply, in.IP)
+		delete(st.Watch, in.IP)
+		delete(st.WState, in.IP)
 		for i := range st.Rules {
 			var keep []string
 			for _, ip := range st.Rules[i].IPs {
@@ -709,6 +736,67 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		jsonOut(w, 200, map[string]any{"url": u})
+	case "reboot":
+		m, ok := miner()
+		if !ok {
+			return
+		}
+		if err := rebootMiner(m); err != nil {
+			event("вручную: перезагрузка %s — ошибка: %v", m.IP, err)
+			jsonOut(w, 400, map[string]any{"error": shortErr(err)})
+			return
+		}
+		mu.Lock()
+		lastChange[m.IP] = time.Now()
+		mu.Unlock()
+		event("вручную: перезагрузка %s отправлена", m.IP)
+		jsonOut(w, 200, map[string]any{"ok": true, "message": "Перезагрузка отправлена."})
+	case "watch":
+		m, ok := miner()
+		if !ok {
+			return
+		}
+		mu.Lock()
+		if in.MinHs == 0 && in.Action == "" { // убрать контроль
+			delete(st.Watch, m.IP)
+			delete(st.WState, m.IP)
+			saveLocked()
+			mu.Unlock()
+			jsonOut(w, 200, map[string]any{"ok": true, "message": "Контроль хеша выключен."})
+			return
+		}
+		wt := Watch{MinHs: in.MinHs, Action: in.Action, Off: in.Off}
+		if err := validateWatch(wt); err != nil {
+			mu.Unlock()
+			jsonOut(w, 400, map[string]any{"error": err.Error()})
+			return
+		}
+		st.Watch[m.IP] = &wt
+		st.WState[m.IP] = &watchState{LastReboot: func() time.Time {
+			if s := st.WState[m.IP]; s != nil {
+				return s.LastReboot
+			}
+			return time.Time{}
+		}()}
+		saveLocked()
+		mu.Unlock()
+		act := "уведомление"
+		if wt.Action == "reboot" {
+			act = "перезагрузка и уведомление"
+		}
+		event("контроль хеша %s: не менее %s, при падении — %s", m.IP, fmtHs(wt.MinHs), act)
+		jsonOut(w, 200, map[string]any{"ok": true, "message": "Контроль хеша сохранён: не менее " + fmtHs(wt.MinHs) + ", при падении — " + act + "."})
+	case "alerts":
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		mu.Lock()
+		var out []Alert
+		for _, a := range alerts {
+			if a.ID > after {
+				out = append(out, a)
+			}
+		}
+		mu.Unlock()
+		jsonOut(w, 200, map[string]any{"alerts": out})
 	case "presets":
 		in.IP = r.URL.Query().Get("ip")
 		m, ok := miner()

@@ -68,7 +68,7 @@ var (
 	fails    = map[string][]time.Time{}
 
 	setMu    sync.RWMutex
-	settings = Settings{RequireLogin: false, Watchdog: true, WatchInterval: 60}
+	settings = Settings{RequireLogin: false, Watchdog: true, WatchInterval: 60, ASICSpamMin: 5}
 )
 
 // Settings — настройки панели, /opt/etc/masterdns/ui.json
@@ -78,6 +78,11 @@ type Settings struct {
 	Watchdog     bool `json:"watchdog"`     // выключать Proxy-соединение, когда туннель не работает
 	// WatchInterval — как часто проверять канал, секунд (15…3600)
 	WatchInterval int `json:"watchInterval"`
+	// ASIC и Telegram: уведомления (по умолчанию включены), управление из бота (по умолчанию выключено),
+	// защита от спама — не чаще раза в N минут на ASIC и тип уведомления
+	ASICNotifyOff bool `json:"asicNotifyOff"`
+	ASICTgControl bool `json:"asicTgControl"`
+	ASICSpamMin   int  `json:"asicSpamMin"`
 }
 
 func loadSettings() {
@@ -85,6 +90,9 @@ func loadSettings() {
 		json.Unmarshal(b, &settings) // отсутствующие поля остаются по умолчанию
 	}
 	settings.WatchInterval = clampInterval(settings.WatchInterval)
+	if settings.ASICSpamMin <= 0 {
+		settings.ASICSpamMin = 5
+	}
 }
 
 func clampInterval(n int) int {
@@ -809,6 +817,8 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			RequireLogin, AutoUpdate, Watchdog *bool
 			WatchInterval                      *int
+			ASICNotify, ASICTgControl          *bool
+			ASICSpamMin                        *int
 		}
 		if readJSON(r, &in) != nil {
 			jsonOut(w, 400, resp{"error": "неверный запрос"})
@@ -827,6 +837,25 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		if in.Watchdog != nil {
 			settings.Watchdog = *in.Watchdog
 			m = append(m, map[bool]string{true: "Слежение за каналом включено.", false: "Слежение за каналом выключено."}[*in.Watchdog])
+		}
+		if in.ASICNotify != nil {
+			settings.ASICNotifyOff = !*in.ASICNotify
+			m = append(m, map[bool]string{true: "Уведомления ASIC в Telegram включены.", false: "Уведомления ASIC в Telegram выключены (в журнале модуля остаются)."}[*in.ASICNotify])
+		}
+		if in.ASICTgControl != nil {
+			settings.ASICTgControl = *in.ASICTgControl
+			m = append(m, map[bool]string{true: "Управление ASIC через Telegram включено.", false: "Управление ASIC через Telegram выключено."}[*in.ASICTgControl])
+		}
+		if in.ASICSpamMin != nil {
+			v := *in.ASICSpamMin
+			if v < 1 {
+				v = 1
+			}
+			if v > 1440 {
+				v = 1440
+			}
+			settings.ASICSpamMin = v
+			m = append(m, fmt.Sprintf("Уведомления об одном ASIC — не чаще раза в %d мин.", v))
 		}
 		if in.WatchInterval != nil {
 			settings.WatchInterval = clampInterval(*in.WatchInterval)
@@ -1117,6 +1146,8 @@ func main() {
 	go sbRefreshLoop()
 	go ftLoop()
 	go func() { time.Sleep(15 * time.Second); asicBoot() }()
+	go asicAlertLoop()
+	go asicTgLoop()
 	go func() { // доступные версии для показа (кэш 6 ч): только запросы версий, без скачивания
 		time.Sleep(45 * time.Second)
 		for {
