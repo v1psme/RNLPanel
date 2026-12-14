@@ -844,7 +844,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.ASICTgControl != nil {
 			settings.ASICTgControl = *in.ASICTgControl
-			m = append(m, map[bool]string{true: "Управление ASIC через Telegram включено.", false: "Управление ASIC через Telegram выключено."}[*in.ASICTgControl])
+			m = append(m, map[bool]string{true: "Доступ к ASIC из подписки включён: список появится в подписке в течение минуты.", false: "Доступ к ASIC из подписки выключен: список на сайте очистится в течение минуты."}[*in.ASICTgControl])
 		}
 		if in.ASICSpamMin != nil {
 			v := *in.ASICSpamMin

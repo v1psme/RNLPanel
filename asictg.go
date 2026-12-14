@@ -4,7 +4,8 @@ package main
 //  • уведомления контроля хеша — события asic_* в /api/device/events (asicAlertLoop в asic.go);
 //    локально (журнал модуля) пишутся всегда, в Telegram — если не выключено в настройках;
 //    «защита от спама»: не чаще раза в N минут на ASIC и тип (настройка, по умолчанию 5);
-//  • управление из бота — только если в настройках включено «Управление ASIC через Telegram»:
+//  • доступ к ASIC из подписки (показ в личном кабинете и боте + управление из бота) — только если
+//    в настройках включено «Доступ к ASIC из подписки»; при выключении список на сайте очищается:
 //    список ASIC — POST /api/device/asics (раз в минуту), команды — GET /api/device/commands
 //    (раз в 15 с), результат — POST /api/device/commands/{id}/result. Свободного текста панель
 //    не шлёт: сообщения бота собирает сайт из полей.
@@ -15,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -166,8 +168,23 @@ func asicTgEnabled() bool {
 func asicTgLoop() {
 	time.Sleep(40 * time.Second)
 	var lastInv time.Time
+	_, err := os.Stat(rnDir + "/asic-shared")
+	wasOn := err == nil
 	for {
+		if !asicTgEnabled() && wasOn && siteKnowsASIC() {
+			// доступ отозван — убрать ASIC из подписки (кабинет и бот)
+			if _, _, _, err := siteCall("POST", "/api/device/asics", devToken(), "", map[string]any{"asics": []any{}}); err == nil {
+				wasOn = false
+				lastInv = time.Time{}
+				os.Remove(rnDir + "/asic-shared")
+				log.Printf("asic: доступ из подписки выключен — список ASIC на сайте очищен")
+			}
+		}
 		if asicTgEnabled() {
+			if !wasOn {
+				writeSecret(rnDir+"/asic-shared", []byte("1\n"))
+			}
+			wasOn = true
 			if time.Since(lastInv) >= time.Minute {
 				if asicSendInventory() == nil {
 					lastInv = time.Now()
