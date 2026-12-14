@@ -583,6 +583,10 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		handleMihomo(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/asic/") {
+		handleASIC(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/api/status":
 		jsonOut(w, 200, status())
@@ -959,6 +963,12 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		case "qwdtt-remove":
 			qwRemove()
 			msg, err = removeClient(qwSpec)
+		case "asic":
+			msg, err = asicInstall()
+		case "asic-remove":
+			msg, err = asicRemove(false)
+		case "asic-purge":
+			msg, err = asicRemove(true)
 		default:
 			err = errors.New("неизвестный компонент")
 		}
@@ -1106,6 +1116,7 @@ func main() {
 	go mdWatchLoop()
 	go sbRefreshLoop()
 	go ftLoop()
+	go func() { time.Sleep(15 * time.Second); asicBoot() }()
 	go func() { // доступные версии для показа (кэш 6 ч): только запросы версий, без скачивания
 		time.Sleep(45 * time.Second)
 		for {

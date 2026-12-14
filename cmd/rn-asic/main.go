@@ -1,0 +1,724 @@
+// rn-asic — модуль RedNetLine Panel для ASIC в домашней сети: поиск, показатели, график режимов.
+// Ставится панелью отдельно, слушает только 127.0.0.1; браузер ходит к нему через панель (/api/asic/…).
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	_ "time/tzdata"
+)
+
+var version = "dev"
+
+// unitHs — множитель единицы хешрейта к H/s («GH/s» → 1e9).
+func unitHs(u string) float64 {
+	u = strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(u), "/s"))
+	u = strings.TrimSuffix(u, "/S")
+	switch strings.TrimSuffix(u, "H") {
+	case "K":
+		return 1e3
+	case "M":
+		return 1e6
+	case "G":
+		return 1e9
+	case "T":
+		return 1e12
+	case "P":
+		return 1e15
+	}
+	return 1
+}
+
+// algoOf — алгоритм по модели (для подписи хешрейта и суммы только по SHA-256).
+func algoOf(model string) string {
+	l := strings.ToLower(model)
+	for _, p := range []struct{ k, a string }{{"antminer l", "scrypt"}, {"antminer e9", "ethash"}, {"antminer ks", "kheavyhash"}, {"antminer ka", "kadena"}, {"antminer d", "x11"}, {"antminer k7", "eaglesong"}, {"antminer hs", "handshake"}, {"antminer z", "equihash"}, {"iceriver", "kheavyhash"}} {
+		if strings.Contains(l, p.k) {
+			return p.a
+		}
+	}
+	return "sha256"
+}
+
+// Chain — хеш-плата.
+type Chain struct {
+	ID      int     `json:"id"`
+	HashHs  float64 `json:"hashHs"` // H/s
+	FreqMHz int     `json:"freqMHz,omitempty"`
+	VoltV   float64 `json:"voltV,omitempty"`
+	PowerW  int     `json:"powerW,omitempty"`
+}
+
+// Miner — ASIC и его последние показатели.
+type Miner struct {
+	IP     string `json:"ip"`
+	Model  string `json:"model"`
+	Maker  string `json:"maker"`
+	FW     string `json:"fw"` // stock | vnish | other
+	FWVer  string `json:"fwVer,omitempty"`
+	Manual bool   `json:"manual,omitempty"` // добавлен вручную
+
+	Online  bool      `json:"online"`
+	Err     string    `json:"error,omitempty"`
+	NoAuth  bool      `json:"noAuth,omitempty"` // стандартный пароль не подошёл
+	State   string    `json:"state,omitempty"`
+	HashHs  float64   `json:"hashHs"` // H/s
+	Algo    string    `json:"algo"`   // sha256 | scrypt | ethash | …
+	TempMax int       `json:"tempMax,omitempty"`
+	PowerW  int       `json:"powerW,omitempty"`
+	InputV  float64   `json:"inputV,omitempty"` // напряжение сети (Whatsminer)
+	BoardV  float64   `json:"boardV,omitempty"` // напряжение на платах (Vnish)
+	Mode    string    `json:"mode,omitempty"`
+	ModeID  string    `json:"modeId,omitempty"`
+	Fans    []int     `json:"fans,omitempty"`
+	Chains  []Chain   `json:"chains,omitempty"`
+	Pool    string    `json:"pool,omitempty"`
+	Uptime  int       `json:"uptime,omitempty"`
+	Seen    time.Time `json:"seen"`
+	Control bool      `json:"control"` // панель может менять режим
+}
+
+type cred struct{ User, Pass string }
+
+// Hold — «не трогать до»: график для ASIC приостановлен.
+type applied struct {
+	Key   string    `json:"key"`   // правило + момент срабатывания
+	Tries int       `json:"tries"` // попыток для этого key
+	Last  time.Time `json:"last"`
+	Done  bool      `json:"done"`
+}
+
+type store struct {
+	Miners map[string]*Miner    `json:"miners"`
+	Rules  []Rule               `json:"rules"`
+	Holds  map[string]time.Time `json:"holds"`
+	Apply  map[string]*applied  `json:"applied"`
+}
+
+var (
+	dir      = flag.String("dir", "/opt/etc/rnkeenpanel/asic", "папка данных")
+	listen   = flag.String("listen", "127.0.0.1:9300", "адрес API")
+	arpPath  = flag.String("arp", "/proc/net/arp", "ARP-таблица")
+	tzName   = flag.String("tz", "", "часовой пояс (по умолчанию — как у системы)")
+	mu       sync.Mutex
+	st       = store{Miners: map[string]*Miner{}, Holds: map[string]time.Time{}, Apply: map[string]*applied{}}
+	creds    = map[string]cred{}
+	scanning bool
+	lastScan time.Time
+	events   []string
+)
+
+func event(f string, a ...any) {
+	s := fmt.Sprintf(f, a...)
+	log.Print(s)
+	mu.Lock()
+	events = append(events, time.Now().Format("02.01 15:04:05")+" "+s)
+	if len(events) > 200 {
+		events = events[len(events)-200:]
+	}
+	mu.Unlock()
+}
+
+func writeSecret(p string, b []byte) error {
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, b, 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
+}
+
+func load() {
+	if b, err := os.ReadFile(*dir + "/state.json"); err == nil {
+		json.Unmarshal(b, &st)
+	}
+	if st.Miners == nil {
+		st.Miners = map[string]*Miner{}
+	}
+	if st.Holds == nil {
+		st.Holds = map[string]time.Time{}
+	}
+	if st.Apply == nil {
+		st.Apply = map[string]*applied{}
+	}
+	if b, err := os.ReadFile(*dir + "/creds.json"); err == nil {
+		json.Unmarshal(b, &creds)
+	}
+}
+
+// saveLocked — под mu.
+func saveLocked() {
+	b, _ := json.MarshalIndent(st, "", " ")
+	if err := writeSecret(*dir+"/state.json", b); err != nil {
+		log.Printf("save: %v", err)
+	}
+}
+
+func saveCredsLocked() {
+	b, _ := json.Marshal(creds)
+	if err := writeSecret(*dir+"/creds.json", b); err != nil {
+		log.Printf("save creds: %v", err)
+	}
+}
+
+// credFor — свои логин/пароль ASIC или заводские.
+func credFor(m Miner) cred {
+	mu.Lock()
+	c, ok := creds[m.IP]
+	mu.Unlock()
+	if ok {
+		return c
+	}
+	if m.FW == "vnish" {
+		return cred{Pass: vnishDefaultPass}
+	}
+	return cred{User: stockDefaultUser, Pass: stockDefaultPass}
+}
+
+func controllable(m Miner) bool {
+	return (m.FW == "vnish" || (m.FW == "stock" && m.Maker == "Bitmain")) && !m.NoAuth
+}
+
+// poll — обновить показатели одного ASIC.
+func poll(m Miner) Miner {
+	c := credFor(m)
+	m.Err, m.NoAuth = "", false
+	keep := m
+	var err error
+	switch {
+	case m.FW == "vnish":
+		err = vnStatus(&m, c.Pass)
+		if err == nil {
+			if _, e := vnish(m.IP, c.Pass).unlock(false); errors.Is(e, errAuth) {
+				m.NoAuth = true
+			}
+		}
+	case m.FW == "stock" && m.Maker == "MicroBT":
+		err = wmStatus(&m)
+	case m.FW == "stock":
+		err = stockStatus(&m, c.User, c.Pass)
+		if errors.Is(err, errAuth) {
+			m.NoAuth = true
+			err = cgStatus(m.IP, &m) // показатели без пароля по 4028
+		}
+	default:
+		err = cgStatus(m.IP, &m)
+	}
+	if err != nil {
+		keep.Online, keep.Err = false, shortErr(err)
+		keep.Control = false
+		return keep
+	}
+	m.Online, m.Seen = true, time.Now()
+	m.Algo = algoOf(m.Model)
+	m.Control = controllable(m)
+	if m.NoAuth {
+		m.Err = "нет доступа — укажите логин и пароль ASIC"
+	}
+	return m
+}
+
+func shortErr(err error) string {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "не отвечает"
+	}
+	s := err.Error()
+	if strings.Contains(s, "connection refused") || strings.Contains(s, "no route") || strings.Contains(s, "i/o timeout") {
+		return "не отвечает"
+	}
+	return s
+}
+
+func pollAll() {
+	mu.Lock()
+	list := make([]Miner, 0, len(st.Miners))
+	for _, m := range st.Miners {
+		list = append(list, *m)
+	}
+	mu.Unlock()
+	var wg sync.WaitGroup
+	res := make([]Miner, len(list))
+	for i, m := range list {
+		wg.Add(1)
+		go func(i int, m Miner) { defer wg.Done(); res[i] = poll(m) }(i, m)
+	}
+	wg.Wait()
+	mu.Lock()
+	for _, m := range res {
+		if cur := st.Miners[m.IP]; cur != nil {
+			m.Manual = cur.Manual
+			*cur = m
+		}
+	}
+	mu.Unlock()
+}
+
+// doScan — найти ASIC среди соседей роутера и добавленных вручную.
+func doScan() int {
+	mu.Lock()
+	if scanning {
+		mu.Unlock()
+		return -1
+	}
+	scanning = true
+	known := map[string]bool{}
+	for ip := range st.Miners {
+		known[ip] = true
+	}
+	mu.Unlock()
+	defer func() { mu.Lock(); scanning, lastScan = false, time.Now(); mu.Unlock() }()
+	var cands []string
+	for _, ip := range arpNeighbors(*arpPath) {
+		if !known[ip] {
+			cands = append(cands, ip)
+		}
+	}
+	found := scan(cands)
+	mu.Lock()
+	for _, m := range found {
+		mm := m
+		st.Miners[m.IP] = &mm
+	}
+	if len(found) > 0 {
+		saveLocked()
+	}
+	mu.Unlock()
+	for _, m := range found {
+		event("найден %s: %s %s (%s)", m.IP, m.Maker, m.Model, fwTitle(m.FW))
+	}
+	pollAll()
+	return len(found)
+}
+
+func fwTitle(fw string) string {
+	switch fw {
+	case "vnish":
+		return "Vnish"
+	case "stock":
+		return "сток"
+	}
+	return "другая"
+}
+
+// applyAction — выполнить действие на ASIC и проверить результат.
+func applyAction(m Miner, action string) error {
+	if !controllable(m) {
+		return errNoControl
+	}
+	c := credFor(m)
+	var err error
+	if m.FW == "vnish" {
+		err = vnSetPreset(m.IP, c.Pass, action)
+	} else {
+		err = stockSetPower(m.IP, c.User, c.Pass, action == "on")
+	}
+	if err != nil {
+		return err
+	}
+	time.Sleep(5 * time.Second)
+	n := poll(m)
+	mu.Lock()
+	if cur := st.Miners[m.IP]; cur != nil {
+		n.Manual = cur.Manual
+		*cur = n
+	}
+	mu.Unlock()
+	if !modeMatches(n, action) {
+		return fmt.Errorf("ASIC принял команду, но режим пока «%s»", n.Mode)
+	}
+	return nil
+}
+
+func actionTitle(m Miner, action string) string {
+	switch action {
+	case "on":
+		return "ВКЛ"
+	case "off":
+		return "ВЫКЛ (сон)"
+	}
+	if m.FW == "vnish" {
+		return "профиль " + action
+	}
+	return action
+}
+
+// schedTick — пройти по ASIC с правилами и выполнить сработавшие.
+func schedTick(now time.Time) {
+	mu.Lock()
+	rules := append([]Rule(nil), st.Rules...)
+	type job struct {
+		m      Miner
+		action string
+		key    string
+	}
+	var jobs []job
+	for ip, m := range st.Miners {
+		r, ft, ok := effective(rules, ip, now)
+		if !ok {
+			continue
+		}
+		if h, ok := st.Holds[ip]; ok {
+			if now.Before(h) {
+				continue
+			}
+			delete(st.Holds, ip)
+		}
+		key := r.ID + "@" + ft.Format(time.RFC3339)
+		a := st.Apply[ip]
+		if a != nil && a.Key == key && (a.Done || a.Tries >= 3 || now.Sub(a.Last) < 3*time.Minute) {
+			continue
+		}
+		if !m.Online || !m.Control {
+			continue
+		}
+		jobs = append(jobs, job{*m, r.Action, key})
+	}
+	mu.Unlock()
+	for _, j := range jobs {
+		mu.Lock()
+		a := st.Apply[j.m.IP]
+		if a == nil || a.Key != j.key {
+			a = &applied{Key: j.key}
+			st.Apply[j.m.IP] = a
+		}
+		a.Tries++
+		a.Last = time.Now()
+		mu.Unlock()
+		if modeMatches(j.m, j.action) {
+			mu.Lock()
+			a.Done = true
+			saveLocked()
+			mu.Unlock()
+			continue
+		}
+		err := applyAction(j.m, j.action)
+		mu.Lock()
+		if err == nil {
+			a.Done = true
+		}
+		saveLocked()
+		mu.Unlock()
+		if err != nil {
+			event("график: %s → %s — ошибка (попытка %d из 3): %v", j.m.IP, actionTitle(j.m, j.action), a.Tries, err)
+		} else {
+			event("график: %s → %s — ок", j.m.IP, actionTitle(j.m, j.action))
+		}
+	}
+}
+
+func loops() {
+	time.Sleep(3 * time.Second)
+	doScan()
+	t := 0
+	for {
+		time.Sleep(30 * time.Second)
+		t++
+		if t%2 == 0 {
+			pollAll()
+		}
+		if t%10 == 0 {
+			doScan()
+		}
+		schedTick(time.Now())
+	}
+}
+
+// ---------- API ----------
+
+func jsonOut(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func readJSON(r *http.Request, v any) error {
+	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(v)
+}
+
+func fwOf(ip string) string {
+	m := st.Miners[ip]
+	if m == nil {
+		return ""
+	}
+	if m.FW == "stock" && m.Maker != "Bitmain" {
+		return "other"
+	}
+	return m.FW
+}
+
+func stateResp() map[string]any {
+	mu.Lock()
+	defer mu.Unlock()
+	list := make([]Miner, 0, len(st.Miners))
+	for _, m := range st.Miners {
+		list = append(list, *m)
+	}
+	sort.Slice(list, func(i, j int) bool { return ipLess(list[i].IP, list[j].IP) })
+	holds := map[string]string{}
+	for ip, t := range st.Holds {
+		holds[ip] = t.Format(time.RFC3339)
+	}
+	hasCreds := map[string]bool{}
+	for ip := range creds {
+		hasCreds[ip] = true
+	}
+	return map[string]any{"version": version, "miners": list, "rules": st.Rules, "holds": holds, "customCreds": hasCreds,
+		"scanning": scanning, "lastScan": lastScan, "events": append([]string(nil), events...), "now": time.Now().Format("2006-01-02 15:04")}
+}
+
+func ipLess(a, b string) bool {
+	x, y := net.ParseIP(a).To4(), net.ParseIP(b).To4()
+	if x == nil || y == nil {
+		return a < b
+	}
+	for i := 0; i < 4; i++ {
+		if x[i] != y[i] {
+			return x[i] < y[i]
+		}
+	}
+	return false
+}
+
+func handle(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IP     string `json:"ip"`
+		User   string `json:"user"`
+		Pass   string `json:"pass"`
+		Action string `json:"action"`
+		Until  string `json:"until"`
+		Rules  []Rule `json:"rules"`
+	}
+	if r.Method == http.MethodPost {
+		if err := readJSON(r, &in); err != nil {
+			jsonOut(w, 400, map[string]any{"error": "неверный запрос"})
+			return
+		}
+	}
+	miner := func() (Miner, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		m := st.Miners[in.IP]
+		if m == nil {
+			jsonOut(w, 404, map[string]any{"error": "ASIC не найден"})
+			return Miner{}, false
+		}
+		return *m, true
+	}
+	switch strings.TrimPrefix(r.URL.Path, "/api/") {
+	case "state":
+		jsonOut(w, 200, stateResp())
+	case "scan":
+		go doScan()
+		jsonOut(w, 200, map[string]any{"ok": true, "message": "Поиск ASIC запущен."})
+	case "add":
+		ip := net.ParseIP(strings.TrimSpace(in.IP)).To4()
+		if ip == nil || !ip.IsPrivate() {
+			jsonOut(w, 400, map[string]any{"error": "нужен адрес домашней сети, например 192.168.1.50"})
+			return
+		}
+		m := identify(ip.String())
+		if m.FW == "" {
+			jsonOut(w, 400, map[string]any{"error": ip.String() + " не отвечает как ASIC (порт 4028)"})
+			return
+		}
+		m.Manual = true
+		m = poll(m)
+		mu.Lock()
+		st.Miners[m.IP] = &m
+		saveLocked()
+		mu.Unlock()
+		event("добавлен вручную %s: %s %s", m.IP, m.Maker, m.Model)
+		jsonOut(w, 200, map[string]any{"ok": true, "message": m.Model + " добавлен."})
+	case "forget":
+		mu.Lock()
+		delete(st.Miners, in.IP)
+		delete(creds, in.IP)
+		delete(st.Holds, in.IP)
+		delete(st.Apply, in.IP)
+		for i := range st.Rules {
+			var keep []string
+			for _, ip := range st.Rules[i].IPs {
+				if ip != in.IP {
+					keep = append(keep, ip)
+				}
+			}
+			st.Rules[i].IPs = keep
+		}
+		saveLocked()
+		saveCredsLocked()
+		mu.Unlock()
+		jsonOut(w, 200, map[string]any{"ok": true, "message": "Убран из списка (если он в сети, поиск найдёт его снова)."})
+	case "creds":
+		m, ok := miner()
+		if !ok {
+			return
+		}
+		c := cred{User: strings.TrimSpace(in.User), Pass: in.Pass}
+		if c.User == "" && c.Pass == "" { // сброс к заводским
+			mu.Lock()
+			delete(creds, m.IP)
+			saveCredsLocked()
+			mu.Unlock()
+			jsonOut(w, 200, map[string]any{"ok": true, "message": "Вернулись стандартные данные входа."})
+			return
+		}
+		var err error
+		if m.FW == "vnish" {
+			_, err = (&vnishClient{ip: m.IP, pass: c.Pass}).unlock(true)
+		} else {
+			err = stockReq(m.IP, "GET", "get_miner_conf.cgi", c.User, c.Pass, nil, nil)
+		}
+		if err != nil {
+			jsonOut(w, 400, map[string]any{"error": "вход не удался: " + shortErr(err)})
+			return
+		}
+		mu.Lock()
+		creds[m.IP] = c
+		saveCredsLocked()
+		mu.Unlock()
+		n := poll(m)
+		mu.Lock()
+		if cur := st.Miners[m.IP]; cur != nil {
+			n.Manual = cur.Manual
+			*cur = n
+		}
+		mu.Unlock()
+		jsonOut(w, 200, map[string]any{"ok": true, "message": "Вход проверен, данные сохранены."})
+	case "presets":
+		in.IP = r.URL.Query().Get("ip")
+		m, ok := miner()
+		if !ok {
+			return
+		}
+		if m.FW != "vnish" {
+			jsonOut(w, 200, map[string]any{"presets": []Preset{}})
+			return
+		}
+		ps, err := vnPresets(m.IP, credFor(m).Pass)
+		if err != nil {
+			jsonOut(w, 400, map[string]any{"error": shortErr(err)})
+			return
+		}
+		jsonOut(w, 200, map[string]any{"presets": ps})
+	case "apply":
+		m, ok := miner()
+		if !ok {
+			return
+		}
+		if err := applyAction(m, in.Action); err != nil {
+			event("вручную: %s → %s — ошибка: %v", m.IP, actionTitle(m, in.Action), err)
+			jsonOut(w, 400, map[string]any{"error": err.Error()})
+			return
+		}
+		event("вручную: %s → %s — ок", m.IP, actionTitle(m, in.Action))
+		jsonOut(w, 200, map[string]any{"ok": true, "message": "Готово: " + actionTitle(m, in.Action) + "."})
+	case "hold":
+		mu.Lock()
+		if in.Until == "" {
+			delete(st.Holds, in.IP)
+		} else if t, err := time.ParseInLocation("2006-01-02T15:04", in.Until, time.Local); err == nil {
+			st.Holds[in.IP] = t
+		} else {
+			mu.Unlock()
+			jsonOut(w, 400, map[string]any{"error": "неверное время"})
+			return
+		}
+		saveLocked()
+		mu.Unlock()
+		jsonOut(w, 200, map[string]any{"ok": true})
+	case "rules":
+		if err := checkPresets(in.Rules); err != nil {
+			jsonOut(w, 400, map[string]any{"error": err.Error()})
+			return
+		}
+		mu.Lock()
+		for i := range in.Rules {
+			if in.Rules[i].ID == "" {
+				in.Rules[i].ID = fmt.Sprintf("r%d", time.Now().UnixNano()+int64(i))
+			}
+		}
+		if err := validateRules(in.Rules, fwOf); err != nil {
+			mu.Unlock()
+			jsonOut(w, 400, map[string]any{"error": err.Error()})
+			return
+		}
+		st.Rules = in.Rules
+		saveLocked()
+		mu.Unlock()
+		event("график сохранён: правил %d", len(in.Rules))
+		go schedTick(time.Now())
+		jsonOut(w, 200, map[string]any{"ok": true, "message": "График сохранён."})
+	default:
+		jsonOut(w, 404, map[string]any{"error": "not found"})
+	}
+}
+
+func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "-version" || os.Args[1] == "--version") {
+		fmt.Println(version)
+		return
+	}
+	flag.Parse()
+	if *tzName != "" {
+		if loc, err := time.LoadLocation(*tzName); err == nil {
+			time.Local = loc
+		}
+	}
+	log.SetFlags(log.Ldate | log.Ltime)
+	if err := os.MkdirAll(*dir, 0700); err != nil {
+		log.Fatal(err)
+	}
+	load()
+	go loops()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/", handle)
+	log.Printf("rn-asic %s on %s", version, *listen)
+	srv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	log.Fatal(srv.ListenAndServe())
+}
+
+// checkPresets — профиль правила есть у каждого выбранного Vnish (у разных моделей наборы разные).
+func checkPresets(rules []Rule) error {
+	for i, r := range rules {
+		if r.Action == "on" || r.Action == "off" {
+			continue
+		}
+		for _, ip := range r.IPs {
+			mu.Lock()
+			m := st.Miners[ip]
+			var mm Miner
+			if m != nil {
+				mm = *m
+			}
+			mu.Unlock()
+			if m == nil || mm.FW != "vnish" {
+				continue
+			}
+			ps, err := vnPresets(ip, credFor(mm).Pass)
+			if err != nil {
+				return fmt.Errorf("правило %d: профили %s не получены: %s", i+1, ip, shortErr(err))
+			}
+			ok := false
+			for _, p := range ps {
+				if p.Name == r.Action {
+					ok = true
+				}
+			}
+			if !ok {
+				return fmt.Errorf("правило %d: у %s (%s) нет профиля %s — выберите профиль, который есть у всех ASIC правила, или разнесите их по разным правилам", i+1, ip, mm.Model, r.Action)
+			}
+		}
+	}
+	return nil
+}

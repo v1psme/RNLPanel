@@ -1,0 +1,130 @@
+package main
+
+// Модуль ASIC (rn-asic): отдельная программа из релиза панели, ставится и удаляется по желанию.
+// Слушает 127.0.0.1:9300; браузер ходит к нему через панель: /api/asic/<x> → /api/<x> модуля
+// (вход в панель и защита от чужих сайтов — как у остальных запросов).
+
+import (
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"runtime"
+	"strings"
+	"time"
+)
+
+const (
+	asicAddr = "127.0.0.1:9300"
+	asicSvc  = "/opt/etc/init.d/S96rn-asic"
+)
+
+var asicSpec = clientSpec{Key: "asic", Title: "Модуль ASIC", Bin: "/opt/sbin/rn-asic", Proc: "rn-asic"}
+
+func asicAsset() string { return "rn-asic-linux-" + runtime.GOARCH }
+
+func asicDir() string { return rnDir + "/asic" }
+
+// Служба с циклом перезапуска; часовой пояс — как у панели (Entware сам пояс Keenetic не знает).
+const asicSvcTmpl = `#!/bin/sh
+# Модуль ASIC для RedNetLine Panel. Цикл с перезапуском.
+BIN=/opt/sbin/rn-asic; LOG=/opt/var/log/rn-asic.log; PIDF=/var/run/rn-asic-loop.pid
+loop() {
+  while :; do
+    $BIN -dir @DIR@ -listen @ADDR@ -tz '@TZ@' >>$LOG 2>&1
+    sleep 10
+  done
+}
+case "$1" in
+  start)   [ -f $PIDF ] && kill -0 $(cat $PIDF) 2>/dev/null && exit 0
+           [ -x $BIN ] || { echo "not installed"; exit 0; }
+           ( loop ) </dev/null >/dev/null 2>&1 & echo $! > $PIDF ;;
+  stop)    [ -f $PIDF ] && kill $(cat $PIDF) 2>/dev/null; rm -f $PIDF; killall rn-asic 2>/dev/null ;;
+  restart) $0 stop; sleep 1; $0 start ;;
+  status)  pidof rn-asic >/dev/null && echo alive || echo dead ;;
+esac
+`
+
+func asicScript() string {
+	tz := time.Local.String()
+	if tz == "Local" || strings.ContainsAny(tz, "'\n") {
+		tz = ""
+	}
+	r := strings.NewReplacer("@DIR@", asicDir(), "@ADDR@", asicAddr, "@TZ@", tz)
+	return r.Replace(asicSvcTmpl)
+}
+
+func asicService(action string) error {
+	if err := os.WriteFile(asicSvc, []byte(asicScript()), 0755); err != nil {
+		return err
+	}
+	_, err := runShort(20*time.Second, asicSvc, action)
+	return err
+}
+
+func asicInstall() (string, error) {
+	msg, err := installClient(asicSpec)
+	if err != nil {
+		return "", err
+	}
+	os.MkdirAll(asicDir(), 0700)
+	if err := asicService("restart"); err != nil {
+		return msg, err
+	}
+	return msg + " Модуль запущен.", nil
+}
+
+// asicRemove — программа, служба и журнал; данные (пароли ASIC, график) — только если purge.
+func asicRemove(purge bool) (string, error) {
+	if _, err := os.Stat(asicSvc); err == nil {
+		runShort(20*time.Second, asicSvc, "stop")
+	}
+	os.Remove(asicSvc)
+	os.Remove(asicSpec.Bin)
+	os.Remove(asicSpec.verPath())
+	os.Remove("/opt/var/log/rn-asic.log")
+	if purge {
+		os.RemoveAll(asicDir())
+		return "Модуль ASIC удалён вместе с паролями и графиком.", nil
+	}
+	return "Модуль ASIC удалён (пароли ASIC и график сохранены).", nil
+}
+
+// asicBoot — после старта панели: обновить службу (пояс мог смениться) и запустить модуль.
+func asicBoot() {
+	if asicSpec.installed() == "" {
+		return
+	}
+	if err := asicService("start"); err != nil {
+		log.Printf("asic: %v", err)
+	}
+}
+
+var asicHTTP = &http.Client{Timeout: 90 * time.Second}
+
+func handleASIC(w http.ResponseWriter, r *http.Request) {
+	if asicSpec.installed() == "" {
+		jsonOut(w, 200, resp{"notInstalled": true})
+		return
+	}
+	path := "/api/" + strings.TrimPrefix(r.URL.Path, "/api/asic/")
+	u := "http://" + asicAddr + path
+	if r.URL.RawQuery != "" {
+		u += "?" + r.URL.RawQuery
+	}
+	req, err := http.NewRequest(r.Method, u, io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		jsonOut(w, 400, resp{"error": "неверный запрос"})
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := asicHTTP.Do(req)
+	if err != nil {
+		jsonOut(w, 503, resp{"error": "модуль ASIC не отвечает — он запускается или остановлен", "down": true})
+		return
+	}
+	defer res.Body.Close()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(res.StatusCode)
+	io.Copy(w, io.LimitReader(res.Body, 4<<20))
+}

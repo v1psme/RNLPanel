@@ -1,0 +1,19 @@
+{
+ "STATUS": "S",
+ "When": 1797279925,
+ "Code": 131,
+ "Msg": {
+  "name": "P221B",
+  "hw_version": "WW1230201",
+  "sw_version": "4542.1410",
+  "model": "P221B",
+  "iin": "11906",
+  "vin": "23300",
+  "pin": "2760",
+  "fan_speed": "5400",
+  "serial_no": "x",
+  "vendor": "6",
+  "temp0": "4.0"
+ },
+ "Description": ""
+}

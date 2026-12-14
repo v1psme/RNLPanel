@@ -1,0 +1,162 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func fixture(t *testing.T, name string, v any) {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		t.Fatal(name, err)
+	}
+}
+
+func TestVnishSummary(t *testing.T) {
+	var s vnSummary
+	fixture(t, "vnish_summary.json", &s)
+	m := Miner{IP: "1.2.3.4", FW: "vnish"}
+	vnApplySummary(&m, s)
+	if m.HashHs < 190e12 || m.HashHs > 210e12 || m.PowerW != 3660 || m.TempMax != 73 || len(m.Fans) != 4 {
+		t.Fatalf("%+v", m)
+	}
+	if m.BoardV < 14 || m.BoardV > 15 || len(m.Chains) != 3 {
+		t.Fatalf("board voltage %v chains %d", m.BoardV, len(m.Chains))
+	}
+	var p vnPerf
+	fixture(t, "vnish_perf.json", &p)
+	if p.Current.Name != "3700" || !strings.Contains(p.Current.Pretty, "200 TH") {
+		t.Fatalf("%+v", p)
+	}
+	var ps []Preset
+	fixture(t, "vnish_presets.json", &ps)
+	if len(ps) < 10 || ps[1].Name != "1950" {
+		t.Fatal("presets")
+	}
+}
+
+func TestStockStats(t *testing.T) {
+	var s stockStats
+	fixture(t, "stock_stats.json", &s)
+	m := Miner{FW: "stock"}
+	stockApplyStats(&m, s)
+	if m.HashHs < 150e12 || m.HashHs > 250e12 || len(m.Fans) != 4 || len(m.Chains) == 0 {
+		t.Fatalf("%+v", m)
+	}
+	var conf map[string]any
+	fixture(t, "stock_conf.json", &conf)
+	if stockModeName(int(num(conf["bitmain-work-mode"]))) != "Работает" {
+		t.Fatal("mode")
+	}
+}
+
+func TestWhatsminer(t *testing.T) {
+	var sum, psu map[string]any
+	fixture(t, "wm_summary.json", &sum)
+	fixture(t, "wm_get_psu.json", &psu)
+	m := Miner{FW: "stock", Maker: "MicroBT"}
+	wmApplySummary(&m, sum)
+	wmApplyPSU(&m, psu)
+	if m.HashHs < 80e12 || m.HashHs > 120e12 || m.PowerW != 2753 || m.InputV != 233 || m.Mode != "Пониженное потребление" {
+		t.Fatalf("%+v", m)
+	}
+}
+
+func TestCgParse(t *testing.T) {
+	b, _ := os.ReadFile("testdata/stock_4028_version.json")
+	m, err := cgParse(append(b, 0))
+	if err != nil || str(cgSection(m, "VERSION", 0)["Type"]) != "Antminer T21" {
+		t.Fatal(err, m)
+	}
+	if _, err := cgParse([]byte(`{"STATUS":[{}]}{"x":1}` + "\x00")); err == nil {
+		// «}{» чинится в «},{» — получается не объект, это ок для ошибки; главное — без паники
+	}
+}
+
+func TestParseARP(t *testing.T) {
+	arp := `IP address       HW type     Flags       HW address            Mask     Device
+192.168.96.56    0x1         0x2         02:3f:89:0d:42:cf     *        br0
+192.168.96.92    0x1         0x2         02:74:0c:e7:c5:4b     *        br0
+192.168.96.77    0x1         0x0         00:00:00:00:00:00     *        br0
+10.8.0.2         0x1         0x2         aa:bb:cc:dd:ee:ff     *        nwg0
+8.8.8.8          0x1         0x2         aa:bb:cc:dd:ee:ff     *        eth3
+`
+	got := parseARP(strings.NewReader(arp))
+	if strings.Join(got, ",") != "192.168.96.56,192.168.96.92,10.8.0.2" {
+		t.Fatal(got)
+	}
+}
+
+func TestDigest(t *testing.T) {
+	p := digestParams(`Digest realm="antMiner Configuration", nonce="abc", qop="auth"`)
+	if p["realm"] != "antMiner Configuration" || p["nonce"] != "abc" || p["qop"] != "auth" {
+		t.Fatal(p)
+	}
+	h := digestHeader(p, "GET", "/cgi-bin/stats.cgi", "root", "root")
+	if !strings.Contains(h, `username="root"`) || !strings.Contains(h, "qop=auth") || !strings.Contains(h, "response=") {
+		t.Fatal(h)
+	}
+}
+
+func TestSchedule(t *testing.T) {
+	msk := time.FixedZone("MSK", 3*3600)
+	rules := []Rule{
+		{ID: "a", Days: []int{1, 2, 3, 4, 5}, At: "18:00", IPs: []string{"x"}, Action: "3700"},
+		{ID: "b", Days: []int{5, 6, 7}, At: "20:00", IPs: []string{"x"}, Action: "2160"},
+	}
+	at := func(s string) time.Time { t, _ := time.ParseInLocation("2006-01-02 15:04", s, msk); return t }
+	cases := map[string]string{
+		"2026-12-14 17:59": "b", // понедельник до 18:00 — ещё воскресное правило
+		"2026-12-14 18:00": "a",
+		"2026-12-18 19:59": "a", // пятница: с 18:00 — a
+		"2026-12-18 20:00": "b", // пятница 20:00 — b
+		"2026-12-20 23:00": "b", // воскресенье
+	}
+	for now, want := range cases {
+		r, _, ok := effective(rules, "x", at(now))
+		if !ok || r.ID != want {
+			t.Errorf("%s: got %q want %q", now, r.ID, want)
+		}
+	}
+	if _, _, ok := effective(rules, "y", at("2026-12-14 18:00")); ok {
+		t.Error("rule for other ip")
+	}
+	fw := func(ip string) string { return map[string]string{"v": "vnish", "s": "stock", "o": "other"}[ip] }
+	if err := validateRules([]Rule{{Days: []int{1}, At: "18:00", IPs: []string{"s"}, Action: "3700"}}, fw); err == nil {
+		t.Error("stock with preset must fail")
+	}
+	if err := validateRules([]Rule{{Days: []int{1}, At: "25:00", IPs: []string{"v"}, Action: "3700"}}, fw); err == nil {
+		t.Error("bad time must fail")
+	}
+	if err := validateRules([]Rule{{Days: []int{1, 7}, At: "08:30", IPs: []string{"v"}, Action: "3700"}, {Days: []int{2}, At: "00:00", IPs: []string{"s"}, Action: "off"}}, fw); err != nil {
+		t.Error(err)
+	}
+	if !modeMatches(Miner{FW: "vnish", ModeID: "3700"}, "3700") || !modeMatches(Miner{FW: "stock", ModeID: "1"}, "off") || modeMatches(Miner{FW: "stock", ModeID: "0"}, "off") {
+		t.Error("modeMatches")
+	}
+}
+
+func TestUnits(t *testing.T) {
+	if unitHs("GH/s") != 1e9 || unitHs("MH/s") != 1e6 || unitHs("TH/s") != 1e12 || unitHs("GH") != 1e9 {
+		t.Fatal("unitHs")
+	}
+	if algoOf("Antminer L9") != "scrypt" || algoOf("Antminer E9 Pro") != "ethash" || algoOf("Antminer S21") != "sha256" || algoOf("Whatsminer M30S++VH70") != "sha256" {
+		t.Fatal("algoOf")
+	}
+	var s stockStats
+	if err := json.Unmarshal([]byte(`{"STATS":[{"rate_5s":4008.63,"rate_unit":"MH/s","chain":[{"index":0,"rate_real":2032.94}]}]}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	m := Miner{}
+	stockApplyStats(&m, s)
+	if m.HashHs < 4.0e9 || m.HashHs > 4.1e9 {
+		t.Fatal(m.HashHs)
+	}
+}

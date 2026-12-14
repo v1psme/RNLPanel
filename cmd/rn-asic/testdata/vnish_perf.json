@@ -1,0 +1,17 @@
+{
+ "current_preset": {
+  "name": "3700",
+  "pretty": "3700 watt ~ 200 TH",
+  "status": "tuned"
+ },
+ "preset_switcher": {
+  "enabled": false,
+  "top_preset": "6300",
+  "decrease_temp": 75,
+  "rise_temp": 55,
+  "check_time": 300,
+  "autochange_top_preset": false,
+  "ignore_fan_speed": false,
+  "min_preset": "1950"
+ }
+}

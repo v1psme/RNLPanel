@@ -24,6 +24,7 @@ var resProcs = []procSpec{
 	{"xray", "XKeen (xray)", "xray"},
 	{"qwdtt", "qwdtt", "rn-qwdtt"},
 	{"freeturn", "FreeTurn", "rn-freeturn"},
+	{"asic", "Модуль ASIC", "rn-asic"},
 }
 
 type procSample struct {

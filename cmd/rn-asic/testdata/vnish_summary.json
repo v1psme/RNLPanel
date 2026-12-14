@@ -1,0 +1,223 @@
+{
+ "miner": {
+  "miner_status": {
+   "miner_state": "mining",
+   "throttled": 100,
+   "miner_state_time": 289873
+  },
+  "miner_type": "Antminer T21 (Vnish 1.3.6)",
+  "hr_stock": 235651.0,
+  "average_hashrate": 200.48505,
+  "instant_hashrate": 200.6656,
+  "hr_realtime": 200665.61,
+  "hr_nominal": 203086.89,
+  "hr_average": 200485.05,
+  "pcb_temp": {
+   "min": 19,
+   "max": 54
+  },
+  "chip_temp": {
+   "min": 36,
+   "max": 73
+  },
+  "power_consumption": 3660,
+  "power_usage": 3660,
+  "power_efficiency": 18.255726,
+  "hw_errors_percent": 0.0,
+  "hr_error": 0.0,
+  "hw_errors": 0,
+  "devfee_percent": 2.891,
+  "devfee": 5801.8687,
+  "pools": [
+   {
+    "id": 0,
+    "url": "pool.example:3333",
+    "pool_type": "UserPool",
+    "user": "x",
+    "use_tls": false,
+    "status": "active",
+    "diff": "162K",
+    "accepted": 81907,
+    "rejected": 16,
+    "stale": 64,
+    "ls_diff": 162076.0,
+    "ls_time": "0:00:00",
+    "diffa": 13055787663.0,
+    "ping": 55
+   },
+   {
+    "id": 1,
+    "url": "pool.example:3333",
+    "pool_type": "UserPool",
+    "user": "x",
+    "use_tls": false,
+    "status": "working",
+    "diff": "16.4K",
+    "accepted": 0,
+    "rejected": 0,
+    "stale": 0,
+    "ls_diff": 0.0,
+    "ls_time": "0",
+    "diffa": 0.0,
+    "ping": 0
+   },
+   {
+    "id": 2,
+    "url": "pool.example:3333",
+    "pool_type": "UserPool",
+    "user": "x",
+    "use_tls": false,
+    "status": "working",
+    "diff": "10K",
+    "accepted": 28,
+    "rejected": 0,
+    "stale": 0,
+    "ls_diff": 10000.0,
+    "ls_time": "0",
+    "diffa": 280000.0,
+    "ping": 0
+   },
+   {
+    "id": 3,
+    "url": "DevFee",
+    "pool_type": "DevFee",
+    "user": "x",
+    "use_tls": true,
+    "status": "working",
+    "diff": "32.8K",
+    "accepted": 22849,
+    "rejected": 234,
+    "stale": 0,
+    "ls_diff": 16384.0,
+    "ls_time": "0:07:32",
+    "diffa": 425623552.0,
+    "ping": 0
+   }
+  ],
+  "cooling": {
+   "fan_num": 4,
+   "fans": [
+    {
+     "id": 0,
+     "rpm": 3990,
+     "status": "ok",
+     "max_rpm": 8000
+    },
+    {
+     "id": 1,
+     "rpm": 4560,
+     "status": "ok",
+     "max_rpm": 8000
+    },
+    {
+     "id": 2,
+     "rpm": 4320,
+     "status": "ok",
+     "max_rpm": 8000
+    },
+    {
+     "id": 3,
+     "rpm": 5430,
+     "status": "ok",
+     "max_rpm": 8000
+    }
+   ],
+   "settings": {
+    "mode": {
+     "name": "auto",
+     "param": 73
+    }
+   },
+   "fan_duty": 45
+  },
+  "chains": [
+   {
+    "id": 1,
+    "frequency": 508.6111,
+    "voltage": 14320,
+    "power_consumption": 1263,
+    "hashrate_ideal": 70090.68,
+    "hashrate_rt": 69988.234,
+    "hashrate_percentage": 100.06,
+    "hr_error": 0.0,
+    "hw_errors": 0,
+    "pcb_temp": {
+     "min": 24,
+     "max": 51
+    },
+    "chip_temp": {
+     "min": 41,
+     "max": 68
+    },
+    "chip_statuses": {
+     "red": 0,
+     "orange": 0,
+     "grey": 108
+    },
+    "status": {
+     "state": "mining"
+    }
+   },
+   {
+    "id": 2,
+    "frequency": 453.9537,
+    "voltage": 14320,
+    "power_consumption": 1127,
+    "hashrate_ideal": 62558.453,
+    "hashrate_rt": 58057.98,
+    "hashrate_percentage": 94.85,
+    "hr_error": 0.0,
+    "hw_errors": 0,
+    "pcb_temp": {
+     "min": 19,
+     "max": 42
+    },
+    "chip_temp": {
+     "min": 36,
+     "max": 60
+    },
+    "chip_statuses": {
+     "red": 0,
+     "orange": 3,
+     "grey": 105
+    },
+    "status": {
+     "state": "mining"
+    }
+   },
+   {
+    "id": 3,
+    "frequency": 511.12964,
+    "voltage": 14320,
+    "power_consumption": 1269,
+    "hashrate_ideal": 70437.75,
+    "hashrate_rt": 72619.4,
+    "hashrate_percentage": 100.8,
+    "hr_error": 0.0,
+    "hw_errors": 0,
+    "pcb_temp": {
+     "min": 26,
+     "max": 54
+    },
+    "chip_temp": {
+     "min": 43,
+     "max": 73
+    },
+    "chip_statuses": {
+     "red": 0,
+     "orange": 0,
+     "grey": 108
+    },
+    "status": {
+     "state": "mining"
+    }
+   }
+  ],
+  "found_blocks": 0,
+  "best_share": 7285394520,
+  "psu": {
+   "psu_power_metering": true
+  },
+  "restart_count": 0
+ }
+}

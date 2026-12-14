@@ -1,0 +1,12 @@
+{
+ "STATUS": "S",
+ "When": 1797279925,
+ "Code": 131,
+ "Msg": {
+  "api_ver": "2.0.5",
+  "fw_ver": "20230911.12.Rel",
+  "platform": "H616",
+  "chip": "H35A07-22092401 BINV02-196801H"
+ },
+ "Description": ""
+}

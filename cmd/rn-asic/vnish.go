@@ -1,0 +1,252 @@
+package main
+
+// Vnish: веб-API /api/v1. Чтение (info, summary, perf-summary) — без входа; список профилей и смена
+// профиля — с ключом, который выдаёт POST /unlock {"pw": пароль}. Пароль по умолчанию — admin.
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+)
+
+const vnishDefaultPass = "admin"
+
+var errAuth = errors.New("нет доступа: неверный пароль")
+
+var httpc = &http.Client{Timeout: 8 * time.Second}
+
+type vnishClient struct {
+	ip, pass string
+	mu       sync.Mutex
+	token    string
+}
+
+var (
+	vnMu      sync.Mutex
+	vnClients = map[string]*vnishClient{}
+)
+
+func vnish(ip, pass string) *vnishClient {
+	vnMu.Lock()
+	defer vnMu.Unlock()
+	c := vnClients[ip]
+	if c == nil || c.pass != pass {
+		c = &vnishClient{ip: ip, pass: pass}
+		vnClients[ip] = c
+	}
+	return c
+}
+
+func (c *vnishClient) url(p string) string { return "http://" + c.ip + "/api/v1" + p }
+
+func (c *vnishClient) do(method, p string, body any, auth bool, out any) error {
+	for try := 0; try < 2; try++ {
+		var rd io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rd = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, c.url(p), rd)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if auth {
+			tok, err := c.unlock(try > 0)
+			if err != nil {
+				return err
+			}
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		r, err := httpc.Do(req)
+		if err != nil {
+			return err
+		}
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		r.Body.Close()
+		if r.StatusCode == 401 && auth && try == 0 {
+			continue // ключ устарел — войти заново
+		}
+		if r.StatusCode == 401 || r.StatusCode == 403 {
+			return errAuth
+		}
+		if r.StatusCode != 200 {
+			return fmt.Errorf("Vnish %s: HTTP %d", p, r.StatusCode)
+		}
+		if out != nil {
+			return json.Unmarshal(b, out)
+		}
+		return nil
+	}
+	return errAuth
+}
+
+func (c *vnishClient) unlock(force bool) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.token != "" && !force {
+		return c.token, nil
+	}
+	b, _ := json.Marshal(map[string]string{"pw": c.pass})
+	r, err := httpc.Post(c.url("/unlock"), "application/json", bytes.NewReader(b))
+	if err != nil {
+		return "", err
+	}
+	defer r.Body.Close()
+	if r.StatusCode != 200 {
+		c.token = ""
+		return "", errAuth
+	}
+	var t struct{ Token string }
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&t); err != nil || t.Token == "" {
+		return "", errAuth
+	}
+	c.token = t.Token
+	return t.Token, nil
+}
+
+type vnInfo struct {
+	Miner     string `json:"miner"`
+	FwName    string `json:"fw_name"`
+	FwVersion string `json:"fw_version"`
+}
+
+type vnSummary struct {
+	Miner struct {
+		MinerStatus struct {
+			State string `json:"miner_state"`
+		} `json:"miner_status"`
+		MinerType  string  `json:"miner_type"`
+		HrRealtime float64 `json:"hr_realtime"` // GH/s
+		HrNominal  float64 `json:"hr_nominal"`
+		ChipTemp   struct {
+			Max float64 `json:"max"`
+		} `json:"chip_temp"`
+		Power   float64 `json:"power_consumption"`
+		Cooling struct {
+			Fans []struct {
+				RPM int `json:"rpm"`
+			} `json:"fans"`
+		} `json:"cooling"`
+		Chains []struct {
+			ID      int     `json:"id"`
+			Freq    float64 `json:"frequency"`
+			Voltage float64 `json:"voltage"` // мВ
+			Power   float64 `json:"power_consumption"`
+			HR      float64 `json:"hashrate_rt"`
+		} `json:"chains"`
+		Pools []struct {
+			URL    string `json:"url"`
+			Status string `json:"status"`
+			Type   string `json:"pool_type"`
+		} `json:"pools"`
+	} `json:"miner"`
+}
+
+type vnPerf struct {
+	Current struct {
+		Name   string `json:"name"`
+		Pretty string `json:"pretty"`
+		Status string `json:"status"`
+	} `json:"current_preset"`
+}
+
+// Preset — профиль разгона Vnish («3700 watt ~ 200 TH»).
+type Preset struct {
+	Name   string `json:"name"`
+	Pretty string `json:"pretty"`
+	Status string `json:"status"`
+}
+
+func vnApplySummary(m *Miner, s vnSummary) {
+	m.State = s.Miner.MinerStatus.State
+	m.HashHs = s.Miner.HrRealtime * 1e9 // GH/s (hr_measure)
+	m.TempMax = int(s.Miner.ChipTemp.Max)
+	m.PowerW = int(s.Miner.Power)
+	m.Fans = nil
+	for _, f := range s.Miner.Cooling.Fans {
+		m.Fans = append(m.Fans, f.RPM)
+	}
+	m.Chains = nil
+	vsum, vn := 0.0, 0
+	for _, c := range s.Miner.Chains {
+		m.Chains = append(m.Chains, Chain{ID: c.ID, HashHs: c.HR * 1e9, FreqMHz: int(c.Freq), VoltV: c.Voltage / 1000, PowerW: int(c.Power)})
+		if c.Voltage > 0 {
+			vsum += c.Voltage
+			vn++
+		}
+	}
+	m.BoardV = 0
+	if vn > 0 {
+		m.BoardV = vsum / float64(vn) / 1000
+	}
+	m.Pool = ""
+	for _, p := range s.Miner.Pools {
+		if p.Type != "DevFee" && p.Status == "active" {
+			m.Pool = p.URL
+			break
+		}
+	}
+}
+
+func vnStatus(m *Miner, pass string) error {
+	c := vnish(m.IP, pass)
+	var s vnSummary
+	if err := c.do("GET", "/summary", nil, false, &s); err != nil {
+		return err
+	}
+	vnApplySummary(m, s)
+	var p vnPerf
+	if err := c.do("GET", "/perf-summary", nil, false, &p); err == nil {
+		m.Mode, m.ModeID = p.Current.Pretty, p.Current.Name
+		if m.ModeID == "disabled" || m.ModeID == "" {
+			m.Mode = "без профиля"
+		}
+	}
+	return nil
+}
+
+func vnPresets(ip, pass string) ([]Preset, error) {
+	var ps []Preset
+	if err := vnish(ip, pass).do("GET", "/autotune/presets", nil, true, &ps); err != nil {
+		return nil, err
+	}
+	out := ps[:0]
+	for _, p := range ps {
+		if p.Name != "disabled" {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// vnSetPreset: профиль меняется в настройках разгона (как в веб-интерфейсе Vnish: весь блок overclock
+// с новым профилем), затем, если Vnish просит, перезапуск майнинга.
+func vnSetPreset(ip, pass, preset string) error {
+	c := vnish(ip, pass)
+	var st map[string]any
+	if err := c.do("GET", "/settings", nil, true, &st); err != nil {
+		return err
+	}
+	miner, _ := st["miner"].(map[string]any)
+	oc, _ := miner["overclock"].(map[string]any)
+	if oc == nil {
+		return errors.New("Vnish не отдал настройки разгона")
+	}
+	oc["preset"] = preset
+	var res struct {
+		Restart bool `json:"restart_required"`
+		Reboot  bool `json:"reboot_required"`
+	}
+	if err := c.do("POST", "/settings", map[string]any{"miner": map[string]any{"overclock": oc}}, true, &res); err != nil {
+		return err
+	}
+	if res.Restart || res.Reboot {
+		return c.do("POST", "/mining/restart", nil, true, nil)
+	}
+	return nil
+}

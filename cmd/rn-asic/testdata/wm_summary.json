@@ -1,0 +1,47 @@
+{
+ "STATUS": [
+  {
+   "STATUS": "S",
+   "Msg": "Summary"
+  }
+ ],
+ "SUMMARY": [
+  {
+   "Elapsed": 21793,
+   "MHS av": 95258566.96,
+   "MHS 5s": 114364808.19,
+   "MHS 1m": 95040818.49,
+   "MHS 5m": 95192807.78,
+   "MHS 15m": 95259588.39,
+   "HS RT": 95192807.78,
+   "Accepted": 28769,
+   "Rejected": 18,
+   "Total MH": 2075932620912.0,
+   "Temperature": 14.06,
+   "freq_avg": 739,
+   "Fan Speed In": 600,
+   "Fan Speed Out": 630,
+   "Power": 2753,
+   "Power Rate": 28.93,
+   "Pool Rejected%": 0.0607,
+   "Pool Stale%": 0.0,
+   "Uptime": 23103,
+   "Hash Stable": true,
+   "Hash Stable Cost Seconds": 1283,
+   "Hash Deviation%": -0.1181,
+   "Target Freq": 725,
+   "Target MHS": 95304102.0,
+   "Env Temp": 11.44,
+   "Power Mode": "Low",
+   "Factory GHS": 106055,
+   "Power Limit": 3500,
+   "Chip Temp Min": 35.59,
+   "Chip Temp Max": 78.36,
+   "Chip Temp Avg": 57.67,
+   "Debug": "15.7 3.0/2.8 3.0/2.6 3.0/2.5  A:99.9/0.12/0.5/1.2",
+   "Btminer Fast Boot": "disable",
+   "Upfreq Complete": 1
+  }
+ ],
+ "id": 1
+}

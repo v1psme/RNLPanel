@@ -1,0 +1,16 @@
+{
+ "minertype": "Antminer T21",
+ "nettype": "DHCP",
+ "netdevice": "eth0",
+ "macaddr": "x",
+ "hostname": "x",
+ "ipaddress": "192.168.96.92",
+ "netmask": "255.255.255.0",
+ "gateway": "",
+ "dnsservers": "",
+ "system_mode": "GNU/Linux",
+ "system_kernel_version": "Linux 4.9.113 #1 SMP PREEMPT Tue Feb 20 17:19:16 CST 2024",
+ "system_filesystem_version": "Tue Feb 20 16:42:52 CST 2024",
+ "firmware_type": "Release",
+ "serinum": "Unknown"
+}

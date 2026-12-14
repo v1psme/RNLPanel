@@ -1,0 +1,12 @@
+{
+ "STATUS": "S",
+ "When": 1797279926,
+ "Code": 131,
+ "Msg": {
+  "mineroff": "false",
+  "FirmwareVersion": "20230911.12.Rel",
+  "power_mode": "low",
+  "hash_percent": ""
+ },
+ "Description": ""
+}

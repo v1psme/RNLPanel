@@ -59,6 +59,7 @@ func qwdttAsset() string { return "qwdtt-client-linux-" + runtime.GOARCH }
 type ClientUpdates struct {
 	FreeTurn string `json:"freeturn,omitempty"`
 	QWDTT    string `json:"qwdtt,omitempty"`
+	ASIC     string `json:"asic,omitempty"`
 	// XKeen и ядро xray — только показ (обновляет их сторона xkeen, не панель)
 	XKeen           string   `json:"xkeen,omitempty"`
 	XKeenPinned     string   `json:"xkeenPinned,omitempty"`
@@ -109,6 +110,9 @@ func checkClientUpdates() ClientUpdates {
 	if repo != "" {
 		if r, err := latestRelease(repo, qwdttAsset(), "qwdtt-version.txt"); err == nil {
 			u.QWDTT = readAsset(r, "qwdtt-version.txt")
+		}
+		if r, err := latestRelease(repo, asicAsset()); err == nil {
+			u.ASIC = r.Tag
 		}
 	}
 	u.XKeen, u.XKeenPinned = showOnlyVersions("jameszeroX/XKeen")
@@ -191,6 +195,14 @@ func installClient(c clientSpec) (string, error) {
 		if ver == "" {
 			return "", fmt.Errorf("в релизе панели %s ещё нет сборки qwdtt", rel.Tag)
 		}
+	case "asic":
+		if repo == "" {
+			return "", errors.New("в этой сборке панели не задан репозиторий")
+		}
+		if rel, err = latestRelease(repo, asicAsset()); err != nil {
+			return "", err
+		}
+		assetName, ver = asicAsset(), rel.Tag
 	default:
 		return "", errors.New("неизвестный клиент")
 	}
@@ -278,7 +290,7 @@ func clientsStatus() resp {
 		}
 		return r
 	}
-	return resp{"freeturn": one(ftSpec, u.FreeTurn), "qwdtt": one(qwSpec, u.QWDTT), "error": u.Error}
+	return resp{"freeturn": one(ftSpec, u.FreeTurn), "qwdtt": one(qwSpec, u.QWDTT), "asic": one(asicSpec, u.ASIC), "error": u.Error}
 }
 
 // showOnlyVersions — последняя и одобренная (pinned) версии из зеркала; без привязки — последняя с GitHub.

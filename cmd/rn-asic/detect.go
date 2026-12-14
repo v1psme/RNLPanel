@@ -1,0 +1,150 @@
+package main
+
+// Поиск ASIC в домашней сети: соседи роутера из ARP-таблицы (+ адреса, добавленные вручную);
+// у кого открыт порт 4028 — опознаём прошивку.
+
+import (
+	"bufio"
+	"encoding/json"
+	"io"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+// arpNeighbors — IPv4 соседей из /proc/net/arp (флаг 0x2 — адрес разрешён).
+func arpNeighbors(path string) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	return parseARP(f)
+}
+
+func parseARP(r io.Reader) []string {
+	var out []string
+	seen := map[string]bool{}
+	sc := bufio.NewScanner(r)
+	sc.Scan() // заголовок
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 4 || f[2] != "0x2" || f[3] == "00:00:00:00:00:00" {
+			continue
+		}
+		ip := net.ParseIP(f[0]).To4()
+		if ip == nil || !ip.IsPrivate() || seen[f[0]] {
+			continue
+		}
+		seen[f[0]] = true
+		out = append(out, f[0])
+	}
+	return out
+}
+
+func portOpen(ip, port string, d time.Duration) bool {
+	c, err := net.DialTimeout("tcp", net.JoinHostPort(ip, port), d)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// identify — производитель, модель и прошивка ASIC по адресу ("" в FW — не ASIC).
+func identify(ip string) (m Miner) {
+	m.IP = ip
+	// Vnish: /api/v1/info без входа
+	if r, err := httpc.Get("http://" + ip + "/api/v1/info"); err == nil {
+		var in vnInfo
+		if r.StatusCode == 200 {
+			json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in)
+		}
+		r.Body.Close()
+		if strings.EqualFold(in.FwName, "vnish") {
+			m.FW, m.FWVer, m.Model = "vnish", in.FwVersion, in.Miner
+			m.Maker = makerOf(m.Model)
+			return
+		}
+	}
+	// Whatsminer: свой формат команд
+	if v, err := wmCmd(ip, map[string]any{"cmd": "devdetails"}); err == nil {
+		if d := cgSection(v, "DEVDETAILS", 0); d != nil && str(d["Driver"]) == "bitmicro" {
+			m.FW, m.Maker, m.Model = "stock", "MicroBT", "Whatsminer "+str(d["Model"])
+			if gv, err := wmCmd(ip, map[string]any{"cmd": "get_version"}); err == nil {
+				if g := wmMsg(gv); g != nil {
+					m.FWVer = str(g["fw_ver"])
+				}
+			}
+			return
+		}
+	}
+	v, err := cgCmd(ip, "version", 3*time.Second)
+	if err != nil {
+		return
+	}
+	ver := cgSection(v, "VERSION", 0)
+	typ := str(ver["Type"])
+	switch {
+	case ver == nil:
+		return
+	case ver["BMMiner"] != nil && strings.Contains(typ, "Antminer"):
+		m.FW, m.Model, m.FWVer = "stock", typ, str(ver["CompileTime"])
+	case ver["BOSer"] != nil || ver["BOSminer"] != nil || strings.Contains(strings.ToLower(str(ver["Miner"])), "bosminer"):
+		m.FW, m.Model, m.FWVer = "other", typ, "Braiins OS"
+	case ver["LUXminer"] != nil:
+		m.FW, m.Model, m.FWVer = "other", typ, "LuxOS"
+	default:
+		m.FW, m.Model = "other", typ
+		if m.Model == "" {
+			m.Model = "ASIC"
+		}
+	}
+	m.Maker = makerOf(m.Model)
+	return
+}
+
+func makerOf(model string) string {
+	l := strings.ToLower(model)
+	switch {
+	case strings.Contains(l, "antminer"):
+		return "Bitmain"
+	case strings.Contains(l, "whatsminer"):
+		return "MicroBT"
+	case strings.Contains(l, "avalon"):
+		return "Canaan"
+	case strings.Contains(l, "iceriver"):
+		return "IceRiver"
+	}
+	return ""
+}
+
+// scan — проверить кандидатов параллельно (не больше 32 сразу).
+func scan(cands []string) []Miner {
+	var (
+		mu  sync.Mutex
+		out []Miner
+		wg  sync.WaitGroup
+	)
+	sem := make(chan struct{}, 32)
+	for _, ip := range cands {
+		wg.Add(1)
+		go func(ip string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if !portOpen(ip, "4028", 1500*time.Millisecond) {
+				return
+			}
+			if m := identify(ip); m.FW != "" {
+				mu.Lock()
+				out = append(out, m)
+				mu.Unlock()
+			}
+		}(ip)
+	}
+	wg.Wait()
+	return out
+}

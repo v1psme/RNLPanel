@@ -1,0 +1,51 @@
+{
+ "STATUS": {
+  "STATUS": "S",
+  "when": 1797279693,
+  "Msg": "summary",
+  "api_version": "1.0.0"
+ },
+ "INFO": {
+  "miner_version": "uart_trans.1.3",
+  "CompileTime": "Tue Feb 20 16:42:52 CST 2024",
+  "type": "Antminer T21"
+ },
+ "SUMMARY": [
+  {
+   "elapsed": 125,
+   "rate_5s": 193729.41,
+   "rate_30m": 193978.28,
+   "rate_avg": 193335.26,
+   "rate_ideal": 190000.0,
+   "rate_unit": "GH/s",
+   "hw_all": 0,
+   "bestshare": 5160597,
+   "status": [
+    {
+     "type": "rate",
+     "status": "s",
+     "code": 0,
+     "msg": ""
+    },
+    {
+     "type": "network",
+     "status": "s",
+     "code": 0,
+     "msg": ""
+    },
+    {
+     "type": "fans",
+     "status": "s",
+     "code": 0,
+     "msg": ""
+    },
+    {
+     "type": "temp",
+     "status": "s",
+     "code": 0,
+     "msg": ""
+    }
+   ]
+  }
+ ]
+}

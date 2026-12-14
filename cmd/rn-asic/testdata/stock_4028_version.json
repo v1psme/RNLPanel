@@ -1,0 +1,21 @@
+{
+ "STATUS": [
+  {
+   "STATUS": "S",
+   "When": 1797279468,
+   "Code": 22,
+   "Msg": "CGMiner versions",
+   "Description": "cgminer 1.0.0"
+  }
+ ],
+ "VERSION": [
+  {
+   "BMMiner": "1.0.0",
+   "API": "3.1",
+   "Miner": "uart_trans.1.3",
+   "CompileTime": "Tue Feb 20 16:42:52 CST 2024",
+   "Type": "Antminer T21"
+  }
+ ],
+ "id": 1
+}
