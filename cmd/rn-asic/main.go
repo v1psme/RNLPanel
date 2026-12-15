@@ -422,6 +422,7 @@ func doScan() int {
 		}
 	}
 	found := scan(cands)
+	reidentify()
 	macs := arpMACs(*arpPath)
 	mu.Lock()
 	for _, m := range found {
@@ -451,6 +452,36 @@ func doScan() int {
 		pollAll()
 	}
 	return len(found)
+}
+
+// reidentify — ASIC, опознанные раньше как «Другая» без производителя (старая версия модуля не знала
+// их прошивку, например iPollo), опознать заново: новая версия может узнать больше.
+var reidentAt = map[string]time.Time{}
+
+func reidentify() {
+	mu.Lock()
+	var ips []string
+	for ip, m := range st.Miners {
+		if m.FW == "other" && m.Maker == "" && m.Online && time.Since(reidentAt[ip]) > 6*time.Hour {
+			reidentAt[ip] = time.Now()
+			ips = append(ips, ip)
+		}
+	}
+	mu.Unlock()
+	for _, ip := range ips {
+		n := identify(ip)
+		if n.FW == "" || (n.FW == "other" && n.Maker == "") {
+			continue
+		}
+		mu.Lock()
+		if m := st.Miners[ip]; m != nil {
+			m.Model, m.Maker, m.FW, m.FWVer = n.Model, n.Maker, n.FW, n.FWVer
+			m.Kind, m.Algo = kindOf(*m), algoOf(m.Model)
+			saveLocked()
+		}
+		mu.Unlock()
+		event("%s опознан заново: %s %s (%s)", ip, n.Maker, n.Model, fwTitle(n.FW))
+	}
 }
 
 func fwTitle(fw string) string {
