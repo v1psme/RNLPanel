@@ -276,11 +276,12 @@ func policiesStatus() (resp, error) {
 	}
 	seen := map[string]bool{}
 	var ifaces []resp
+	core := mhCoreTitle()
 	for _, p := range pols {
 		for _, n := range p.All {
 			if !seen[n] {
 				seen[n] = true
-				ifaces = append(ifaces, resp{"name": n, "desc": descs[n], "panel": panelOwned(n, descs[n]), "service": svc[n]})
+				ifaces = append(ifaces, resp{"name": n, "desc": showDesc(descs[n], core), "panel": panelOwned(n, descs[n], core), "service": svc[n]})
 			}
 		}
 	}
@@ -301,10 +302,10 @@ func policiesStatus() (resp, error) {
 }
 
 // panelOwned — канал создан панелью (для пометки в списке).
-func panelOwned(name, desc string) string {
+func panelOwned(name, desc, core string) string {
 	switch {
 	case strings.HasPrefix(desc, mhDescPfx):
-		return "Mihomo"
+		return core // в Keenetic описание «Mihomo: …» для обоих ядер — показываем выбранное
 	case strings.HasPrefix(desc, "RN qwdtt"):
 		return "qwdtt"
 	case strings.HasPrefix(desc, "RN FreeTurn"):
@@ -486,4 +487,21 @@ func policyAction(in polInput) (string, error) {
 		return "Новые каналы панели будут сами добавляться в конец этой политики.", nil
 	}
 	return "", errors.New("неизвестное действие")
+}
+
+// showDesc — описание канала для показа: у Proxy вкладки «Прокси» приставка — выбранное ядро
+// (в Keenetic остаётся «Mihomo: …»: по ней панель узнаёт свои соединения).
+func showDesc(desc, core string) string {
+	if strings.HasPrefix(desc, mhDescPfx) {
+		return core + ": " + strings.TrimPrefix(desc, mhDescPfx)
+	}
+	return desc
+}
+
+// mhCoreTitle — выбранное ядро вкладки «Прокси» (состояние читается под замком, при надобности — с диска).
+func mhCoreTitle() string {
+	mhMu.Lock()
+	defer mhMu.Unlock()
+	mhLoad()
+	return coreTitle()
 }
