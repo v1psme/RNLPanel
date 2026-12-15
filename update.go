@@ -188,7 +188,14 @@ func semverNewer(latest, cur string) bool {
 			return x > y
 		}
 	}
-	return false
+	// тестовая сборка «v0.7.0-dev14» старше релиза «v0.7.0» (суффикс -rnN — наоборот, новее; учтён выше)
+	return isPre(cur) && !isPre(latest)
+}
+
+// isPre — предварительная сборка: суффикс после версии, кроме нашего -rnN.
+func isPre(v string) bool {
+	_, suf, ok := strings.Cut(strings.TrimPrefix(v, "v"), "-")
+	return ok && !strings.HasPrefix(suf, "rn")
 }
 
 func mdnsAssetName() string {

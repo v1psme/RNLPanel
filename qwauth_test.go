@@ -30,6 +30,10 @@ func TestSemverRn(t *testing.T) {
 		{"1.5.2", "1.5.1-rn2", true},
 		{"1.5.1-rn1", "1.5.1-rn1", false},
 		{"v1.15.0-alpha.17", "v1.15.0-alpha.17", false},
+		{"v0.7.0", "v0.7.0-dev14", true},
+		{"v0.7.0-dev14", "v0.7.0", false},
+		{"v0.7.0", "v0.7.0", false},
+		{"v0.7.1", "v0.7.0-dev3", true},
 	}
 	for _, c := range cases {
 		if got := semverNewer(c.a, c.b); got != c.want {
