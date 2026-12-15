@@ -92,8 +92,10 @@ func cgStatus(ip string, m *Miner) error {
 		return nil
 	}
 	m.HashHs = num(s["GHS 5s"]) * 1e9
-	if m.HashHs == 0 {
-		m.HashHs = num(s["MHS 5s"]) * 1e6
+	for _, k := range []string{"MHS 5s", "MHS 1m", "MHS 5m", "MHS av"} { // iPollo: «930.3043M» — строка с единицей
+		if m.HashHs == 0 {
+			m.HashHs = cgHs(s[k], 1e6)
+		}
 	}
 	m.Uptime = int(num(s["Elapsed"]))
 	var fans []int
@@ -118,4 +120,25 @@ func cgStatus(ip string, m *Miner) error {
 	}
 	m.TempMax = int(t)
 	return nil
+}
+
+// cgHs — хешрейт из поля cgminer: число в единицах unit или строка с приставкой («930.3M», «1.2G»).
+func cgHs(v any, unit float64) float64 {
+	sv, ok := v.(string)
+	if !ok {
+		return num(v) * unit
+	}
+	sv = strings.TrimSpace(sv)
+	k := map[byte]float64{'K': 1e3, 'k': 1e3, 'M': 1e6, 'G': 1e9, 'T': 1e12, 'P': 1e15}
+	if n := len(sv); n > 0 {
+		if mul, ok := k[sv[n-1]]; ok {
+			f, err := strconv.ParseFloat(sv[:n-1], 64)
+			if err != nil {
+				return 0
+			}
+			return f * mul
+		}
+	}
+	f, _ := strconv.ParseFloat(sv, 64)
+	return f * unit
 }

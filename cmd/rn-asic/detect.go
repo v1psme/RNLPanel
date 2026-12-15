@@ -128,6 +128,9 @@ func identify(ip string) (m Miner) {
 		m.FW, m.Model, m.FWVer = "other", typ, "LuxOS"
 	default:
 		m.FW, m.Model = "other", typ
+		if m.Model == "" { // голый cgminer (iPollo и т.п.): модель — по devdetails
+			m.Model = cgDevModel(ip)
+		}
 		if m.Model == "" {
 			m.Model = "ASIC"
 		}
@@ -147,6 +150,8 @@ func makerOf(model string) string {
 		return "Canaan"
 	case strings.Contains(l, "iceriver"):
 		return "IceRiver"
+	case strings.Contains(l, "ipollo"):
+		return "iPollo"
 	}
 	return ""
 }
@@ -202,6 +207,26 @@ func wmModelGuess(ip string, ver map[string]any) string {
 				}
 			}
 		}
+	}
+	return ""
+}
+
+// cgDevModel — модель у прошивок на голом cgminer: devdetails Driver/Name (iPollo: Driver «iPollo», Name «VX»).
+func cgDevModel(ip string) string {
+	v, err := cgCmd(ip, "devdetails", 3*time.Second)
+	if err != nil {
+		return ""
+	}
+	d := cgSection(v, "DEVDETAILS", 0)
+	if d == nil {
+		return ""
+	}
+	drv, name := strings.TrimSpace(str(d["Driver"])), strings.TrimSpace(str(d["Name"]))
+	switch {
+	case strings.EqualFold(drv, "ipollo"):
+		return strings.TrimSpace("iPollo " + name)
+	case drv != "" && name != "":
+		return drv + " " + name
 	}
 	return ""
 }

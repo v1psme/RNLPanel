@@ -48,7 +48,7 @@ func unitHs(u string) float64 {
 // algoOf — алгоритм по модели (для подписи хешрейта и суммы только по SHA-256).
 func algoOf(model string) string {
 	l := strings.ToLower(model)
-	for _, p := range []struct{ k, a string }{{"antminer l", "scrypt"}, {"antminer e9", "ethash"}, {"antminer ks", "kheavyhash"}, {"antminer ka", "kadena"}, {"antminer d", "x11"}, {"antminer k7", "eaglesong"}, {"antminer hs", "handshake"}, {"antminer z", "equihash"}, {"iceriver", "kheavyhash"}} {
+	for _, p := range []struct{ k, a string }{{"antminer l", "scrypt"}, {"antminer e9", "ethash"}, {"antminer ks", "kheavyhash"}, {"antminer ka", "kadena"}, {"antminer d", "x11"}, {"antminer k7", "eaglesong"}, {"antminer hs", "handshake"}, {"antminer z", "equihash"}, {"iceriver", "kheavyhash"}, {"ipollo v", "ethash"}, {"ipollo g", "cuckatoo"}} {
 		if strings.Contains(l, p.k) {
 			return p.a
 		}

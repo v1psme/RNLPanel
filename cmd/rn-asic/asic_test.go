@@ -414,3 +414,19 @@ func TestWhatsminerAPI223(t *testing.T) {
 		t.Fatal(kindOf(m), algoOf(m.Model))
 	}
 }
+
+// iPollo на голом cgminer: хешрейт строкой с приставкой «930.3043M».
+func TestIPolloSummary(t *testing.T) {
+	var sum map[string]any
+	fixture(t, "ipollo_summary.json", &sum)
+	s := cgSection(sum, "SUMMARY", 0)
+	if h := cgHs(s["MHS 1m"], 1e6); h < 839e6 || h > 841e6 {
+		t.Fatal(h)
+	}
+	if cgHs(12.5, 1e6) != 12.5e6 || cgHs("bad", 1e6) != 0 || cgHs("1.5G", 1e6) != 1.5e9 {
+		t.Fatal("cgHs")
+	}
+	if algoOf("iPollo VX") != "ethash" || makerOf("iPollo VX") != "iPollo" {
+		t.Fatal(algoOf("iPollo VX"), makerOf("iPollo VX"))
+	}
+}

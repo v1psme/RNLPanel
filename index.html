@@ -1343,7 +1343,7 @@ const asFw={vnish:'Vnish',stock:'Сток',other:'Другая'};
 const asDays=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 const asNum=(v,d)=>v?Number(v).toFixed(d):'—';
 const asHs=h=>{if(!h)return '—';const u=[['PH',1e15],['TH',1e12],['GH',1e9],['MH',1e6],['kH',1e3]];for(const[n,k]of u)if(h>=k)return (h/k).toFixed(h/k>=100?0:1)+' '+n;return h.toFixed(0)+' H'};
-const asAlgo={sha256:'Sha256',scrypt:'Scrypt',ethash:'Ethash',kheavyhash:'kHeavyHash',kadena:'Kadena',x11:'X11',eaglesong:'Eaglesong',handshake:'Handshake',equihash:'Equihash'};
+const asAlgo={sha256:'Sha256',scrypt:'Scrypt',ethash:'Ethash',kheavyhash:'kHeavyHash',kadena:'Kadena',x11:'X11',eaglesong:'Eaglesong',handshake:'Handshake',equihash:'Equihash',cuckatoo:'Cuckatoo'};
 var asBusy=false; // var: asLoad зовут раньше этой строки (setView при загрузке)
 async function asLoad(){if(view!=='asic'||asBusy)return;asBusy=true; // медленный опрос — следующие не копятся
   try{const j=await api('/api/asic/state'+(localStorage.getItem('rn-aslive')==='1'?'?live=1':''));
