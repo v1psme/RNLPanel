@@ -1,10 +1,10 @@
 #!/bin/sh
-# rn-watchdog-version: 1
+# rn-watchdog-version: 2
 # XKeen Policy Watchdog — проверяет целостность политики xkeen
 # Запуск: */10 * * * * /opt/sbin/xkeen-watchdog.sh
 #
 # Политика ищется по ОПИСАНИЮ, а не по имени: Keenetic может вернуть ей
-# авто-имя PolicyN (наблюдалось на 104.1 после ребута), а сам XKeen
+# авто-имя PolicyN (бывает после перезагрузки), а сам XKeen
 # сопоставляет политику именно по description (регистр не важен).
 
 #
@@ -12,7 +12,7 @@
 # из xkeen.json (rci_token) — тот же, что использует XKeen 2.1. Без токена
 # (5.1.x) запрос идёт как раньше.
 
-# Только IPv4: IPv6 самого роутера может уходить в Proxy-интерфейс (t2s, 48.1 03.12.2026) и виснуть.
+# Только IPv4: IPv6 самого роутера может уходить в Proxy-интерфейс и виснуть.
 curl() { command curl -4 "$@"; }
 POLICY_DESC="xkeen"
 API_URL="127.0.0.1:79/rci/show/ip/policy"
@@ -40,26 +40,31 @@ find_policy() {
         '[to_entries[] | select(.value.description | ascii_downcase == ($d | ascii_downcase)) | .key] | first // empty' 2>/dev/null
 }
 
-# 0. Проверяем адрес края Yandex CDN, на который ходит xray (с 10.11.2026).
-# Идёт ПЕРВЫМ: пп. 3/4 (init start) и 8 запускают xray — он должен подняться
-# уже с живым адресом (тест 48.1 25.11.2026: init в п. 3 поднял xray с мёртвым).
-# С LTE доступны лишь отдельные адреса CDN (похоже на белые списки операторов),
-# поэтому в 04_outbounds.json vless address — IP из списка, а не cdn.vkname.com.
-# Активный адрес проверяем прямым GET без xray: 400 = дошло до Xray на msk.
-# Умер (2 проверки подряд) — берём первый живой из списка, прописываем, перезапуск XKeen.
+# 0. Проверяем активный адрес края, на который ходит xray (vless address в 04_outbounds.json).
+# Идёт ПЕРВЫМ: пп. 3/4 (init start) и 8 запускают xray — он должен подняться уже с живым адресом.
+# Проверка — прямой GET без xray на хост/путь из того же outbound: 400 = ответил Xray сервера.
+# Не отвечает 2 проверки подряд — берём первый живой из cdn_edges.txt (или из DNS), прописываем,
+# перезапуск XKeen. Хост не определён из конфига — блок пропускается, ничего не меняется.
 EDGES="/opt/etc/xray/cdn_edges.txt"
 OUTB="/opt/etc/xray/configs/04_outbounds.json"
-CDN_HOST="cdn.vkname.com"
+# Хост и путь — из первого vless outbound: tls serverName, иначе xhttp/ws host.
+CDN_HOST=""; CDN_PATH="/"
+if [ -s "$OUTB" ]; then
+    CDN_HOST=$(jq -r '[.outbounds[] | select(.protocol=="vless")][0].streamSettings
+        | (.tlsSettings.serverName // .xhttpSettings.host // .wsSettings.headers.Host // .wsSettings.host // empty)' "$OUTB" 2>/dev/null)
+    CDN_PATH=$(jq -r '[.outbounds[] | select(.protocol=="vless")][0].streamSettings
+        | (.xhttpSettings.path // .wsSettings.path // "/")' "$OUTB" 2>/dev/null)
+    case "$CDN_PATH" in */) ;; *) CDN_PATH="$CDN_PATH/" ;; esac
+fi
 edge_ok() {   # $1 = IP или имя
     case "$1" in
-        *[!0-9.]*) c=$(curl --noproxy '*' -s -m 8 -o /dev/null -w '%{http_code}' "https://$CDN_HOST/api/v2/uploads/") ;;
-        *)         c=$(curl --noproxy '*' -s -m 8 -o /dev/null -w '%{http_code}' --resolve "$CDN_HOST:443:$1" "https://$CDN_HOST/api/v2/uploads/") ;;
+        *[!0-9.]*) c=$(curl --noproxy '*' -s -m 8 -o /dev/null -w '%{http_code}' "https://$CDN_HOST$CDN_PATH") ;;
+        *)         c=$(curl --noproxy '*' -s -m 8 -o /dev/null -w '%{http_code}' --resolve "$CDN_HOST:443:$1" "https://$CDN_HOST$CDN_PATH") ;;
     esac
     [ "$c" = 400 ]
 }
-# IP, которые сейчас отдаёт DNS для cdn.vkname.com (Яндекс и Google — у них
-# бывают разные ответы, 03.11.2026). Запасной путь, когда весь список мёртв
-# (25.11.2026: умерли все 24 адреса списка, а DNS отдавал живой 188.72.112.1).
+# IP, которые сейчас отдаёт DNS для хоста (у разных резолверов бывают разные ответы).
+# Запасной путь, когда весь список мёртв.
 dns_edges() {
     for s in 77.88.8.8 8.8.8.8; do
         nslookup "$CDN_HOST" "$s" 2>/dev/null | sed -n '/^Name:/,$p' | grep -oE '([0-9]+\.){3}[0-9]+'
@@ -67,7 +72,12 @@ dns_edges() {
 }
 EDGE_STATE=""
 XRAY_UP=""; pidof xray >/dev/null 2>&1 && XRAY_UP=1
-if [ -s "$EDGES" ] && [ -s "$OUTB" ]; then
+CDN_SKIP=/tmp/xkeen-watchdog.nohost
+if [ -s "$EDGES" ] && [ -s "$OUTB" ] && [ -z "$CDN_HOST" ]; then
+    [ -f "$CDN_SKIP" ] || { log "CDN: хост не определён из $OUTB — проверка адреса края пропущена"; : > "$CDN_SKIP"; }
+fi
+[ -n "$CDN_HOST" ] && rm -f "$CDN_SKIP"
+if [ -s "$EDGES" ] && [ -s "$OUTB" ] && [ -n "$CDN_HOST" ]; then
     ACTIVE=$(jq -r '[.outbounds[] | select(.protocol=="vless")][0].settings.vnext[0].address // empty' "$OUTB" 2>/dev/null)
     if [ -n "$ACTIVE" ] && ! edge_ok "$ACTIVE"; then
         sleep 20
@@ -115,7 +125,7 @@ if [ -s "$EDGES" ] && [ -s "$OUTB" ]; then
         SOCKS=$(jq -r '[.inbounds[] | select(.protocol=="socks") | .port][0] // empty' /opt/etc/xray/configs/03_inbounds.json 2>/dev/null)
         if [ -n "$SOCKS" ] && [ -z "$(curl -s -m 15 --socks5-hostname 127.0.0.1:$SOCKS https://api.ipify.org 2>/dev/null)" ] \
            && [ -z "$(curl -s -m 15 --socks5-hostname 127.0.0.1:$SOCKS https://api.ipify.org 2>/dev/null)" ]; then
-            log "ERROR: CDN $ACTIVE отвечает, но через XKeen трафик не идёт (msk / cdn04 / WARP?)"
+            log "ERROR: CDN $ACTIVE отвечает, но через XKeen трафик не идёт (сбой дальше по цепочке)"
             EDGE_STATE="chain-dead"
         fi
     fi
@@ -162,9 +172,8 @@ if [ -n "$POLICY_MARK" ] && [ "$HOOK_MARK" != "0x$POLICY_MARK" ]; then
     [ -x "$INIT" ] && XKEEN_FOREGROUND=1 "$INIT" start 2>&1 && log "  Хук перегенерирован"
 fi
 
-# 5. (проверка «Xray жив» перенесена в конец — п. 8; адрес CDN чинится в п. 0,
-#    иначе xray с мёртвым адресом поднимается и сразу бесполезен, а при
-#    остановленном xray адрес раньше вообще не проверялся — 48.1, 19–25.11.2026)
+# 5. (проверка «Xray жив» — в конце, п. 8: адрес края сначала чинится в п. 0,
+#    иначе xray с мёртвым адресом поднимается и сразу бесполезен)
 
 # 6. Проверяем resolv.conf (Keenetic перезаписывает его при изменениях сети)
 if ! grep -q "8.8.8.8" /etc/resolv.conf 2>/dev/null; then
@@ -179,9 +188,8 @@ RESOLV_EOF
 fi
 
 # 8. Проверяем что Xray жив (адрес CDN уже исправлен в п. 0)
-# До 03.12.2026 здесь был «$INIT start»: из cron он молча не срабатывал (S05xkeen start
-# выходит, не дойдя до запуска), и на 48.1 xray лежал 3 суток при 1161 записи «не запущен».
-# Теперь — «xkeen -start» (как в new_router.sh), ждём до 90 с (softfloat на MIPS стартует
+# Не «$INIT start»: из cron он молча не срабатывает (S05xkeen start выходит, не дойдя до запуска).
+# Запуск — «xkeen -start», ждём до 90 с (softfloat на MIPS стартует
 # медленно), результат — в журнал и в syslog Keenetic. Не чаще раза в 20 мин.
 if ! pidof xray >/dev/null 2>&1; then
     STAMP=/tmp/xkeen-watchdog.restart

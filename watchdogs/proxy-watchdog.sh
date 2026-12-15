@@ -1,5 +1,5 @@
 #!/bin/sh
-# rn-watchdog-version: 3
+# rn-watchdog-version: 4
 # proxy-watchdog v2 — сторож Proxy-соединений Keenetic (ProxyN, SOCKS5/HTTP).
 #
 # Keenetic считает Proxy-соединение «подключённым», пока отвечает порт upstream (обычно локальный
@@ -18,7 +18,7 @@
 # Установка: /opt/sbin/proxy-watchdog.sh + cron "* * * * *"
 # Ручная проверка: proxy-watchdog.sh -v        DRYRUN=1 — без действий (только журнал)
 
-# Только IPv4: IPv6 самого роутера может уходить в Proxy-интерфейс (t2s, 48.1 03.12.2026) и виснуть.
+# Только IPv4: IPv6 самого роутера может уходить в Proxy-интерфейс и виснуть.
 curl() { command curl -4 "$@"; }
 FAIL_MAX=${FAIL_MAX:-3}
 OK_MIN=${OK_MIN:-2}
