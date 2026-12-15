@@ -164,6 +164,7 @@ details>summary::-webkit-details-marker{display:none}
 .pill:hover{border-color:var(--acc)}.pill.on{background:var(--acc);border-color:var(--acc);color:var(--acc-fg)}
 .pill.q{border-style:dashed;color:var(--mut);background:transparent}.pill small{opacity:.7;margin-left:4px}
 .rc .rb>.aseg{justify-self:start}.aseg{display:inline-flex;border:1px solid var(--tile-line);border-radius:9px;overflow:hidden}.aseg button{border:0;border-radius:0;margin:0;padding:5px 12px;font-size:12.5px;background:var(--bg);color:var(--fg)}
+.tiles i.talgs{display:flex;align-items:center;gap:4px}.tiles i.talgs em{font-style:normal;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}.talg{margin:0;padding:0 7px;min-height:0;line-height:18px;font-size:14px;border:1px solid var(--tile-line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}.talg:hover{border-color:var(--acc);color:var(--acc)}
 .pman{color:var(--warn);font-weight:600;cursor:help}.entile{cursor:pointer;transition:border-color .15s}.entile:hover,.entile:focus-visible{border-color:var(--acc)!important}.entile span:after{content:" ›";color:var(--acc)}
 .aseg button.on{background:var(--acc);color:var(--acc-fg)}.aseg button.on.off{background:var(--mut)}
 .rc input[type=time]{width:auto;font-size:15px;padding:5px 8px}.rc select{width:auto;max-width:100%}
@@ -1365,6 +1366,13 @@ function asRow(m,j){
     '<td data-l="Режим">'+esc(m.mode||'—')+(j.schedOff&&j.schedOff[m.ip]?' <span class="tag n">график выкл.</span>':j.holds&&j.holds[m.ip]?' <span class="tag n">пауза графика</span>':'')+'</td><td data-l="Контроль хеша">'+asWatchCell(m)+'</td><td>'+st+'</td>'}
 // asRender — обновляет только изменившееся: строки по IP, открытая карточка, плитки. Набранное в полях,
 // фокус и прокрутка не теряются при живом обновлении.
+// плитка «Хешрейт»: один алгоритм, стрелки ‹ › листают алгоритмы фермы; клик по значению — график
+let asTAlg=localStorage.getItem('rn-talg')||'sha256';
+function asHashTile(on){const by={};on.forEach(m=>{const a=m.algo||'sha256';by[a]=(by[a]||0)+(m.hashHs||0)});
+  const algs=Object.keys(by).sort((a,b)=>a==='sha256'?-1:b==='sha256'?1:a.localeCompare(b));if(!algs.length)algs.push('sha256');
+  const a=algs.includes(asTAlg)?asTAlg:algs[0],k=enGH(a)?1e9:1e12,v=(by[a]||0)/k,n=algs.length,ix=algs.indexOf(a);
+  const arr=(d,t)=>n>1?'<button type="button" class="talg" data-talg="'+esc(algs[(ix+d+n)%n])+'" aria-label="'+t+'">'+(d<0?'‹':'›')+'</button>':'';
+  return '<div><b class="halg" data-alg="'+esc(a)+'">'+(v>=100?v.toFixed(0):v.toFixed(1))+' '+(enGH(a)?'GH/s':'TH/s')+'</b><span>Хешрейт</span><i class="talgs">'+arr(-1,'Предыдущий алгоритм')+'<em>'+esc(asAlgo[a]||a)+(n>1?' · '+(ix+1)+'/'+n:'')+'</em>'+arr(1,'Следующий алгоритм')+'</i></div>'}
 function asRender(){const j=asS,ms=j.miners||[];
   {const c=ms.some(m=>m.online&&asCtl(m));$('as-allon').hidden=!c;$('as-alloff').hidden=!c}
   queueMicrotask(()=>{const ch=$('as-t').children,ttl={online:'Работают',hash:'Хешрейт',power:'Мощность',kwh:'Потребление'};
@@ -1374,7 +1382,7 @@ function asRender(){const j=asS,ms=j.miners||[];
   const ae=document.activeElement,inRules=ae&&ae.closest&&ae.closest('#as-rules');
   const on=ms.filter(m=>m.online),th=on.filter(m=>(m.algo||'sha256')==='sha256').reduce((a,m)=>a+(m.hashHs||0),0)/1e12,w=on.reduce((a,m)=>a+(m.powerW||0),0);
   setH($('as-t'),tile(on.length+' из '+ms.length,'Работают',ms.length&&on.length<ms.length?'warn':'ok',j.scanning?'идёт поиск…':(j.lastPoll&&!j.lastPoll.startsWith('0001')?'обновлено '+new Date(j.lastPoll).toLocaleTimeString():''))+
-    tile(th.toFixed(1)+' TH/s','Хешрейт','',on.some(m=>m.algo&&m.algo!=='sha256')?'только Sha256':'')+tile(w?(w/1000).toFixed(2)+' кВт':'—','Мощность','',w?(on.some(m=>m.powerManual)?'часть указана вручную':'где ASIC её сообщает'):'')+
+    asHashTile(on)+tile(w?(w/1000).toFixed(2)+' кВт':'—','Мощность','',w?(on.some(m=>m.powerManual)?'часть указана вручную':'где ASIC её сообщает'):'')+
     (()=>{const d=j.day||{},v=Object.entries(d);if(!v.length)return tile((j.rules||[]).filter(r=>!r.disabled).length,'Правил графика','');
       const kwh=v.reduce((a,[,x])=>a+(x.kWh||0),0),down=v.reduce((a,[,x])=>a+(x.downMin||0),0),hrs=Math.max(...v.map(([,x])=>x.hours||0));
       return tile(kwh.toFixed(kwh<10?1:0)+' кВт·ч','За '+(hrs>=23.5?'24 ч':hrs>=1?hrs.toFixed(0)+' ч':Math.round(hrs*60)+' мин'),down>60?'warn':'',down?'простой '+(down>=60?(down/60).toFixed(1)+' ч':down+' мин')+' (все ASIC)':'без простоя')})());
@@ -1512,7 +1520,7 @@ async function asAll(act){const j=await api('/api/asic/apply-all',{action:act});
 $('as-allon').onclick=()=>askThen('Запустить майнинг на всех ASIC, которыми управляет панель? Vnish — запуск майнинга, Antminer — выход из сна, Whatsminer — включение. Работа по графику, выключенная кнопкой «Остановить все», включится снова (выключенная вручную — останется выключенной).',()=>aact($('as-m'),()=>asAll('on'),'Запускаю все…'),'Запустить все');
 $('as-alloff').onclick=()=>askThen('Остановить майнинг на всех ASIC, которыми управляет панель? Работа по графику у них выключится (правила сохранятся) и снова включится по кнопке «Запустить все».',()=>aact($('as-m'),()=>asAll('off'),'Останавливаю все…'),'Остановить все',true);
 // ферма: плитки «Работают / Хешрейт / Мощность / кВт·ч» открывают окно с графиком за час / 12 ч / 24 ч / месяц
-let enRng=localStorage.getItem('rn-enrng')||'24h',enMet='kwh',enAlg=localStorage.getItem('rn-enalg')||'sha256';
+let enRng=localStorage.getItem('rn-enrng')||'24h',enMet='kwh',enAlg='sha256';
 const enGH=a=>['scrypt','ethash','x11','equihash'].includes(a);
 const enMets={online:{v:p=>p.on,f:v=>v.toFixed(v<10&&v%1?1:0),u:'ASIC',h:'Сколько ASIC отвечали (в среднем за столбец). Красная линия — всего ASIC в списке.'},
   hash:{v:p=>p.hs/1e12,f:v=>v>=100?v.toFixed(0):v.toFixed(1),u:'TH/s',h:'Средний хешрейт Sha256 (ASIC на других алгоритмах — L9, E9 — не входят, как и в плитке).'},
@@ -1540,14 +1548,21 @@ async function enLoad(){const j=await api('/api/asic/energy?range='+enRng);
   $('en-h').textContent=M.h;
   $('en-lg').innerHTML='<span>'+(ps.length?esc(lab(ps[0].t))+' — '+esc(lab(ps[ps.length-1].t)):'')+'</span><span>столбцы '+step+', макс. '+M.f(Math.max(...ps.map(p=>p.v),0))+' '+M.u+'</span>'+(j.since?'<span>данные с '+esc(new Date(j.since*1000).toLocaleString([], {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))+'</span>':'<span>данных пока нет</span>')}
 function enOpen(met){if(met)enMet=met;msg($('en-m'),'','');if(!$('as-edlg').open)$('as-edlg').showModal();enLoad().catch(e=>msg($('en-m'),'err',e.message))}
-$('en-alg').onclick=e=>{const b=e.target.closest('button[data-a]');if(!b)return;enAlg=b.dataset.a;localStorage.setItem('rn-enalg',enAlg);enLoad().catch(er=>msg($('en-m'),'err',er.message))};
+$('en-alg').onclick=e=>{const b=e.target.closest('button[data-a]');if(!b)return;enAlg=b.dataset.a;enLoad().catch(er=>msg($('en-m'),'err',er.message))};
 $('en-met').onclick=e=>{const b=e.target.closest('button[data-m]');if(b)enOpen(b.dataset.m)};
 $('en-rng').onclick=e=>{const b=e.target.closest('button[data-r]');if(!b)return;enRng=b.dataset.r;localStorage.setItem('rn-enrng',enRng);enLoad().catch(er=>msg($('en-m'),'err',er.message))};
 $('en-save').onchange=e=>api('/api/asic/energy-set',{save:e.target.checked}).then(j=>msg($('en-m'),'ok',j.message)).catch(er=>{e.target.checked=!e.target.checked;msg($('en-m'),'err',er.message)});
 $('en-clr').onclick=async()=>{if(!await ask('Очистить статистику фермы? Удалятся данные за месяц (потребление, хешрейт, мощность, работающие) и история замеров (графики в карточках ASIC начнутся заново).','Очистить',true))return;
   api('/api/asic/energy-set',{clear:true}).then(j=>{msg($('en-m'),'ok',j.message);enLoad();asLoad()}).catch(er=>msg($('en-m'),'err',er.message))};
-$('as-t').addEventListener('click',e=>{const t=e.target.closest('.entile');if(t)enOpen(t.dataset.met)});
-$('as-t').addEventListener('keydown',e=>{const t=e.target.closest('.entile');if(t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();enOpen(t.dataset.met)}});
+$('as-t').addEventListener('click',e=>{const sw=e.target.closest('[data-talg]');if(sw){e.stopPropagation();asTAlg=sw.dataset.talg;localStorage.setItem('rn-talg',asTAlg);asRender();return}
+  const t=e.target.closest('.entile');if(!t)return;const h=t.querySelector('[data-alg]');
+  if(t.dataset.met==='hash')enAlg=h?h.dataset.alg:'sha256';enOpen(t.dataset.met)});
+// клик вне окна (по затемнению) закрывает его — как «Отмена». Только если и нажатие было снаружи:
+// выделение текста в поле, отпущенное за краем окна, окно не закрывает.
+{let downOut=false;const out=(d,e)=>{const r=d.getBoundingClientRect();return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom};
+  document.addEventListener('pointerdown',e=>{downOut=e.target.tagName==='DIALOG'&&e.target.open&&out(e.target,e)},true);
+  document.addEventListener('click',e=>{const d=e.target;if(d.tagName==='DIALOG'&&d.open&&downOut&&out(d,e)){d.close('');}downOut=false},true)}
+$('as-t').addEventListener('keydown',e=>{const t=e.target.closest('.entile');if(t&&e.target===t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();if(t.dataset.met==='hash'){const h=t.querySelector('[data-alg]');enAlg=h?h.dataset.alg:'sha256'}enOpen(t.dataset.met)}});
 $('as-scan').onclick=()=>aact($('as-m'),async()=>{const j=await api('/api/asic/scan',{});setTimeout(asLoad,8000);setTimeout(asLoad,20000);return j},'Запускаю поиск…');
 $('as-addb').onclick=()=>{const ip=prompt('IP-адрес ASIC в домашней сети (например 192.168.1.50):');if(ip)aact($('as-m'),()=>api('/api/asic/add',{ip:ip.trim()}),'Проверяю '+ip+'…')};
 function asRuleKind(r){const m=(asS.miners||[]).find(x=>(r.ips||[]).includes(x.ip));return r._kind||(m?asKind(m):(['low','normal','high'].includes(r.action)?'whatsminer':r.action==='on'||r.action==='off'?'stock':'vnish'))}
