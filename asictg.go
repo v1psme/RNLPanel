@@ -219,7 +219,7 @@ func asicItem(m asicMiner, w *asicWatch) map[string]any {
 	}
 	if m.Online {
 		for _, f := range m.Fans {
-			if f >= 0 && f < 100000 && len(it["fans"].([]int)) < 8 {
+			if f >= 0 && f <= 30000 && len(it["fans"].([]int)) < 8 {
 				it["fans"] = append(it["fans"].([]int), f)
 			}
 		}
@@ -935,6 +935,6 @@ func poolHost(s string) string {
 }
 
 var (
-	poolHostRe   = regexp.MustCompile(`^[A-Za-z0-9.-]{1,70}(:[0-9]{1,5})?$`)
+	poolHostRe   = regexp.MustCompile(`^[A-Za-z0-9.-]{1,60}(:[0-9]{1,5})?$`)
 	poolSchemeRe = regexp.MustCompile(`^[a-z0-9+]{1,20}$`)
 )
