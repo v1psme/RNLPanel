@@ -76,8 +76,8 @@ curl -4fsSL https://github.com/v1psme/RNLPanel/releases/latest/download/install.
 ## Сборка
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.1 -X main.repo=v1psme/RNLPanel" .
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.1" -o rn-asic ./cmd/rn-asic   # модуль ASIC
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.2 -X main.repo=v1psme/RNLPanel" .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.2" -o rn-asic ./cmd/rn-asic   # модуль ASIC
 # MIPS (KN-1212 и т.п.): GOARCH=mipsle GOMIPS=softfloat
 go test ./...            # MIHOMO_BIN / SINGBOX_BIN — ещё и проверка конфига настоящим ядром
 ```
