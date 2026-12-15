@@ -83,7 +83,7 @@ func TestEnergy(t *testing.T) {
 	mu.Unlock()
 	energyClear()
 	t0 := time.Now().Truncate(time.Hour).Add(-2 * time.Hour)
-	ms := []Miner{{IP: "a", Online: true, PowerW: 3000}, {IP: "b", Online: true, PowerW: 3000}, {IP: "c", Online: false, PowerW: 999}}
+	ms := []Miner{{IP: "a", Online: true, PowerW: 3000, HashHs: 2e14}, {IP: "b", Online: true, PowerW: 3000, Model: "Antminer L9", HashHs: 1.6e10}, {IP: "c", Online: false, PowerW: 999}}
 	for i := 0; i < 36; i++ { // 3 часа по 5 минут, 6 кВт → 6 кВт·ч в час
 		histTick(t0.Add(time.Duration(i)*histStep), ms)
 	}
@@ -94,6 +94,9 @@ func TestEnergy(t *testing.T) {
 	}
 	if avg["w"].(float64) != 6000 || avg["on"].(float64) != 2 || avg["tot"].(float64) != 3 {
 		t.Fatal("averages", avg)
+	}
+	if ha := avg["ha"].(map[string]float64); ha["sha256"] != 2e14 || ha["scrypt"] != 1.6e10 || avg["hs"].(float64) != 2e14 {
+		t.Fatal("per-algo", avg)
 	}
 	if _, tot, _ := energySeries("1h", now); tot < 5.4 || tot > 6.01 {
 		t.Fatal("1h", tot)

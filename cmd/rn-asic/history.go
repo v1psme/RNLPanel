@@ -39,7 +39,8 @@ func histTick(now time.Time, ms []Miner) {
 // farmSample — ферма в одном замере.
 type farmSample struct {
 	W, On, Tot int
-	Hs         float64 // только SHA-256 (как плитка «Хешрейт»)
+	Hs         float64            // только SHA-256 (как плитка «Хешрейт»)
+	HA         map[string]float64 // хешрейт по алгоритмам, H/s
 }
 
 func histRecord(now time.Time, ms []Miner) (farmSample, bool) {
@@ -50,16 +51,21 @@ func histRecord(now time.Time, ms []Miner) (farmSample, bool) {
 	}
 	histLast = now
 	alive := map[string]bool{}
-	var f farmSample
+	f := farmSample{HA: map[string]float64{}}
 	for _, m := range ms {
 		alive[m.IP] = true
 		f.Tot++
 		if m.Online {
 			f.W += m.PowerW
 			f.On++
-			if a := algoOf(m.Model); a == "" || a == "sha256" {
+			a := algoOf(m.Model)
+			if a == "" {
+				a = "sha256"
+			}
+			if a == "sha256" {
 				f.Hs += m.HashHs
 			}
+			f.HA[a] += m.HashHs
 		}
 		s := Sample{T: now.Unix(), HashHs: m.HashHs, TempC: m.TempMax, PowerW: m.PowerW, Off: !m.Online}
 		h := append(hist[m.IP], s)

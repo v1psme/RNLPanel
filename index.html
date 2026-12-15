@@ -673,6 +673,7 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
   <dialog id="as-edlg" style="max-width:720px;width:94vw"><form method="dialog">
     <h2>Ферма</h2>
     <div class="aseg" id="en-met" role="group" aria-label="Показатель" style="margin-bottom:8px"><button type="button" data-m="online">Работают</button><button type="button" data-m="hash">Хешрейт</button><button type="button" data-m="power">Мощность</button><button type="button" data-m="kwh">Потребление</button></div>
+    <div class="aseg" id="en-alg" role="group" aria-label="Алгоритм" style="margin:0 0 8px 8px" hidden></div>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div class="aseg" id="en-rng" role="group" aria-label="Период"><button type="button" data-r="1h">Час</button><button type="button" data-r="12h">12 ч</button><button type="button" data-r="24h">24 ч</button><button type="button" data-r="30d">Месяц</button></div>
       <span style="margin-left:auto;text-align:right"><b id="en-tot" style="font-size:20px"></b><br><span class="hint" id="en-sub" style="margin:0"></span></span></div>
     <div class="ahist"><svg id="en-svg" viewBox="0 0 700 160" preserveAspectRatio="none" style="height:170px" role="img" aria-label="График фермы"></svg><div class="lg" id="en-lg"></div></div>
@@ -1511,12 +1512,20 @@ async function asAll(act){const j=await api('/api/asic/apply-all',{action:act});
 $('as-allon').onclick=()=>askThen('Запустить майнинг на всех ASIC, которыми управляет панель? Vnish — запуск майнинга, Antminer — выход из сна, Whatsminer — включение. Работа по графику, выключенная кнопкой «Остановить все», включится снова (выключенная вручную — останется выключенной).',()=>aact($('as-m'),()=>asAll('on'),'Запускаю все…'),'Запустить все');
 $('as-alloff').onclick=()=>askThen('Остановить майнинг на всех ASIC, которыми управляет панель? Работа по графику у них выключится (правила сохранятся) и снова включится по кнопке «Запустить все».',()=>aact($('as-m'),()=>asAll('off'),'Останавливаю все…'),'Остановить все',true);
 // ферма: плитки «Работают / Хешрейт / Мощность / кВт·ч» открывают окно с графиком за час / 12 ч / 24 ч / месяц
-let enRng=localStorage.getItem('rn-enrng')||'24h',enMet='kwh';
+let enRng=localStorage.getItem('rn-enrng')||'24h',enMet='kwh',enAlg=localStorage.getItem('rn-enalg')||'sha256';
+const enGH=a=>['scrypt','ethash','x11','equihash'].includes(a);
 const enMets={online:{v:p=>p.on,f:v=>v.toFixed(v<10&&v%1?1:0),u:'ASIC',h:'Сколько ASIC отвечали (в среднем за столбец). Красная линия — всего ASIC в списке.'},
   hash:{v:p=>p.hs/1e12,f:v=>v>=100?v.toFixed(0):v.toFixed(1),u:'TH/s',h:'Средний хешрейт Sha256 (ASIC на других алгоритмах — L9, E9 — не входят, как и в плитке).'},
   power:{v:p=>p.w/1000,f:v=>v.toFixed(2),u:'кВт',h:'Средняя мощность фермы. Считаются ASIC, которые сообщают мощность, и указанная вручную (жёлтая ⓘ).'},
   kwh:{v:p=>p.kwh,f:v=>v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2),u:'кВт·ч',h:'Потреблено за столбец. Считаются ASIC, которые сообщают мощность, и указанная вручную. Замер раз в 5 минут.'}};
-async function enLoad(){const j=await api('/api/asic/energy?range='+enRng),M=enMets[enMet];$('en-save').checked=!!j.save;
+async function enLoad(){const j=await api('/api/asic/energy?range='+enRng);
+  // хешрейт — по выбранному алгоритму (свои единицы: Sha256 — TH/s, Scrypt/Ethash — GH/s)
+  const algs=[...new Set([...(asS&&asS.miners||[]).map(m=>m.algo||'sha256'),...(j.points||[]).flatMap(p=>Object.keys(p.ha||{}))])].sort((a,b)=>a==='sha256'?-1:b==='sha256'?1:a.localeCompare(b));
+  if(!algs.includes(enAlg))enAlg=algs[0]||'sha256';
+  $('en-alg').hidden=enMet!=='hash'||algs.length<2;
+  $('en-alg').innerHTML=algs.map(a=>'<button type="button" data-a="'+esc(a)+'" class="'+(a===enAlg?'on':'')+'" aria-pressed="'+(a===enAlg)+'">'+esc(asAlgo[a]||a)+'</button>').join('');
+  const k=enGH(enAlg)?1e9:1e12,M=enMet==='hash'?{...enMets.hash,v:p=>((p.ha||{})[enAlg]!==undefined?p.ha[enAlg]:enAlg==='sha256'?p.hs||0:0)/k,u:(enGH(enAlg)?'GH/s':'TH/s'),
+    h:'Средний хешрейт '+(asAlgo[enAlg]||enAlg)+' по ферме.'}:enMets[enMet];$('en-save').checked=!!j.save;
   $('en-rng').querySelectorAll('button').forEach(b=>{b.classList.toggle('on',b.dataset.r===enRng);b.setAttribute('aria-pressed',b.dataset.r===enRng)});
   $('en-met').querySelectorAll('button').forEach(b=>{b.classList.toggle('on',b.dataset.m===enMet);b.setAttribute('aria-pressed',b.dataset.m===enMet)});
   const ps=(j.points||[]).map(p=>({...p,v:p.has?(M.v(p)||0):0})),W=700,H=160,P=4,tot=Math.max(0,...ps.map(p=>p.tot||0)),
@@ -1531,6 +1540,7 @@ async function enLoad(){const j=await api('/api/asic/energy?range='+enRng),M=enM
   $('en-h').textContent=M.h;
   $('en-lg').innerHTML='<span>'+(ps.length?esc(lab(ps[0].t))+' — '+esc(lab(ps[ps.length-1].t)):'')+'</span><span>столбцы '+step+', макс. '+M.f(Math.max(...ps.map(p=>p.v),0))+' '+M.u+'</span>'+(j.since?'<span>данные с '+esc(new Date(j.since*1000).toLocaleString([], {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))+'</span>':'<span>данных пока нет</span>')}
 function enOpen(met){if(met)enMet=met;msg($('en-m'),'','');if(!$('as-edlg').open)$('as-edlg').showModal();enLoad().catch(e=>msg($('en-m'),'err',e.message))}
+$('en-alg').onclick=e=>{const b=e.target.closest('button[data-a]');if(!b)return;enAlg=b.dataset.a;localStorage.setItem('rn-enalg',enAlg);enLoad().catch(er=>msg($('en-m'),'err',er.message))};
 $('en-met').onclick=e=>{const b=e.target.closest('button[data-m]');if(b)enOpen(b.dataset.m)};
 $('en-rng').onclick=e=>{const b=e.target.closest('button[data-r]');if(!b)return;enRng=b.dataset.r;localStorage.setItem('rn-enrng',enRng);enLoad().catch(er=>msg($('en-m'),'err',er.message))};
 $('en-save').onchange=e=>api('/api/asic/energy-set',{save:e.target.checked}).then(j=>msg($('en-m'),'ok',j.message)).catch(er=>{e.target.checked=!e.target.checked;msg($('en-m'),'err',er.message)});

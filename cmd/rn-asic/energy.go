@@ -19,11 +19,12 @@ type energyHour struct {
 	KWh float64 `json:"kwh"` // за час
 	Min int     `json:"min"` // минут с замерами (неполный час — после запуска или очистки)
 	// суммы по замерам (среднее = сумма / N): мощность фермы, хешрейт SHA-256, работающих / всего
-	N   int     `json:"n,omitempty"`
-	W   float64 `json:"w,omitempty"`
-	Hs  float64 `json:"hs,omitempty"`
-	On  float64 `json:"on,omitempty"`
-	Tot float64 `json:"tot,omitempty"`
+	N   int                `json:"n,omitempty"`
+	W   float64            `json:"w,omitempty"`
+	Hs  float64            `json:"hs,omitempty"`
+	On  float64            `json:"on,omitempty"`
+	Tot float64            `json:"tot,omitempty"`
+	HA  map[string]float64 `json:"ha,omitempty"` // суммы хешрейта по алгоритмам
 }
 
 var (
@@ -70,6 +71,12 @@ func energyAdd(now time.Time, f farmSample, step time.Duration) {
 	last.Hs += f.Hs
 	last.On += float64(f.On)
 	last.Tot += float64(f.Tot)
+	if len(f.HA) > 0 && last.HA == nil {
+		last.HA = map[string]float64{}
+	}
+	for a, v := range f.HA {
+		last.HA[a] += v
+	}
 	enDirty = true
 	enMu.Unlock()
 	if rolled && energySaveOn() { // на флеш — раз в час
@@ -139,6 +146,7 @@ func energyClear() {
 type bucket struct {
 	KWh, W, Hs, On, Tot float64
 	N                   int
+	HA                  map[string]float64
 }
 
 func (b *bucket) add(h energyHour) {
@@ -148,6 +156,12 @@ func (b *bucket) add(h energyHour) {
 	b.On += h.On
 	b.Tot += h.Tot
 	b.N += h.N
+	for a, v := range h.HA {
+		if b.HA == nil {
+			b.HA = map[string]float64{}
+		}
+		b.HA[a] += v
+	}
 }
 
 // point — точка графика: kwh — за точку, остальное — средние.
@@ -156,6 +170,11 @@ func (b bucket) point(t int64, has bool) map[string]any {
 	if b.N > 0 {
 		n := float64(b.N)
 		p["w"], p["hs"], p["on"], p["tot"] = b.W/n, b.Hs/n, b.On/n, b.Tot/n
+		ha := map[string]float64{}
+		for a, v := range b.HA {
+			ha[a] = v / n
+		}
+		p["ha"] = ha
 	}
 	return p
 }
@@ -197,9 +216,17 @@ func energySeries(rng string, now time.Time) (pts []map[string]any, total float6
 					b.KWh += float64(s.PowerW) * histStep.Hours() / 1000
 					b.W += float64(s.PowerW)
 					b.On++
-					if a := algo[ip]; a == "" || a == "sha256" {
+					a := algo[ip]
+					if a == "" {
+						a = "sha256"
+					}
+					if a == "sha256" {
 						b.Hs += s.HashHs
 					}
+					if b.HA == nil {
+						b.HA = map[string]float64{}
+					}
+					b.HA[a] += s.HashHs
 				}
 			}
 		}
@@ -212,7 +239,7 @@ func energySeries(rng string, now time.Time) (pts []map[string]any, total float6
 			if !ok {
 				b = &bucket{}
 			}
-			all.add(energyHour{KWh: b.KWh, W: b.W, Hs: b.Hs, On: b.On, Tot: b.Tot, N: b.N})
+			all.add(energyHour{KWh: b.KWh, W: b.W, Hs: b.Hs, On: b.On, Tot: b.Tot, N: b.N, HA: b.HA})
 			pts = append(pts, b.point(t, ok))
 		}
 	case "12h", "24h":
@@ -222,7 +249,7 @@ func energySeries(rng string, now time.Time) (pts []map[string]any, total float6
 		for i := n - 1; i >= 0; i-- {
 			t := cur.Add(-time.Duration(i) * time.Hour).Unix()
 			b, ok := by[t]
-			all.add(energyHour{KWh: b.KWh, W: b.W, Hs: b.Hs, On: b.On, Tot: b.Tot, N: b.N})
+			all.add(energyHour{KWh: b.KWh, W: b.W, Hs: b.Hs, On: b.On, Tot: b.Tot, N: b.N, HA: b.HA})
 			pts = append(pts, b.point(t, ok))
 		}
 	default: // 30d — по дням в часовом поясе роутера
@@ -235,7 +262,7 @@ func energySeries(rng string, now time.Time) (pts []map[string]any, total float6
 		for i := 29; i >= 0; i-- {
 			t := d0.AddDate(0, 0, -i).Unix()
 			b, ok := by[t]
-			all.add(energyHour{KWh: b.KWh, W: b.W, Hs: b.Hs, On: b.On, Tot: b.Tot, N: b.N})
+			all.add(energyHour{KWh: b.KWh, W: b.W, Hs: b.Hs, On: b.On, Tot: b.Tot, N: b.N, HA: b.HA})
 			pts = append(pts, b.point(t, ok))
 		}
 	}
