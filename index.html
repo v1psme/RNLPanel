@@ -164,6 +164,7 @@ details>summary::-webkit-details-marker{display:none}
 .pill:hover{border-color:var(--acc)}.pill.on{background:var(--acc);border-color:var(--acc);color:var(--acc-fg)}
 .pill.q{border-style:dashed;color:var(--mut);background:transparent}.pill small{opacity:.7;margin-left:4px}
 .rc .rb>.aseg{justify-self:start}.aseg{display:inline-flex;border:1px solid var(--tile-line);border-radius:9px;overflow:hidden}.aseg button{border:0;border-radius:0;margin:0;padding:5px 12px;font-size:12.5px;background:var(--bg);color:var(--fg)}
+.pman{color:var(--warn);font-weight:600;cursor:help}.entile{cursor:pointer;transition:border-color .15s}.entile:hover,.entile:focus-visible{border-color:var(--acc)!important}.entile span:after{content:" ›";color:var(--acc)}
 .aseg button.on{background:var(--acc);color:var(--acc-fg)}.aseg button.on.off{background:var(--mut)}
 .rc input[type=time]{width:auto;font-size:15px;padding:5px 8px}.rc select{width:auto;max-width:100%}
 .tl{margin-top:16px}.tl .tlh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}.tl .tlh select{width:auto}
@@ -632,7 +633,7 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
     </div>
     <div id="as-main" hidden>
       <div class="card">
-        <div class="ph"><h2>ASIC в сети</h2><div class="acts"><label class="chk" style="margin:0 8px 0 0;font-size:13px;align-items:center" title="Опрашивать ASIC каждые 5 секунд, пока вкладка открыта"><span class="sw"><input type="checkbox" id="as-live"><i></i></span><span>Обновлять в реальном времени</span></label><button class="o" id="as-scan">Найти ASIC</button><button class="o" id="as-addb">Добавить по IP</button></div></div>
+        <div class="ph"><h2>ASIC в сети</h2><div class="acts"><label class="chk" style="margin:0 8px 0 0;font-size:13px;align-items:center" title="Опрашивать ASIC каждые 5 секунд, пока вкладка открыта"><span class="sw"><input type="checkbox" id="as-live"><i></i></span><span>Обновлять в реальном времени</span></label><button class="o" id="as-allon" hidden>Запустить все</button><button class="o" id="as-alloff" hidden>Остановить все</button><button class="o" id="as-scan">Найти ASIC</button><button class="o" id="as-addb">Добавить по IP</button></div></div>
         <div class="tiles" id="as-t"></div>
         <div class="atw" id="as-tab"></div>
         <div id="as-m" class="msg"></div>
@@ -668,6 +669,16 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
     <div class="tiles" id="wz-est" style="margin-top:12px;grid-template-columns:repeat(3,1fr)"></div>
     <div id="wz-m" class="msg"></div>
     <div style="text-align:right;margin-top:10px"><button type="button" value="cancel" class="o">Отмена</button><button class="p" id="wz-go">Добавить правила</button></div>
+  </form></dialog>
+  <dialog id="as-edlg" style="max-width:720px;width:94vw"><form method="dialog">
+    <h2>Потребление фермы</h2>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div class="aseg" id="en-rng" role="group" aria-label="Период"><button type="button" data-r="1h">Час</button><button type="button" data-r="12h">12 ч</button><button type="button" data-r="24h">24 ч</button><button type="button" data-r="30d">Месяц</button></div>
+      <b id="en-tot" style="font-size:20px;margin-left:auto"></b></div>
+    <div class="ahist"><svg id="en-svg" viewBox="0 0 700 160" preserveAspectRatio="none" style="height:170px" role="img" aria-label="График потребления"></svg><div class="lg" id="en-lg"></div></div>
+    <p class="hint" id="en-h">Считаются ASIC, которые сообщают мощность (Vnish, Antminer 21-й серии, Whatsminer). Замер раз в 5 минут.</p>
+    <label class="chk"><span class="sw"><input type="checkbox" id="en-save"><i></i></span><span>Сохранять информацию<br><span class="hint">Включено — потребление и графики ASIC пишутся в память роутера раз в час и при остановке модуля, поэтому переживают перезапуск (потребление — за месяц, графики — за 48 ч). Выключено — только до перезапуска модуля.</span></span></label>
+    <div id="en-m" class="msg"></div>
+    <div style="display:flex;justify-content:space-between;margin-top:10px"><button type="button" class="d" id="en-clr">Очистить информацию</button><button type="button" value="cancel" class="o">Закрыть</button></div>
   </form></dialog>
   <dialog id="as-cdlg"><form method="dialog">
     <h2>Вход на ASIC <span id="as-cip"></span></h2>
@@ -1348,15 +1359,18 @@ const setH=(el,h)=>{if(!el||el._h===h)return false;el._h=h;el.innerHTML=h;return
 function asRow(m,j){
   const st=!m.online?dot('r')+esc(m.error||'не отвечает'):m.noAuth?dot('y')+'нет доступа':dot('g')+(m.state==='stopped'?'остановлен':'работает');
   return '<td><a class="alink" data-ip="'+esc(m.ip)+'" href="/api/asic/open?go=1&ip='+encodeURIComponent(m.ip)+'" target="_blank" rel="noopener noreferrer" title="'+((last.settings||{}).requireLogin?'Открыть веб-интерфейс ASIC (вход выполнится сам)':'Открыть веб-интерфейс ASIC. Автовход — только когда вход в панель защищён паролем роутера (Настройки → Вход)')+'">'+esc(m.ip)+' ↗</a></td><td>'+esc(m.model)+'</td><td>'+esc(m.maker||'—')+'</td><td>'+esc(asFw[m.fw]||m.fw)+(m.fwVer&&m.fw!=='stock'?' <span class="hint" style="display:inline">'+esc(m.fwVer)+'</span>':'')+'</td>'+
-    '<td class="n" data-l="Хешрейт">'+(m.online?asHs(m.hashHs)+'/s'+(m.algo&&m.algo!=='sha256'?' <span class="hint" style="display:inline">'+esc(asAlgo[m.algo]||m.algo)+'</span>':''):'—')+'</td><td class="n" data-l="Темп.">'+(m.tempMax?m.tempMax+' °C':'—')+'</td><td class="n" data-l="Мощность">'+(m.powerW?m.powerW+' Вт':'—')+'</td><td class="n" data-l="Сеть">'+(m.inputV?asNum(m.inputV,0)+' В':'—')+'</td>'+
-    '<td data-l="Режим">'+esc(m.mode||'—')+(j.holds&&j.holds[m.ip]?' <span class="tag n">пауза графика</span>':'')+'</td><td data-l="Контроль хеша">'+asWatchCell(m)+'</td><td>'+st+'</td>'}
+    '<td class="n" data-l="Хешрейт">'+(m.online?asHs(m.hashHs)+'/s'+(m.algo&&m.algo!=='sha256'?' <span class="hint" style="display:inline">'+esc(asAlgo[m.algo]||m.algo)+'</span>':''):'—')+'</td><td class="n" data-l="Темп.">'+(m.tempMax?m.tempMax+' °C':'—')+'</td><td class="n" data-l="Мощность">'+asPow(m)+'</td><td class="n" data-l="Сеть">'+(m.inputV?asNum(m.inputV,0)+' В':'—')+'</td>'+
+    '<td data-l="Режим">'+esc(m.mode||'—')+(j.schedOff&&j.schedOff[m.ip]?' <span class="tag n">график выкл.</span>':j.holds&&j.holds[m.ip]?' <span class="tag n">пауза графика</span>':'')+'</td><td data-l="Контроль хеша">'+asWatchCell(m)+'</td><td>'+st+'</td>'}
 // asRender — обновляет только изменившееся: строки по IP, открытая карточка, плитки. Набранное в полях,
 // фокус и прокрутка не теряются при живом обновлении.
 function asRender(){const j=asS,ms=j.miners||[];
+  {const c=ms.some(m=>m.online&&asCtl(m));$('as-allon').hidden=!c;$('as-alloff').hidden=!c}
+  queueMicrotask(()=>{const t=$('as-t').children[3];if(!t)return;const on=t.textContent.includes('кВт·ч');if(on===t.classList.contains('entile'))return;t.classList.toggle('entile',on);
+    if(on){t.setAttribute('role','button');t.tabIndex=0;t.title='Потребление: график за час, 12 ч, 24 ч и месяц'}else{t.removeAttribute('role');t.removeAttribute('tabindex');t.title=''}});
   const ae=document.activeElement,inRules=ae&&ae.closest&&ae.closest('#as-rules');
   const on=ms.filter(m=>m.online),th=on.filter(m=>(m.algo||'sha256')==='sha256').reduce((a,m)=>a+(m.hashHs||0),0)/1e12,w=on.reduce((a,m)=>a+(m.powerW||0),0);
   setH($('as-t'),tile(on.length+' из '+ms.length,'Работают',ms.length&&on.length<ms.length?'warn':'ok',j.scanning?'идёт поиск…':(j.lastPoll&&!j.lastPoll.startsWith('0001')?'обновлено '+new Date(j.lastPoll).toLocaleTimeString():''))+
-    tile(th.toFixed(1)+' TH/s','Хешрейт','',on.some(m=>m.algo&&m.algo!=='sha256')?'только SHA-256':'')+tile(w?(w/1000).toFixed(2)+' кВт':'—','Мощность','',w?'где ASIC её сообщает':'')+
+    tile(th.toFixed(1)+' TH/s','Хешрейт','',on.some(m=>m.algo&&m.algo!=='sha256')?'только SHA-256':'')+tile(w?(w/1000).toFixed(2)+' кВт':'—','Мощность','',w?(on.some(m=>m.powerManual)?'часть указана вручную':'где ASIC её сообщает'):'')+
     (()=>{const d=j.day||{},v=Object.entries(d);if(!v.length)return tile((j.rules||[]).filter(r=>!r.disabled).length,'Правил графика','');
       const kwh=v.reduce((a,[,x])=>a+(x.kWh||0),0),down=v.reduce((a,[,x])=>a+(x.downMin||0),0),hrs=Math.max(...v.map(([,x])=>x.hours||0));
       return tile(kwh.toFixed(kwh<10?1:0)+' кВт·ч','За '+(hrs>=23.5?'24 ч':hrs>=1?hrs.toFixed(0)+' ч':Math.round(hrs*60)+' мин'),down>60?'warn':'',down?'простой '+(down>=60?(down/60).toFixed(1)+' ч':down+' мин')+' (все ASIC)':'без простоя')})());
@@ -1383,6 +1397,9 @@ function asRender(){const j=asS,ms=j.miners||[];
   if(dr&&!ms.some(m=>m.ip===asOpen))dr.remove();
   if(!inRules)asRulesRender();
 }
+// мощность: указанная вручную — жёлтым со значком ⓘ и подсказкой
+const asPow=m=>!m.powerW?(m.powerManual?'<span class="pman" title="Мощность добавлена вручную (ASIC сейчас не работает)">— ⓘ</span>':'—'):
+  m.powerManual?'<span class="pman" title="Мощность добавлена вручную в настройках ASIC — ASIC её не сообщает, панель учитывает указанное значение">'+m.powerW+' Вт <span aria-hidden="true">ⓘ</span></span>':m.powerW+' Вт';
 const asUnit=m=>['scrypt','ethash','x11','equihash'].includes(m.algo)?['GH',1e9]:['TH',1e12];
 function asWatchCell(m){const w=(asS.watch||{})[m.ip];if(!w)return '<span class="hint" style="display:inline">—</span>';
   if(!w.minHs&&!w.pct)return '<span class="hint" style="display:inline">🌡 от '+w.tempC+' °C</span>';
@@ -1395,6 +1412,7 @@ function asTgHint(){const d=last.device||{};if(!d.paired)return 'Роутер н
 function asDetail(m){
   let g='';
   if(m.chains&&m.chains.length)g+=row('Платы',m.chains.map(c=>'#'+c.id+': '+asHs(c.hashHs)+'/s'+(c.freqMHz?' · '+c.freqMHz+' МГц':'')+(c.voltV?' · '+asNum(c.voltV,2)+' В':'')+(c.powerW?' · '+c.powerW+' Вт':'')).join('<br>'));
+  g+=row('Мощность',asPow(m));
   if(m.boardV)g+=row('Напряжение плат',asNum(m.boardV,2)+' В');
   if(m.inputV)g+=row('Напряжение сети',asNum(m.inputV,1)+' В');
   if(m.fans&&m.fans.length)g+=row('Вентиляторы',m.fans.map(f=>f+' об/мин').join(' · '));
@@ -1417,7 +1435,10 @@ function asDetail(m){
   if(asCtl(m)&&asKind(m)==='stock')a+='<button class="o" data-a="on">Включить</button><button class="o" data-a="off">Выключить (сон)</button>';
   if(asCtl(m)&&asKind(m)==='whatsminer')a+='<button class="o" data-a="on">Включить</button><button class="o" data-a="off">Выключить</button> <span class="hint" style="display:inline">режим:</span> '+['low','normal','high'].map(v=>'<button class="o'+(m.modeId===v?' p':'')+'" data-a="wm" data-v="'+v+'">'+{low:'Low',normal:'Normal',high:'High'}[v]+'</button>').join('')+
     (m.noWrite?'<p class="hint warn">Запись по API на этом Whatsminer выключена — панель только показывает данные. Включить: WhatsMinerTool → Remote Ctrl → Miner API Switch → Enable. Прошивка требует сначала сменить стандартный пароль admin (Remote Ctrl → Change Password); новый пароль впишите здесь в «Данные входа».</p>':'');
-  if(asCtl(m)){const hd=asS.holds&&asS.holds[m.ip];a+='<br><span class="hint" style="display:inline">Не применять график до </span><input type="datetime-local" id="as-hold" style="width:auto" value="'+(hd?esc(hd.slice(0,16)):'')+'"> <button class="o" data-a="hold">'+(hd?'Изменить':'Поставить паузу')+'</button>'+(hd?'<button class="o" data-a="unhold">Снять паузу</button>':'')}
+  if(asCtl(m)){const inR=(asS.rules||[]).some(r=>!r.disabled&&(r.ips||[]).includes(m.ip)),so=!!(asS.schedOff&&asS.schedOff[m.ip]);
+    a+='<br><span class="hint" style="display:inline">Работа по графику: </span>'+(!inR?'<span class="hint" style="display:inline">нет правил для этого ASIC</span>':'<b>'+(so?'выключена':'включена')+'</b> <button class="o" data-a="'+(so?'schon':'schoff')+'">'+(so?'Включить':'Выключить')+'</button>')}
+  if(asCtl(m)&&!(asS.schedOff&&asS.schedOff[m.ip])){const hd=asS.holds&&asS.holds[m.ip];a+='<br><span class="hint" style="display:inline">Не применять график до </span><input type="datetime-local" id="as-hold" style="width:auto" value="'+(hd?esc(hd.slice(0,16)):'')+'"> <button class="o" data-a="hold">'+(hd?'Изменить':'Поставить паузу')+'</button>'+(hd?'<button class="o" data-a="unhold">Снять паузу</button>':'')}
+  a+='<br><span class="hint" style="display:inline">Мощность вручную (если ASIC её не сообщает): </span><span style="white-space:nowrap"><input type="number" id="as-pw" min="0" max="30000" step="10" inputmode="numeric" style="width:96px;margin-left:8px" placeholder="Вт" value="'+((asS.powerSet||{})[m.ip]||'')+'" aria-label="Мощность вручную, Вт"> <button class="o" data-a="pwset" style="margin:0;padding:2px 10px;font-size:12px">Указать вручную</button>'+(m.powerManual?' <button class="o" data-a="pwdel" style="margin:0;padding:2px 10px;font-size:12px">С ASIC</button>':'')+'</span>';
   if(asKind(m)!=='other')a+='<br><button class="o" data-a="creds">Данные входа</button>';
   a+='<button class="d" data-a="forget" style="margin-left:24px">Убрать из списка</button>';
   if(asKind(m)==='other')a+='<p class="hint">Этой прошивкой панель пока только показывает показатели — режимы не меняет.</p>';
@@ -1454,6 +1475,11 @@ function asBind(){const box=$('as-acts');if(!box)return;const ip=box.dataset.ip,
     if(a==='wm')askThen('Переключить '+ip+' в режим '+b.textContent+'? Whatsminer перезапустит майнинг на пару минут.',()=>aact($('as-m'),()=>api('/api/asic/apply',{ip,action:b.dataset.v}),'Переключаю режим…'),'Переключить');
     if(a==='off')askThen(asKind(m)==='vnish'?'Остановить майнинг на '+ip+'? Он не запустится сам, пока его не включат.':asKind(m)==='whatsminer'?'Выключить майнинг на '+ip+'? Whatsminer остановится до включения.':'Перевести '+ip+' в сон? Майнинг остановится до включения.',()=>aact($('as-m'),()=>api('/api/asic/apply',{ip,action:'off'}),'Останавливаю…'),'Остановить',true);
     if(a==='hold'){const v=$('as-hold').value;if(!v)return;aact($('as-m'),()=>api('/api/asic/hold',{ip,until:v}).then(()=>({message:'График для '+ip+' не применяется до '+v.replace('T',' ')})))}
+    if(a==='pwset'){const v=$('as-pw').value.trim(),n=Number(v);if(v===''||!Number.isInteger(n)||n<=0||n>30000){msg($('as-m'),'err','Мощность — целое число ватт от 1 до 30000');return}
+      aact($('as-m'),()=>api('/api/asic/power',{ip,watts:n}))}
+    if(a==='pwdel')aact($('as-m'),()=>api('/api/asic/power',{ip,watts:0}));
+    if(a==='schon')aact($('as-m'),()=>api('/api/asic/schedule',{ip,enabled:true}),'Включаю…');
+    if(a==='schoff')askThen('Выключить работу по графику для '+ip+'? Правила останутся, но ASIC не будет переключаться по ним, пока не включите снова.',()=>aact($('as-m'),()=>api('/api/asic/schedule',{ip,enabled:false})),'Выключить');
     if(a==='unhold')aact($('as-m'),()=>api('/api/asic/hold',{ip,until:''}).then(()=>({message:'Пауза снята'})));
     if(a==='wsave'){const vr=$('as-wmin').value.trim(),v=vr===''?0:parseFloat(vr.replace(',','.')),tr=$('as-wtemp').value.trim(),tc=tr===''?0:Number(tr);
       if(!isFinite(v)||v<0){msg($('as-m'),'err','Порог хешрейта не может быть отрицательным (0 — не следить)');return}
@@ -1473,6 +1499,32 @@ $('as-cgo').onclick=async e=>{e.preventDefault();const ip=$('as-cdlg').dataset.i
 $('as-inst').onclick=()=>install('asic',$('as-im'));
 $('as-del').onclick=()=>{if(!confirm('Удалить модуль ASIC? График перестанет работать. Пароли ASIC и график останутся на роутере (пригодятся при повторной установке).'))return;
   const purge=confirm('Удалить заодно сохранённые пароли ASIC и график?\n\nОК — удалить всё, Отмена — оставить.');install(purge?'asic-purge':'asic-remove',$('as-dm'))};
+// «Запустить / остановить все» — модуль делает это в фоне (минуты), здесь ждём итог
+async function asAll(act){const j=await api('/api/asic/apply-all',{action:act});msg($('as-m'),'',j.message||'Выполняется…');
+  for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,6000));const s=await api('/api/asic/apply-all').catch(()=>null);if(!s||s.running)continue;
+    const rs=s.results||[],bad=rs.filter(x=>!x.ok);
+    return bad.length?Promise.reject(new Error('Готово '+(rs.length-bad.length)+' из '+rs.length+'. Ошибки: '+bad.map(x=>x.ip+' — '+x.error).join('; '))):{message:'Готово: '+rs.length+' из '+rs.length+(rs.some(x=>x.skipped)?' (часть уже была в нужном состоянии)':'')+'.'}}
+  throw new Error('итог не получен — смотрите журнал модуля')}
+$('as-allon').onclick=()=>askThen('Запустить майнинг на всех ASIC, которыми управляет панель? Vnish — запуск майнинга, Antminer — выход из сна, Whatsminer — включение.',()=>aact($('as-m'),()=>asAll('on'),'Запускаю все…'),'Запустить все');
+$('as-alloff').onclick=()=>askThen('Остановить майнинг на всех ASIC, которыми управляет панель? Они не запустятся сами до команды или до следующего правила графика.',()=>aact($('as-m'),()=>asAll('off'),'Останавливаю все…'),'Остановить все',true);
+// потребление: плитка «кВт·ч» открывает окно с графиком за час / 12 ч / 24 ч / месяц
+let enRng=localStorage.getItem('rn-enrng')||'24h';
+async function enLoad(){const j=await api('/api/asic/energy?range='+enRng);$('en-save').checked=!!j.save;
+  $('en-rng').querySelectorAll('button').forEach(b=>{b.classList.toggle('on',b.dataset.r===enRng);b.setAttribute('aria-pressed',b.dataset.r===enRng)});
+  const ps=j.points||[],W=700,H=160,P=4,mx=Math.max(...ps.map(p=>p.kwh),0.001),bw=(W-2*P)/Math.max(1,ps.length);
+  const fmt=v=>v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2);
+  const lab=t=>{const d=new Date(t*1000);return enRng==='30d'?d.toLocaleDateString([], {day:'2-digit',month:'2-digit'}):d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})};
+  $('en-svg').innerHTML=ps.map((p,i)=>{const h=p.kwh/mx*(H-18);return '<rect x="'+(P+i*bw+bw*0.12).toFixed(1)+'" y="'+(H-h).toFixed(1)+'" width="'+(bw*0.76).toFixed(1)+'" height="'+Math.max(h,p.has?1:0).toFixed(1)+'" fill="var(--acc)" opacity="'+(p.has?.9:.25)+'"><title>'+lab(p.t)+' — '+fmt(p.kwh)+' кВт·ч</title></rect>'}).join('');
+  $('en-tot').textContent=fmt(j.totalKWh||0)+' кВт·ч';
+  const step={'1h':'по 5 минут','12h':'по часам','24h':'по часам','30d':'по дням'}[enRng];
+  $('en-lg').innerHTML='<span>'+(ps.length?esc(lab(ps[0].t))+' — '+esc(lab(ps[ps.length-1].t)):'')+'</span><span>столбцы '+step+', макс. '+fmt(mx)+' кВт·ч</span>'+(j.since?'<span>данные с '+esc(new Date(j.since*1000).toLocaleString([], {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))+'</span>':'<span>данных пока нет</span>')}
+function enOpen(){msg($('en-m'),'','');$('as-edlg').showModal();enLoad().catch(e=>msg($('en-m'),'err',e.message))}
+$('en-rng').onclick=e=>{const b=e.target.closest('button[data-r]');if(!b)return;enRng=b.dataset.r;localStorage.setItem('rn-enrng',enRng);enLoad().catch(er=>msg($('en-m'),'err',er.message))};
+$('en-save').onchange=e=>api('/api/asic/energy-set',{save:e.target.checked}).then(j=>msg($('en-m'),'ok',j.message)).catch(er=>{e.target.checked=!e.target.checked;msg($('en-m'),'err',er.message)});
+$('en-clr').onclick=async()=>{if(!await ask('Очистить информацию о потреблении? Удалятся данные за месяц и история замеров (графики в карточках ASIC начнутся заново).','Очистить',true))return;
+  api('/api/asic/energy-set',{clear:true}).then(j=>{msg($('en-m'),'ok',j.message);enLoad();asLoad()}).catch(er=>msg($('en-m'),'err',er.message))};
+$('as-t').addEventListener('click',e=>{const t=e.target.closest('.entile');if(t)enOpen()});
+$('as-t').addEventListener('keydown',e=>{const t=e.target.closest('.entile');if(t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();enOpen()}});
 $('as-scan').onclick=()=>aact($('as-m'),async()=>{const j=await api('/api/asic/scan',{});setTimeout(asLoad,8000);setTimeout(asLoad,20000);return j},'Запускаю поиск…');
 $('as-addb').onclick=()=>{const ip=prompt('IP-адрес ASIC в домашней сети (например 192.168.1.50):');if(ip)aact($('as-m'),()=>api('/api/asic/add',{ip:ip.trim()}),'Проверяю '+ip+'…')};
 function asRuleKind(r){const m=(asS.miners||[]).find(x=>(r.ips||[]).includes(x.ip));return r._kind||(m?asKind(m):(['low','normal','high'].includes(r.action)?'whatsminer':r.action==='on'||r.action==='off'?'stock':'vnish'))}

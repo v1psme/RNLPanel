@@ -13,10 +13,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	_ "time/tzdata"
 )
@@ -82,8 +84,9 @@ type Miner struct {
 	Algo      string    `json:"algo"`                // sha256 | scrypt | ethash | …
 	TempMax   int       `json:"tempMax,omitempty"`
 	PowerW    int       `json:"powerW,omitempty"`
-	InputV    float64   `json:"inputV,omitempty"` // напряжение сети (Whatsminer)
-	BoardV    float64   `json:"boardV,omitempty"` // напряжение на платах (Vnish)
+	PowerMan  bool      `json:"powerManual,omitempty"` // мощность указана вручную (ASIC её не сообщает или сообщает неверно)
+	InputV    float64   `json:"inputV,omitempty"`      // напряжение сети (Whatsminer)
+	BoardV    float64   `json:"boardV,omitempty"`      // напряжение на платах (Vnish)
 	Mode      string    `json:"mode,omitempty"`
 	ModeID    string    `json:"modeId,omitempty"`
 	Fans      []int     `json:"fans,omitempty"`
@@ -118,6 +121,10 @@ type store struct {
 	PrevMode map[string]int         `json:"prevMode"` // сток: режим до сна
 	TState   map[string]*tempState  `json:"tstate"`
 	WState   map[string]*watchState `json:"wstate"`
+	SchedOff map[string]bool        `json:"schedOff,omitempty"` // «работа по графику» выключена для ASIC
+	// EnergyNoSave — не писать потребление на флеш (только в памяти до перезапуска)
+	EnergyNoSave bool           `json:"energyNoSave,omitempty"`
+	PowerSet     map[string]int `json:"powerSet,omitempty"` // ip → мощность, указанная вручную, Вт
 }
 
 var (
@@ -180,6 +187,12 @@ func load() {
 	}
 	if st.WState == nil {
 		st.WState = map[string]*watchState{}
+	}
+	if st.SchedOff == nil {
+		st.SchedOff = map[string]bool{}
+	}
+	if st.PowerSet == nil {
+		st.PowerSet = map[string]int{}
 	}
 	if b, err := os.ReadFile(*dir + "/creds.json"); err == nil {
 		json.Unmarshal(b, &creds)
@@ -327,8 +340,11 @@ func pollAll() {
 	}
 	wg.Wait()
 	mu.Lock()
-	for _, m := range res {
-		mergeLocked(m)
+	for i := range res {
+		mergeLocked(res[i])
+		if cur := st.Miners[res[i].IP]; cur != nil {
+			res[i] = *cur // с ручной мощностью — для истории и потребления
+		}
 	}
 	mu.Unlock()
 	histTick(time.Now(), res)
@@ -348,7 +364,23 @@ func mergeLocked(n Miner) {
 		n.MAC = cur.MAC
 	}
 	n.Manual, n.NoWrite = cur.Manual, cur.NoWrite
+	applyPowerLocked(&n)
 	*cur = n
+}
+
+// applyPowerLocked — ручная мощность: пока ASIC работает — она; не отвечает — 0; выключен — что сообщил сам.
+func applyPowerLocked(m *Miner) {
+	w := st.PowerSet[m.IP]
+	if w <= 0 {
+		return
+	}
+	m.PowerMan = true
+	switch {
+	case !m.Online:
+		m.PowerW = 0
+	case !intentionallyOff(*m):
+		m.PowerW = w
+	}
 }
 
 // doScan — найти ASIC среди соседей роутера и добавленных вручную.
@@ -538,7 +570,7 @@ func schedTick(now time.Time) {
 	var jobs []job
 	for ip, m := range st.Miners {
 		r, ft, ok := effective(rules, ip, now)
-		if !ok {
+		if !ok || st.SchedOff[ip] {
 			continue
 		}
 		if h, ok := st.Holds[ip]; ok {
@@ -658,11 +690,17 @@ func stateResp() map[string]any {
 			day[m.IP] = map[string]any{"avgHs": avg, "downMin": down, "kWh": kwh, "hours": float64(n) * histStep.Hours()}
 		}
 	}
+	schedOff := map[string]bool{}
+	for ip, v := range st.SchedOff {
+		if v {
+			schedOff[ip] = true
+		}
+	}
 	hasCreds := map[string]bool{}
 	for ip := range creds {
 		hasCreds[ip] = true
 	}
-	return map[string]any{"version": version, "miners": list, "rules": st.Rules, "holds": holds, "customCreds": hasCreds, "watch": st.Watch, "day": day,
+	return map[string]any{"version": version, "miners": list, "rules": st.Rules, "holds": holds, "customCreds": hasCreds, "watch": st.Watch, "schedOff": schedOff, "powerSet": st.PowerSet, "day": day,
 		"scanning": scanning, "lastScan": lastScan, "lastPoll": lastPoll, "events": append([]string(nil), events...), "now": time.Now().Format("2006-01-02 15:04")}
 }
 
@@ -691,6 +729,10 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		Pct    float64 `json:"pct"`
 		TempC  int     `json:"tempC"`
 		Off    bool    `json:"disabled"`
+		On     *bool   `json:"enabled"`
+		Save   *bool   `json:"save"`
+		Clear  bool    `json:"clear"`
+		Watts  *int    `json:"watts"`
 	}
 	if r.Method == http.MethodPost {
 		if err := readJSON(r, &in); err != nil {
@@ -710,8 +752,8 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	}
 	op := strings.TrimPrefix(r.URL.Path, "/api/")
 	// чтение — GET, всё, что меняет состояние или трогает ASIC, — только POST (защита от <img src=…>)
-	readOnly := map[string]bool{"state": true, "alerts": true, "presets": true, "open": true, "history": true}
-	if readOnly[op] != (r.Method == http.MethodGet) {
+	readOnly := map[string]bool{"state": true, "alerts": true, "presets": true, "open": true, "history": true, "modes": true, "energy": true}
+	if (r.Method != http.MethodGet && r.Method != http.MethodPost) || (readOnly[op] != (r.Method == http.MethodGet) && !(op == "apply-all" && r.Method == http.MethodGet)) {
 		jsonOut(w, 405, map[string]any{"error": "метод не разрешён"})
 		return
 	}
@@ -758,6 +800,8 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		delete(st.Apply, in.IP)
 		delete(st.Watch, in.IP)
 		delete(st.WState, in.IP)
+		delete(st.SchedOff, in.IP)
+		delete(st.PowerSet, in.IP)
 		for i := range st.Rules {
 			var keep []string
 			for _, ip := range st.Rules[i].IPs {
@@ -960,6 +1004,114 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		saveLocked()
 		mu.Unlock()
 		jsonOut(w, 200, map[string]any{"ok": true})
+	case "schedule":
+		// «работа по графику» для ASIC: выключено — график его не трогает (правила остаются)
+		if _, ok := miner(); !ok {
+			return
+		}
+		if in.On == nil {
+			jsonOut(w, 400, map[string]any{"error": "неверный запрос"})
+			return
+		}
+		mu.Lock()
+		if *in.On {
+			delete(st.SchedOff, in.IP)
+			delete(st.Holds, in.IP)
+			delete(st.Apply, in.IP) // вернуть режим текущего правила
+		} else {
+			st.SchedOff[in.IP] = true
+		}
+		saveLocked()
+		mu.Unlock()
+		event("работа по графику для %s — %s", in.IP, map[bool]string{true: "включена", false: "выключена"}[*in.On])
+		if *in.On {
+			go schedTick(time.Now())
+		}
+		jsonOut(w, 200, map[string]any{"ok": true, "message": "Работа по графику " + map[bool]string{true: "включена", false: "выключена"}[*in.On] + "."})
+	case "apply-all":
+		// «запустить / остановить все» идёт минуты (проверка каждого ASIC) — запускаем в фоне,
+		// ход и итог — GET /api/apply-all
+		if r.Method == http.MethodGet {
+			jsonOut(w, 200, allJobState())
+			return
+		}
+		if in.Action != "on" && in.Action != "off" {
+			jsonOut(w, 400, map[string]any{"error": "действие: on или off"})
+			return
+		}
+		n, err := startApplyAll(in.Action)
+		if err != nil {
+			jsonOut(w, 409, map[string]any{"error": err.Error()})
+			return
+		}
+		jsonOut(w, 200, map[string]any{"ok": true, "targets": n, "message": fmt.Sprintf("%s: %d ASIC — выполняется.", map[string]string{"on": "Запуск", "off": "Остановка"}[in.Action], n)})
+	case "power":
+		// мощность вручную (Вт); 0 — убрать, брать с ASIC
+		if _, ok := miner(); !ok {
+			return
+		}
+		if in.Watts == nil || *in.Watts < 0 || *in.Watts > 30000 {
+			jsonOut(w, 400, map[string]any{"error": "мощность — от 0 до 30000 Вт (0 — брать с ASIC)"})
+			return
+		}
+		mu.Lock()
+		if *in.Watts == 0 {
+			delete(st.PowerSet, in.IP)
+		} else {
+			st.PowerSet[in.IP] = *in.Watts
+		}
+		if m := st.Miners[in.IP]; m != nil { // сразу видно в таблице
+			if *in.Watts > 0 {
+				applyPowerLocked(m)
+			} else if m.PowerMan {
+				m.PowerMan, m.PowerW = false, 0 // своё значение ASIC пришлёт при следующем опросе
+			}
+		}
+		saveLocked()
+		mu.Unlock()
+		if *in.Watts == 0 {
+			event("мощность %s — снова с ASIC", in.IP)
+			jsonOut(w, 200, map[string]any{"ok": true, "message": "Мощность снова берётся с ASIC."})
+			return
+		}
+		event("мощность %s указана вручную: %d Вт", in.IP, *in.Watts)
+		jsonOut(w, 200, map[string]any{"ok": true, "message": fmt.Sprintf("Мощность %d Вт указана вручную — учитывается в потреблении.", *in.Watts)})
+	case "energy":
+		rng := r.URL.Query().Get("range")
+		if rng != "1h" && rng != "12h" && rng != "24h" && rng != "30d" {
+			rng = "24h"
+		}
+		pts, total := energySeries(rng, time.Now())
+		jsonOut(w, 200, map[string]any{"range": rng, "points": pts, "totalKWh": total, "since": energySince(), "save": energySaveOn()})
+	case "energy-set":
+		switch {
+		case in.Clear:
+			energyClear()
+			event("потребление и история замеров очищены")
+			jsonOut(w, 200, map[string]any{"ok": true, "message": "Информация о потреблении очищена."})
+		case in.Save != nil:
+			mu.Lock()
+			st.EnergyNoSave = !*in.Save
+			saveLocked()
+			mu.Unlock()
+			if *in.Save {
+				energyFlush()
+			} else {
+				os.Remove(energyPath())
+				os.Remove(*dir + "/history.json")
+			}
+			event("сохранение потребления на флеш — %s", map[bool]string{true: "включено", false: "выключено"}[*in.Save])
+			jsonOut(w, 200, map[string]any{"ok": true, "message": map[bool]string{true: "Потребление сохраняется (переживёт перезапуск).", false: "Потребление только в памяти — после перезапуска начнётся заново."}[*in.Save]})
+		default:
+			jsonOut(w, 400, map[string]any{"error": "неверный запрос"})
+		}
+	case "modes":
+		in.IP = r.URL.Query().Get("ip")
+		m, ok := miner()
+		if !ok {
+			return
+		}
+		jsonOut(w, 200, map[string]any{"modes": modesOf(m)})
 	case "rules":
 		if err := checkPresets(in.Rules); err != nil {
 			jsonOut(w, 400, map[string]any{"error": err.Error()})
@@ -1003,6 +1155,19 @@ func main() {
 		log.Fatal(err)
 	}
 	load()
+	energyLoad()
+	if energySaveOn() {
+		histLoad()
+	}
+	go func() { // остановка службы (SIGTERM) — сохранить потребление и историю
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, syscall.SIGTERM, syscall.SIGINT)
+		<-c
+		if energySaveOn() {
+			energyFlush()
+		}
+		os.Exit(0)
+	}()
 	go loops()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", handle)

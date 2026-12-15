@@ -116,8 +116,8 @@ func handleASIC(w http.ResponseWriter, r *http.Request) {
 	}
 	op := strings.TrimPrefix(r.URL.Path, "/api/asic/")
 	// чтение — GET, остальное только POST (POST панель пропускает лишь с X-Requested-With: mdui)
-	readOnly := map[string]bool{"state": true, "alerts": true, "presets": true, "open": true, "history": true}
-	if readOnly[op] != (r.Method == http.MethodGet) {
+	readOnly := map[string]bool{"state": true, "alerts": true, "presets": true, "open": true, "history": true, "modes": true, "energy": true}
+	if (r.Method != http.MethodGet && r.Method != http.MethodPost) || (readOnly[op] != (r.Method == http.MethodGet) && !(op == "apply-all" && r.Method == http.MethodGet)) {
 		jsonOut(w, 405, resp{"error": "метод не разрешён"})
 		return
 	}

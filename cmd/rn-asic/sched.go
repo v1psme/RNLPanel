@@ -7,8 +7,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -155,3 +157,138 @@ func modeMatches(m Miner, action string) bool {
 }
 
 var errNoControl = errors.New("этим ASIC панель не управляет")
+
+// ApplyResult — итог действия «запустить / остановить все» по одному ASIC.
+type ApplyResult struct {
+	IP    string `json:"ip"`
+	OK    bool   `json:"ok"`
+	Skip  bool   `json:"skipped,omitempty"` // уже в нужном состоянии
+	Error string `json:"error,omitempty"`
+}
+
+var (
+	allMu  sync.Mutex
+	allJob struct {
+		Action  string        `json:"action"`
+		Running bool          `json:"running"`
+		Started time.Time     `json:"started"`
+		Done    time.Time     `json:"done"`
+		Results []ApplyResult `json:"results"`
+	}
+)
+
+// startApplyAll — запустить «все → action» в фоне; возвращает число ASIC.
+func startApplyAll(action string) (int, error) {
+	allMu.Lock()
+	defer allMu.Unlock()
+	if allJob.Running {
+		return 0, errors.New("уже выполняется «" + map[string]string{"on": "запустить", "off": "остановить"}[allJob.Action] + " все» — дождитесь окончания")
+	}
+	targets := allTargets()
+	allJob.Action, allJob.Running, allJob.Started, allJob.Done, allJob.Results = action, true, time.Now(), time.Time{}, nil
+	go func() {
+		res := applyAll(action, targets)
+		okN := 0
+		for _, x := range res {
+			if x.OK {
+				okN++
+			}
+		}
+		event("%s все: готово %d из %d", map[string]string{"on": "запустить", "off": "остановить"}[action], okN, len(res))
+		allMu.Lock()
+		allJob.Running, allJob.Done, allJob.Results = false, time.Now(), res
+		allMu.Unlock()
+	}()
+	return len(targets), nil
+}
+
+func allJobState() map[string]any {
+	allMu.Lock()
+	defer allMu.Unlock()
+	return map[string]any{"action": allJob.Action, "running": allJob.Running, "started": allJob.Started, "done": allJob.Done, "results": allJob.Results}
+}
+
+func allTargets() []Miner {
+	mu.Lock()
+	var list []Miner
+	for _, m := range st.Miners {
+		if m.Online && controllable(*m) {
+			list = append(list, *m)
+		}
+	}
+	mu.Unlock()
+	sortMiners(list)
+	return list
+}
+
+// applyAll — включить / выключить все управляемые ASIC в сети (не больше 6 одновременно).
+// Vnish — запуск / остановка майнинга, сток — сон, Whatsminer — power_on / power_off.
+// График не трогаем: следующее правило сработает как обычно.
+func applyAll(action string, list []Miner) []ApplyResult {
+	out := make([]ApplyResult, len(list))
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for i, m := range list {
+		wg.Add(1)
+		go func(i int, m Miner) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			out[i] = ApplyResult{IP: m.IP}
+			if modeMatches(m, action) {
+				out[i].OK, out[i].Skip = true, true
+				return
+			}
+			if err := applyAction(m, action); err != nil {
+				out[i].Error = shortErr(err)
+				event("все → %s: %s — ошибка: %v", actionTitle(m, action), m.IP, err)
+				return
+			}
+			out[i].OK = true
+			event("все → %s: %s — ок", actionTitle(m, action), m.IP)
+		}(i, m)
+	}
+	wg.Wait()
+	return out
+}
+
+// Mode — режим, который можно выбрать в правиле графика для ASIC.
+type Mode struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// modesOf — режимы для графика: Vnish — профили, сток — ВКЛ/ВЫКЛ, Whatsminer — ВКЛ/ВЫКЛ и Low/Normal/High.
+func modesOf(m Miner) []Mode {
+	out := []Mode{}
+	if !controllable(m) {
+		return out
+	}
+	switch kindOf(m) {
+	case "vnish":
+		ps, err := presetsCached(m.IP, credFor(m).Pass)
+		if err != nil {
+			return out
+		}
+		for _, p := range ps {
+			t := p.Pretty
+			if t == "" {
+				t = p.Name
+			}
+			out = append(out, Mode{p.Name, t})
+		}
+	case "whatsminer":
+		for _, a := range []string{"on", "off", "low", "normal", "high"} {
+			out = append(out, Mode{a, actionTitle(m, a)})
+		}
+	default:
+		for _, a := range []string{"on", "off"} {
+			out = append(out, Mode{a, actionTitle(m, a)})
+		}
+	}
+	return out
+}
+
+func sortMiners(list []Miner) {
+	sort.Slice(list, func(i, j int) bool { return ipLess(list[i].IP, list[j].IP) })
+}

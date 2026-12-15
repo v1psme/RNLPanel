@@ -130,3 +130,104 @@ func TestCmdGuards(t *testing.T) {
 		t.Fatal(cleanModel("Antminer S21 XP Hyd./x"), cleanModel("Ватсмайнер"))
 	}
 }
+
+func TestASICScheduleCommands(t *testing.T) {
+	rules := `[{"id":"r1","days":[1,2,3,4,5],"at":"18:00","ips":["192.168.1.5"],"action":"3700"}]`
+	var posted []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/state":
+			w.Write([]byte(`{"miners":[{"ip":"192.168.1.5","model":"Antminer T21","kind":"vnish","online":true,"hashHs":2e14,"control":true,"mode":"3700 watt ~ 200 TH"},
+			{"ip":"192.168.1.6","model":"ASIC","kind":"other","online":true,"control":false}],
+			"rules":` + rules + `,"holds":{},"schedOff":{"192.168.1.5":true}}`))
+		case "/api/modes":
+			w.Write([]byte(`{"modes":[{"id":"3700","title":"3700 watt ~ 200 TH"},{"id":"bad<id>","title":"x"}]}`))
+		default:
+			var b map[string]any
+			json.NewDecoder(r.Body).Decode(&b)
+			b["_path"] = r.URL.Path
+			posted = append(posted, b)
+			if r.URL.Path == "/api/rules" && len(b["rules"].([]any)) > 0 && b["rules"].([]any)[len(b["rules"].([]any))-1].(map[string]any)["action"] == "nope" {
+				w.WriteHeader(400)
+				w.Write([]byte(`{"error":"правило 2: профиль «nope» не найден"}`))
+				return
+			}
+			w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer srv.Close()
+	old := asicAddr
+	asicAddr = strings.TrimPrefix(srv.URL, "http://")
+	defer func() { asicAddr = old }()
+	run := func(typ, ip, val string) map[string]any {
+		return asicRunExt(siteCommand{ID: json.RawMessage(`"x1"`), Type: typ, IP: ip, Value: json.RawMessage(val)})
+	}
+	last := func() map[string]any { return posted[len(posted)-1] }
+
+	var s asicState
+	json.Unmarshal([]byte(`{"miners":[{"ip":"192.168.1.5","kind":"vnish","online":true,"control":true,"mode":"3700 watt ~ 200 TH"}],"rules":`+rules+`,"schedOff":{"192.168.1.5":true}}`), &s)
+	if it := s.item(s.Miners[0]); it["schedule"] != "off" || it["mode"] != "3700 watt ~ 200 TH" {
+		t.Fatal(it)
+	}
+	s.SchedOff = nil
+	s.Holds = map[string]string{"192.168.1.5": time.Now().Add(time.Hour).Format(time.RFC3339)}
+	if sc, until := s.schedStatus("192.168.1.5"); sc != "paused" || until == "" {
+		t.Fatal(sc)
+	}
+	if sc, _ := s.schedStatus("192.168.1.9"); sc != "none" {
+		t.Fatal(sc)
+	}
+
+	if r := run("asic_schedule", "192.168.1.5", `true`); r["ok"] != true || last()["_path"] != "/api/schedule" || last()["enabled"] != true {
+		t.Fatal(r, last())
+	}
+	if r := run("asic_schedule", "192.168.1.6", `false`); r["error"] != "unsupported" {
+		t.Fatal(r)
+	}
+	if r := run("asic_schedule", "192.168.1.5", `"yes"`); r["error"] != "invalid_value" {
+		t.Fatal(r)
+	}
+	r := run("asic_rule_add", "", `{"days":[6,7],"at":"20:00","ips":["192.168.1.5"],"action":"3700","name":"Выходные <b>"}`)
+	if r["ok"] != true || last()["_path"] != "/api/rules" || len(last()["rules"].([]any)) != 2 {
+		t.Fatal(r, last())
+	}
+	added := last()["rules"].([]any)[1].(map[string]any)
+	if added["name"] != "Выходные b" || added["at"] != "20:00" {
+		t.Fatal(added)
+	}
+	sr := r["rules"].([]map[string]any)
+	if len(sr) != 1 || sr[0]["actionTitle"] != "3700 watt ~ 200 TH" || sr[0]["enabled"] != true {
+		t.Fatal(sr)
+	}
+	for _, bad := range []string{`{"days":[8],"at":"20:00","ips":["192.168.1.5"],"action":"3700"}`, `{"days":[1,1],"at":"20:00","ips":["192.168.1.5"],"action":"3700"}`,
+		`{"days":[1],"at":"24:00","ips":["192.168.1.5"],"action":"3700"}`, `{"days":[1],"at":"20:00","ips":["10.0.0.1"],"action":"3700"}`,
+		`{"days":[1],"at":"20:00","ips":[],"action":"3700"}`, `{"days":[1],"at":"20:00","ips":["192.168.1.5"],"action":"<x>"}`} {
+		if r := run("asic_rule_add", "", bad); r["error"] != "invalid_value" {
+			t.Fatal(bad, r)
+		}
+	}
+	if r := run("asic_rule_add", "", `{"days":[1],"at":"20:00","ips":["192.168.1.6"],"action":"on"}`); r["error"] != "unsupported" {
+		t.Fatal(r)
+	}
+	if r := run("asic_rule_add", "", `{"days":[1],"at":"20:00","ips":["192.168.1.5"],"action":"nope"}`); r["error"] != "invalid_value" || r["message"] == nil {
+		t.Fatal("module rejection must be invalid_value with message", r)
+	}
+	if r := run("asic_rule_toggle", "", `{"id":"r1","enabled":false}`); r["ok"] != true || last()["rules"].([]any)[0].(map[string]any)["disabled"] != true {
+		t.Fatal(r, last())
+	}
+	if r := run("asic_rule_toggle", "", `{"id":"r1"}`); r["error"] != "invalid_value" {
+		t.Fatal(r)
+	}
+	if r := run("asic_rule_delete", "", `{"id":"r1"}`); r["ok"] != true || len(last()["rules"].([]any)) != 0 {
+		t.Fatal(r, last())
+	}
+	if r := run("asic_rule_delete", "", `{"id":"zz"}`); r["error"] != "invalid_value" {
+		t.Fatal(r)
+	}
+	if m := asicModes("192.168.1.5"); len(m) != 1 || m[0].ID != "3700" {
+		t.Fatal(m)
+	}
+	if ruleTitle("low") != "режим Low" || ruleTitle("th:200") != "~200 TH" || ruleTitle("off") != "ВЫКЛ" {
+		t.Fatal(ruleTitle("low"))
+	}
+}
