@@ -396,3 +396,21 @@ func TestWatchNegatives(t *testing.T) {
 		}
 	}
 }
+
+// Whatsminer M50S++ на прошивке 2026 (API 2.2.3): devdetails отключён, summary — в Msg.
+func TestWhatsminerAPI223(t *testing.T) {
+	var f map[string]map[string]any
+	fixture(t, "whatsminer_v223.json", &f)
+	if got := wmModelGuess("192.0.2.1", wmMsg(f["get_version"])); got != "M50S++_VL30" {
+		t.Fatal("model", got)
+	}
+	m := Miner{FW: "stock", Maker: "MicroBT", Model: "Whatsminer M50S++_VL30"}
+	wmApplySummary(&m, f["summary"])
+	wmApplyPSU(&m, f["get_psu"])
+	if m.HashHs < 160e12 || m.HashHs > 170e12 || m.TempMax != 94 || m.PowerW != 3592 || m.InputV < 208 || m.InputV > 209 || m.ModeID != "normal" || m.Tuning || len(m.Fans) != 2 {
+		t.Fatalf("%+v", m)
+	}
+	if kindOf(m) != "whatsminer" || algoOf(m.Model) != "sha256" {
+		t.Fatal(kindOf(m), algoOf(m.Model))
+	}
+}

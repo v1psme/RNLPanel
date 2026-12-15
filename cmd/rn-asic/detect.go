@@ -88,7 +88,8 @@ func identify(ip string) (m Miner) {
 			return
 		}
 	}
-	// Whatsminer: свой формат команд
+	// Whatsminer: свой формат команд. Старые прошивки — devdetails (Driver bitmicro); новые (API 2.2+,
+	// fw 2026…) devdetails отключили (код 132) — узнаём по get_version (api_ver / fw_ver), модель ищем в ответах.
 	if v, err := wmCmd(ip, map[string]any{"cmd": "devdetails"}); err == nil {
 		if d := cgSection(v, "DEVDETAILS", 0); d != nil && str(d["Driver"]) == "bitmicro" {
 			m.FW, m.Maker, m.Model = "stock", "MicroBT", "Whatsminer "+str(d["Model"])
@@ -96,6 +97,16 @@ func identify(ip string) (m Miner) {
 				if g := wmMsg(gv); g != nil {
 					m.FWVer = str(g["fw_ver"])
 				}
+			}
+			return
+		}
+	}
+	if gv, err := wmCmd(ip, map[string]any{"cmd": "get_version"}); err == nil {
+		if g := wmMsg(gv); g != nil && str(g["api_ver"]) != "" && str(g["fw_ver"]) != "" {
+			m.FW, m.Maker, m.FWVer = "stock", "MicroBT", str(g["fw_ver"])
+			m.Model = "Whatsminer"
+			if t := wmModelGuess(ip, g); t != "" {
+				m.Model = "Whatsminer " + t
 			}
 			return
 		}
@@ -166,4 +177,31 @@ func scan(cands []string) []Miner {
 	}
 	wg.Wait()
 	return out
+}
+
+// wmModelGuess — модель Whatsminer на новых прошивках (без devdetails): поле с типом в get_version,
+// summary или devs.
+func wmModelGuess(ip string, ver map[string]any) string {
+	keys := []string{"Model", "model", "miner_type", "minertype", "Miner Type", "type", "Type"}
+	pick := func(o map[string]any) string {
+		for _, k := range keys {
+			if v := strings.TrimSpace(str(o[k])); v != "" && strings.ContainsAny(v, "0123456789") {
+				return strings.TrimPrefix(strings.TrimPrefix(v, "Whatsminer "), "WhatsMiner ")
+			}
+		}
+		return ""
+	}
+	if t := pick(ver); t != "" {
+		return t
+	}
+	for _, c := range []struct{ cmd, sec string }{{"summary", "SUMMARY"}, {"devs", "DEVS"}} {
+		if v, err := wmCmd(ip, map[string]any{"cmd": c.cmd}); err == nil {
+			if s := cgSection(v, c.sec, 0); s != nil {
+				if t := pick(s); t != "" {
+					return t
+				}
+			}
+		}
+	}
+	return ""
 }

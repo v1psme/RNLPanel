@@ -1,0 +1,84 @@
+{
+ "get_version": {
+  "STATUS": "S",
+  "When": 1797329320,
+  "Code": 131,
+  "Msg": {
+   "api_ver": "2.2.3",
+   "fw_ver": "20260729.11.Rel2",
+   "platform": "H616",
+   "chip": "H35A07",
+   "miner_type": "M50S++_VL30"
+  },
+  "Description": ""
+ },
+ "summary": {
+  "STATUS": "S",
+  "When": 1797329329,
+  "Code": 131,
+  "Msg": {
+   "Elapsed": 363054.65625,
+   "MHS av": 163816080,
+   "MHS 1m": 164049056,
+   "MHS 15m": 163797280,
+   "HS RT": 164049056,
+   "freq_avg": 586.2299194335938,
+   "Fan Speed In": 3460,
+   "Fan Speed Out": 3812,
+   "Power": 3594.6666666666665,
+   "Power Rate": 21.914583206176758,
+   "Pool Rejected%": 0.00321091013029218,
+   "Uptime": 3874112,
+   "Hash Stable": "true",
+   "Hash Stable Cost Seconds": 1242,
+   "Target Freq": 0,
+   "Env Temp": 11.687,
+   "Power Mode": "Normal",
+   "Factory GHS": -1,
+   "Power Limit": 3600,
+   "Chip Temp Min": 49.40833282470703,
+   "Chip Temp Max": 94.78333282470703,
+   "Chip Temp Avg": 70,
+   "Debug": "",
+   "Btminer Fast Boot": "disable"
+  },
+  "Description": ""
+ },
+ "get_psu": {
+  "STATUS": "S",
+  "When": 1797329329,
+  "Code": 131,
+  "Msg": {
+   "name": "P221B",
+   "hw_version": "RT0165",
+   "sw_version": "230224.220429",
+   "model": "P221B",
+   "enable": "1",
+   "iin": "17250",
+   "vin": "20825",
+   "pin": "3592",
+   "fan_speed": "6128",
+   "serial_no": "REDACTED",
+   "vendor": "1",
+   "temp0": "17.7"
+  },
+  "Description": ""
+ },
+ "status": {
+  "STATUS": "S",
+  "When": 1797329329,
+  "Code": 131,
+  "Msg": {
+   "mineroff": "false",
+   "mineroff_reason": "",
+   "mineroff_time": "",
+   "FirmwareVersion": "20260729.11.Rel2",
+   "power_mode": "normal",
+   "power_limit_set": "",
+   "hash_percent": "0",
+   "fast_mining": "false",
+   "fast_hash": "false"
+  },
+  "Description": ""
+ }
+}

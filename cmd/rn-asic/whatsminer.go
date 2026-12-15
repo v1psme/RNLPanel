@@ -39,6 +39,9 @@ func wmMsg(m map[string]any) map[string]any {
 func wmApplySummary(m *Miner, sum map[string]any) {
 	s := cgSection(sum, "SUMMARY", 0)
 	if s == nil {
+		s = wmMsg(sum) // API 2.2+ (прошивки 2026…): показатели прямо в Msg
+	}
+	if s == nil {
 		return
 	}
 	m.HashHs = num(s["HS RT"]) * 1e6 // MH/s
@@ -56,7 +59,7 @@ func wmApplySummary(m *Miner, sum map[string]any) {
 		}
 	}
 	// разгон после запуска: Upfreq Complete = 0 или Hash Stable = false
-	m.Tuning = (s["Upfreq Complete"] != nil && num(s["Upfreq Complete"]) == 0) || s["Hash Stable"] == false
+	m.Tuning = (s["Upfreq Complete"] != nil && num(s["Upfreq Complete"]) == 0) || s["Hash Stable"] == false || s["Hash Stable"] == "false"
 	if pm := str(s["Power Mode"]); pm != "" {
 		m.Mode, m.ModeID = wmModeName(pm), strings.ToLower(pm)
 	}
