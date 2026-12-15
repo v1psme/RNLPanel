@@ -1341,7 +1341,7 @@ const asFw={vnish:'Vnish',stock:'Сток',other:'Другая'};
 const asDays=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 const asNum=(v,d)=>v?Number(v).toFixed(d):'—';
 const asHs=h=>{if(!h)return '—';const u=[['PH',1e15],['TH',1e12],['GH',1e9],['MH',1e6],['kH',1e3]];for(const[n,k]of u)if(h>=k)return (h/k).toFixed(h/k>=100?0:1)+' '+n;return h.toFixed(0)+' H'};
-const asAlgo={scrypt:'Scrypt',ethash:'Ethash',kheavyhash:'kHeavyHash',kadena:'Kadena',x11:'X11',eaglesong:'Eaglesong',handshake:'Handshake',equihash:'Equihash'};
+const asAlgo={sha256:'SHA256',scrypt:'Scrypt',ethash:'Ethash',kheavyhash:'kHeavyHash',kadena:'Kadena',x11:'X11',eaglesong:'Eaglesong',handshake:'Handshake',equihash:'Equihash'};
 async function asLoad(){if(view!=='asic')return;
   try{const j=await api('/api/asic/state'+(localStorage.getItem('rn-aslive')==='1'?'?live=1':''));
     if(j.notInstalled){$('as-none').hidden=false;$('as-main').hidden=true;const cl=(last.clients||{}).asic||{};$('as-inst').textContent='Установить модуль ASIC'+(cl.latest?' '+cl.latest:'');return}
@@ -1360,7 +1360,7 @@ const setH=(el,h)=>{if(!el||el._h===h)return false;el._h=h;el.innerHTML=h;return
 function asRow(m,j){
   const st=!m.online?dot('r')+esc(m.error||'не отвечает'):m.noAuth?dot('y')+'нет доступа':dot('g')+(m.state==='stopped'?'остановлен':'работает');
   return '<td><a class="alink" data-ip="'+esc(m.ip)+'" href="/api/asic/open?go=1&ip='+encodeURIComponent(m.ip)+'" target="_blank" rel="noopener noreferrer" title="'+((last.settings||{}).requireLogin?'Открыть веб-интерфейс ASIC (вход выполнится сам)':'Открыть веб-интерфейс ASIC. Автовход — только когда вход в панель защищён паролем роутера (Настройки → Вход)')+'">'+esc(m.ip)+' ↗</a></td><td>'+esc(m.model)+'</td><td>'+esc(m.maker||'—')+'</td><td>'+esc(asFw[m.fw]||m.fw)+(m.fwVer&&m.fw!=='stock'?' <span class="hint" style="display:inline">'+esc(m.fwVer)+'</span>':'')+'</td>'+
-    '<td class="n" data-l="Хешрейт">'+(m.online?asHs(m.hashHs)+'/s'+(m.algo&&m.algo!=='sha256'?' <span class="hint" style="display:inline">'+esc(asAlgo[m.algo]||m.algo)+'</span>':''):'—')+'</td><td class="n" data-l="Темп.">'+(m.tempMax?m.tempMax+' °C':'—')+'</td><td class="n" data-l="Мощность">'+asPow(m)+'</td><td class="n" data-l="Сеть">'+(m.inputV?asNum(m.inputV,0)+' В':'—')+'</td>'+
+    '<td class="n" data-l="Хешрейт">'+(m.online?asHs(m.hashHs)+'/s <span class="hint" style="display:inline">'+esc(asAlgo[m.algo||'sha256']||m.algo)+'</span>':'—')+'</td><td class="n" data-l="Темп.">'+(m.tempMax?m.tempMax+' °C':'—')+'</td><td class="n" data-l="Мощность">'+asPow(m)+'</td><td class="n" data-l="Сеть">'+(m.inputV?asNum(m.inputV,0)+' В':'—')+'</td>'+
     '<td data-l="Режим">'+esc(m.mode||'—')+(j.schedOff&&j.schedOff[m.ip]?' <span class="tag n">график выкл.</span>':j.holds&&j.holds[m.ip]?' <span class="tag n">пауза графика</span>':'')+'</td><td data-l="Контроль хеша">'+asWatchCell(m)+'</td><td>'+st+'</td>'}
 // asRender — обновляет только изменившееся: строки по IP, открытая карточка, плитки. Набранное в полях,
 // фокус и прокрутка не теряются при живом обновлении.
@@ -1373,7 +1373,7 @@ function asRender(){const j=asS,ms=j.miners||[];
   const ae=document.activeElement,inRules=ae&&ae.closest&&ae.closest('#as-rules');
   const on=ms.filter(m=>m.online),th=on.filter(m=>(m.algo||'sha256')==='sha256').reduce((a,m)=>a+(m.hashHs||0),0)/1e12,w=on.reduce((a,m)=>a+(m.powerW||0),0);
   setH($('as-t'),tile(on.length+' из '+ms.length,'Работают',ms.length&&on.length<ms.length?'warn':'ok',j.scanning?'идёт поиск…':(j.lastPoll&&!j.lastPoll.startsWith('0001')?'обновлено '+new Date(j.lastPoll).toLocaleTimeString():''))+
-    tile(th.toFixed(1)+' TH/s','Хешрейт','',on.some(m=>m.algo&&m.algo!=='sha256')?'только SHA-256':'')+tile(w?(w/1000).toFixed(2)+' кВт':'—','Мощность','',w?(on.some(m=>m.powerManual)?'часть указана вручную':'где ASIC её сообщает'):'')+
+    tile(th.toFixed(1)+' TH/s','Хешрейт','',on.some(m=>m.algo&&m.algo!=='sha256')?'только SHA256':'')+tile(w?(w/1000).toFixed(2)+' кВт':'—','Мощность','',w?(on.some(m=>m.powerManual)?'часть указана вручную':'где ASIC её сообщает'):'')+
     (()=>{const d=j.day||{},v=Object.entries(d);if(!v.length)return tile((j.rules||[]).filter(r=>!r.disabled).length,'Правил графика','');
       const kwh=v.reduce((a,[,x])=>a+(x.kWh||0),0),down=v.reduce((a,[,x])=>a+(x.downMin||0),0),hrs=Math.max(...v.map(([,x])=>x.hours||0));
       return tile(kwh.toFixed(kwh<10?1:0)+' кВт·ч','За '+(hrs>=23.5?'24 ч':hrs>=1?hrs.toFixed(0)+' ч':Math.round(hrs*60)+' мин'),down>60?'warn':'',down?'простой '+(down>=60?(down/60).toFixed(1)+' ч':down+' мин')+' (все ASIC)':'без простоя')})());
@@ -1513,7 +1513,7 @@ $('as-alloff').onclick=()=>askThen('Остановить майнинг на в�
 // ферма: плитки «Работают / Хешрейт / Мощность / кВт·ч» открывают окно с графиком за час / 12 ч / 24 ч / месяц
 let enRng=localStorage.getItem('rn-enrng')||'24h',enMet='kwh';
 const enMets={online:{v:p=>p.on,f:v=>v.toFixed(v<10&&v%1?1:0),u:'ASIC',h:'Сколько ASIC отвечали (в среднем за столбец). Красная линия — всего ASIC в списке.'},
-  hash:{v:p=>p.hs/1e12,f:v=>v>=100?v.toFixed(0):v.toFixed(1),u:'TH/s',h:'Средний хешрейт SHA-256 (ASIC на других алгоритмах — L9, E9 — не входят, как и в плитке).'},
+  hash:{v:p=>p.hs/1e12,f:v=>v>=100?v.toFixed(0):v.toFixed(1),u:'TH/s',h:'Средний хешрейт SHA256 (ASIC на других алгоритмах — L9, E9 — не входят, как и в плитке).'},
   power:{v:p=>p.w/1000,f:v=>v.toFixed(2),u:'кВт',h:'Средняя мощность фермы. Считаются ASIC, которые сообщают мощность, и указанная вручную (жёлтая ⓘ).'},
   kwh:{v:p=>p.kwh,f:v=>v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2),u:'кВт·ч',h:'Потреблено за столбец. Считаются ASIC, которые сообщают мощность, и указанная вручную. Замер раз в 5 минут.'}};
 async function enLoad(){const j=await api('/api/asic/energy?range='+enRng),M=enMets[enMet];$('en-save').checked=!!j.save;
