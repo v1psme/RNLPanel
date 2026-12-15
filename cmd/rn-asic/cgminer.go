@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -98,6 +99,11 @@ func cgStatus(ip string, m *Miner) error {
 		}
 	}
 	m.Uptime = int(num(s["Elapsed"]))
+	if pools, err := cgCmd(ip, "pools", 4*time.Second); err == nil {
+		if p := cgActivePool(pools); p != nil {
+			m.Pool, m.Worker, m.PoolSt = str(p["URL"]), workerOf(str(p["User"])), cgPoolState(p)
+		}
+	}
 	var fans []int
 	for i := 1; i <= 8; i++ {
 		if v := num(s["fan"+strconv.Itoa(i)]); v > 0 {
@@ -141,4 +147,51 @@ func cgHs(v any, unit float64) float64 {
 	}
 	f, _ := strconv.ParseFloat(sv, 64)
 	return f * unit
+}
+
+// cgActivePool — пул, с которым ASIC сейчас работает (Stratum Active), иначе первый живой, иначе первый.
+func cgActivePool(v map[string]any) map[string]any {
+	var first, alive map[string]any
+	for i := 0; i < 8; i++ {
+		p := cgSection(v, "POOLS", i)
+		if p == nil {
+			break
+		}
+		if first == nil {
+			first = p
+		}
+		if b, _ := p["Stratum Active"].(bool); b {
+			return p
+		}
+		if alive == nil && strings.EqualFold(str(p["Status"]), "alive") {
+			alive = p
+		}
+	}
+	if alive != nil {
+		return alive
+	}
+	return first
+}
+
+var workerBad = regexp.MustCompile(`[^A-Za-z0-9_.\-]+`)
+
+// workerOf — имя воркера из логина пула «аккаунт.воркер» (без точки — пусто: аккаунт не показываем).
+func workerOf(user string) string {
+	i := strings.Index(user, ".")
+	if i < 0 {
+		return ""
+	}
+	w := workerBad.ReplaceAllString(strings.TrimSpace(user[i+1:]), "")
+	if len(w) > 32 {
+		w = w[:32]
+	}
+	return w
+}
+
+// cgPoolState — active (пул живой / в работе) | offline.
+func cgPoolState(p map[string]any) string {
+	if b, _ := p["Stratum Active"].(bool); b || strings.EqualFold(str(p["Status"]), "alive") {
+		return "active"
+	}
+	return "offline"
 }

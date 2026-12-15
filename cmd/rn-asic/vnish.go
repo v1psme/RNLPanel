@@ -153,6 +153,7 @@ type vnSummary struct {
 		} `json:"chains"`
 		Pools []struct {
 			URL    string `json:"url"`
+			User   string `json:"user"`
 			Status string `json:"status"`
 			Type   string `json:"pool_type"`
 		} `json:"pools"`
@@ -197,7 +198,7 @@ func vnApplySummary(m *Miner, s vnSummary) {
 	if vn > 0 {
 		m.BoardV = vsum / float64(vn) / 1000
 	}
-	m.Pool, m.PoolSt, m.DevFee = "", "offline", ""
+	m.Pool, m.PoolSt, m.DevFee, m.Worker = "", "offline", "", ""
 	for _, p := range s.Miner.Pools {
 		switch {
 		case p.Type == "DevFee" || p.Type == "Refund":
@@ -205,7 +206,7 @@ func vnApplySummary(m *Miner, s vnSummary) {
 				m.DevFee = p.Status
 			}
 		case p.Status == "active" && m.Pool == "":
-			m.Pool, m.PoolSt = p.URL, "active"
+			m.Pool, m.PoolSt, m.Worker = p.URL, "active", workerOf(p.User)
 		}
 	}
 	switch m.State {
@@ -232,6 +233,13 @@ func vnStatus(m *Miner, pass string) error {
 		return err
 	}
 	vnApplySummary(m, s)
+	if m.Worker == "" && m.Pool != "" { // веб-API Vnish без входа скрывает логин пула — берём из API cgminer (4028)
+		if pools, err := cgCmd(m.IP, "pools", 3*time.Second); err == nil {
+			if p := cgActivePool(pools); p != nil {
+				m.Worker = workerOf(str(p["User"]))
+			}
+		}
+	}
 	var p vnPerf
 	if err := c.do("GET", "/perf-summary", nil, false, &p); err == nil {
 		m.Mode, m.ModeID = p.Current.Pretty, p.Current.Name

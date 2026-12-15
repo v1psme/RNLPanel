@@ -185,7 +185,7 @@ func stockStatus(m *Miner, user, pass string) error {
 		m.Mode = stockModeName(mode)
 		if pools, _ := conf["pools"].([]any); len(pools) > 0 {
 			if p, _ := pools[0].(map[string]any); p != nil {
-				m.Pool = str(p["url"])
+				m.Pool, m.Worker = str(p["url"]), workerOf(str(p["user"]))
 			}
 		}
 	}

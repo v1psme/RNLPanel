@@ -106,8 +106,8 @@ func wmStatus(m *Miner) error {
 		}
 	}
 	if pools, err := wmCmd(m.IP, map[string]any{"cmd": "pools"}); err == nil {
-		if p := cgSection(pools, "POOLS", 0); p != nil {
-			m.Pool = str(p["URL"])
+		if p := cgActivePool(pools); p != nil {
+			m.Pool, m.Worker, m.PoolSt = str(p["URL"]), workerOf(str(p["User"])), cgPoolState(p)
 		}
 	}
 	return nil

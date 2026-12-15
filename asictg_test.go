@@ -244,3 +244,21 @@ func TestASICScheduleCommands(t *testing.T) {
 		t.Fatal(ruleTitle("low"))
 	}
 }
+
+func TestASICPoolWorkerFans(t *testing.T) {
+	for in, want := range map[string]string{"stratum+tcp://btc.f2pool.com:1314": "stratum+tcp://btc.f2pool.com:1314",
+		"btc.viabtc.io:3333": "stratum+tcp://btc.viabtc.io:3333", "stratum+tcp://acc:pw@pool.x:1/p?a=1": "stratum+tcp://pool.x:1",
+		"": "", "http://<b>:1": ""} {
+		if got := poolHost(in); got != want {
+			t.Fatalf("poolHost(%q)=%q want %q", in, got, want)
+		}
+	}
+	it := asicItem(asicMiner{IP: "1.1.1.1", Online: true, Pool: "stratum+tcp://pool.x:3333", Worker: "s21_01", Fans: []int{6000, 6100}}, nil)
+	if it["poolUrl"] != "stratum+tcp://pool.x:3333" || it["worker"] != "s21_01" || len(it["fans"].([]int)) != 2 {
+		t.Fatal(it)
+	}
+	it = asicItem(asicMiner{IP: "1.1.1.1", Online: false, Worker: "bad worker", Fans: []int{1}}, nil)
+	if it["poolUrl"] != nil || it["worker"] != nil || len(it["fans"].([]int)) != 0 {
+		t.Fatal(it)
+	}
+}

@@ -430,3 +430,26 @@ func TestIPolloSummary(t *testing.T) {
 		t.Fatal(algoOf("iPollo VX"), makerOf("iPollo VX"))
 	}
 }
+
+func TestPoolWorker(t *testing.T) {
+	for in, want := range map[string]string{"acc.rig01": "rig01", "acc": "", "acc.s21_1.x": "s21_1.x", "acc.<b>": "b", "": ""} {
+		if got := workerOf(in); got != want {
+			t.Fatalf("workerOf(%q)=%q want %q", in, got, want)
+		}
+	}
+	v := map[string]any{"POOLS": []any{
+		map[string]any{"URL": "a", "Status": "Dead", "Stratum Active": false},
+		map[string]any{"URL": "b", "Status": "Alive", "Stratum Active": false},
+		map[string]any{"URL": "c", "Status": "Alive", "Stratum Active": true}}}
+	if p := cgActivePool(v); str(p["URL"]) != "c" || cgPoolState(p) != "active" {
+		t.Fatal(p)
+	}
+	v["POOLS"] = v["POOLS"].([]any)[:2]
+	if p := cgActivePool(v); str(p["URL"]) != "b" {
+		t.Fatal(p)
+	}
+	v["POOLS"] = v["POOLS"].([]any)[:1]
+	if p := cgActivePool(v); str(p["URL"]) != "a" || cgPoolState(p) != "offline" {
+		t.Fatal(p)
+	}
+}

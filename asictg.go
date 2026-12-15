@@ -63,6 +63,9 @@ type asicMiner struct {
 	ModeID  string  `json:"modeId"`
 	Mode    string  `json:"mode"`
 	PoolSt  string  `json:"poolState"`
+	Pool    string  `json:"pool"`
+	Worker  string  `json:"worker"`
+	Fans    []int   `json:"fans"`
 	DevFee  string  `json:"devfee"`
 	Control bool    `json:"control"`
 }
@@ -205,6 +208,21 @@ func asicItem(m asicMiner, w *asicWatch) map[string]any {
 	}
 	if m.DevFee != "" {
 		it["devfee"] = m.DevFee
+	}
+	// активный пул (только схема://хост:порт), воркер (часть логина после «.»), вентиляторы (об/мин)
+	it["poolUrl"], it["worker"], it["fans"] = nil, nil, []int{}
+	if u := poolHost(m.Pool); u != "" {
+		it["poolUrl"] = u
+	}
+	if w := workerRe.FindString(m.Worker); w != "" && w == m.Worker {
+		it["worker"] = w
+	}
+	if m.Online {
+		for _, f := range m.Fans {
+			if f >= 0 && f < 100000 && len(it["fans"].([]int)) < 8 {
+				it["fans"] = append(it["fans"].([]int), f)
+			}
+		}
 	}
 	if t := cleanText(m.Mode, 48); t != "" && m.Online {
 		it["mode"] = t
@@ -893,3 +911,30 @@ func asicPowerAll(id string, c siteCommand) {
 	}
 	send(map[string]any{"ok": false, "error": "unreachable"})
 }
+
+var workerRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,32}$`)
+
+// poolHost — адрес пула для сайта: схема://хост:порт, без логина и пути (до 80 символов).
+func poolHost(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if !strings.Contains(s, "://") {
+		s = "stratum+tcp://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || !poolHostRe.MatchString(u.Host) || !poolSchemeRe.MatchString(u.Scheme) {
+		return ""
+	}
+	out := u.Scheme + "://" + u.Host
+	if len(out) > 80 {
+		return ""
+	}
+	return out
+}
+
+var (
+	poolHostRe   = regexp.MustCompile(`^[A-Za-z0-9.-]{1,70}(:[0-9]{1,5})?$`)
+	poolSchemeRe = regexp.MustCompile(`^[a-z0-9+]{1,20}$`)
+)

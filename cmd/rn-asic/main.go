@@ -93,6 +93,7 @@ type Miner struct {
 	Fans      []int     `json:"fans,omitempty"`
 	Chains    []Chain   `json:"chains,omitempty"`
 	Pool      string    `json:"pool,omitempty"`
+	Worker    string    `json:"worker,omitempty"` // имя воркера: часть логина пула после «.» (сам аккаунт не храним)
 	Uptime    int       `json:"uptime,omitempty"`
 	Seen      time.Time `json:"seen"`
 	Control   bool      `json:"control"`             // панель может менять режим
