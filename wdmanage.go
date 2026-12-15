@@ -352,6 +352,8 @@ func wdInstall(key string) (string, error) {
 		return "", fmt.Errorf("контрольная сумма %s в релизе не совпадает со списком сторожей — не ставлю", s.File)
 	}
 	was := scriptVersion(s.Path)
+	_, statErr := os.Stat(s.Path)
+	existed := statErr == nil
 	tmp := s.Path + ".new"
 	if err := download(a, sum, func(r io.Reader) error {
 		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0755)
@@ -385,10 +387,15 @@ func wdInstall(key string) (string, error) {
 	msg := s.Title + " " + s.Version + " установлен (" + rel.Source + ")."
 	if was != "" && was != s.Version {
 		msg = s.Title + " обновлён: " + was + " → " + s.Version + " (" + rel.Source + ")."
+	} else if existed && was == "" {
+		msg = s.Title + " обновлён до " + s.Version + " (" + rel.Source + ")."
 	} else if was == s.Version {
 		msg = s.Title + " " + s.Version + " переустановлен (" + rel.Source + ")."
 	}
 	if r := cronOffReason(string(tab), s.Path); r != "" {
+		if r == "panel" {
+			r = "в панели"
+		}
 		msg += " Он выключен (" + r + ") — включите, чтобы он запускался."
 	}
 	log.Printf("watchdog %s %s installed from %s %s", key, s.Version, rel.Tag, rel.Source)
