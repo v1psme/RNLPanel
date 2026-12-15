@@ -68,6 +68,7 @@ curl -4fsSL https://github.com/v1psme/RNLPanel/releases/latest/download/install.
 | `/opt/sbin/masterdns-client`, `/opt/etc/masterdns/` | MasterDNS |
 | `/opt/sbin/rn-qwdtt`, `/opt/sbin/rn-freeturn`, `/opt/sbin/rn-mihomo`, `/opt/sbin/rn-singbox` | клиенты и ядра (свои имена — не путаются с AWGM/XKeen) |
 | `/opt/etc/init.d/S95rn-qwdtt`, `S95rn-freeturn`, `S96rn-mihomo`, `S96rn-singbox` | их службы |
+| `/opt/sbin/rn-asic`, `/opt/etc/init.d/S96rn-asic`, `/opt/etc/rnkeenpanel/asic/` (700) | модуль ASIC (вкладка «ASIC», ставится отдельно): опрос, график, контроль хеша, статистика фермы |
 | `/opt/var/log/masterdns-ui.log`, `masterdns.log`, `rn-*.log` | журналы |
 
 Порты: панель 2223; MasterDNS 18000; FreeTurn 9101; qwdtt 9102; Clash API ядра (Mihomo / SingBox) 9190, проверка скорости 9191, туннели 12000+.
@@ -75,7 +76,8 @@ curl -4fsSL https://github.com/v1psme/RNLPanel/releases/latest/download/install.
 ## Сборка
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.6.4 -X main.repo=v1psme/RNLPanel" .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.0 -X main.repo=v1psme/RNLPanel" .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.0" -o rn-asic ./cmd/rn-asic   # модуль ASIC
 # MIPS (KN-1212 и т.п.): GOARCH=mipsle GOMIPS=softfloat
 go test ./...            # MIHOMO_BIN / SINGBOX_BIN — ещё и проверка конфига настоящим ядром
 ```
