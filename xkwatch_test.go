@@ -113,3 +113,21 @@ func TestXkwResolv(t *testing.T) {
 		t.Fatal("must not rewrite a good resolv.conf")
 	}
 }
+
+func TestXkwStopMarkPersists(t *testing.T) {
+	d := t.TempDir()
+	old := xkwStopMark
+	xkwStopMark = filepath.Join(d, "xkeen-stopped")
+	defer func() { xkwStopMark = old }()
+	if xkwStoppedByPanel() {
+		t.Fatal("no mark → not stopped")
+	}
+	xkwSetStopped(true)
+	if pidOf("xray") == "" && !xkwStoppedByPanel() {
+		t.Fatal("mark must survive (simulated restart reads the file)")
+	}
+	xkwSetStopped(false)
+	if _, err := os.Stat(xkwStopMark); err == nil || xkwStoppedByPanel() {
+		t.Fatal("start must clear the mark")
+	}
+}

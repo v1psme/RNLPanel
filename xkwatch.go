@@ -579,8 +579,32 @@ func xkwAction(action string) (string, error) {
 	return "", errors.New("неизвестное действие")
 }
 
-// xkwStoppedByPanel — последняя команда XKeen из панели — успешная «Остановить».
+// Отметка «остановлен кнопкой в панели» — в файле, чтобы её помнить и после перезапуска/обновления панели.
+var xkwStopMark = rnDir + "/xkeen-stopped"
+
+func xkwSetStopped(on bool) {
+	if on {
+		writeSecret(xkwStopMark, []byte(time.Now().Format(time.RFC3339)+"\n"))
+		return
+	}
+	os.Remove(xkwStopMark)
+}
+
+// xkwStoppedByPanel — XKeen остановлен кнопкой в панели и с тех пор не запускался. Если xray работает
+// (запустили не из панели: вручную, после перезагрузки), отметка снимается — проверка снова работает.
 var xkwStoppedByPanel = func() bool {
-	j := xkeenJob()
-	return j.Action == "stop" && j.OK && !j.Running
+	if _, err := os.Stat(xkwStopMark); err != nil {
+		return false
+	}
+	if pidOf("xray") != "" {
+		os.Remove(xkwStopMark)
+		return false
+	}
+	return true
+}
+
+func xkwBusy() bool {
+	xkwMu.Lock()
+	defer xkwMu.Unlock()
+	return xkwRunning
 }

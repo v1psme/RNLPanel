@@ -77,6 +77,9 @@ func startXKeenJob(action, ver string) error {
 	if err := watchdogWindow(time.Now()); err != nil {
 		return err
 	}
+	if xkwBusy() {
+		return errors.New("сейчас идёт проверка XKeen панелью — повторите через минуту")
+	}
 	if !speedMu.TryLock() { // не одновременно с замером скорости
 		return errors.New("идёт замер скорости — дождитесь окончания")
 	}
@@ -102,6 +105,9 @@ func startXKeenJob(action, ver string) error {
 		xjMu.Lock()
 		xj.Running, xj.OK, xj.Message, xj.Done = false, ok, msg, time.Now().Format("02.01 15:04:05")
 		xjMu.Unlock()
+		if ok { // «Остановить» помним и после перезапуска панели: встроенная проверка не поднимет XKeen
+			xkwSetStopped(action == "stop")
+		}
 	}()
 	return nil
 }
