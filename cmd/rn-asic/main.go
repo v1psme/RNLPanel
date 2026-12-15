@@ -1085,8 +1085,8 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		if rng != "1h" && rng != "12h" && rng != "24h" && rng != "30d" {
 			rng = "24h"
 		}
-		pts, total := energySeries(rng, time.Now())
-		jsonOut(w, 200, map[string]any{"range": rng, "points": pts, "totalKWh": total, "since": energySince(), "save": energySaveOn()})
+		pts, total, avg := energySeries(rng, time.Now())
+		jsonOut(w, 200, map[string]any{"range": rng, "points": pts, "totalKWh": total, "avg": avg, "since": energySince(), "save": energySaveOn()})
 	case "energy-set":
 		switch {
 		case in.Clear:

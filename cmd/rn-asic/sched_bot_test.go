@@ -88,14 +88,17 @@ func TestEnergy(t *testing.T) {
 		histTick(t0.Add(time.Duration(i)*histStep), ms)
 	}
 	now := t0.Add(3*time.Hour - time.Minute)
-	pts, total := energySeries("12h", now)
+	pts, total, avg := energySeries("12h", now)
 	if len(pts) != 12 || total < 17.99 || total > 18.01 {
 		t.Fatal(len(pts), total)
 	}
-	if _, tot := energySeries("1h", now); tot < 5.4 || tot > 6.01 {
+	if avg["w"].(float64) != 6000 || avg["on"].(float64) != 2 || avg["tot"].(float64) != 3 {
+		t.Fatal("averages", avg)
+	}
+	if _, tot, _ := energySeries("1h", now); tot < 5.4 || tot > 6.01 {
 		t.Fatal("1h", tot)
 	}
-	if p, tot := energySeries("30d", now); len(p) != 30 || tot < 17.99 {
+	if p, tot, _ := energySeries("30d", now); len(p) != 30 || tot < 17.99 {
 		t.Fatal("30d", len(p), tot)
 	}
 	if _, err := os.Stat(energyPath()); err != nil {
@@ -193,5 +196,22 @@ func TestStopAllPausesSchedule(t *testing.T) {
 	mu.Unlock()
 	if a || !b {
 		t.Fatal("start all must re-enable only schedules turned off by stop all", a, b)
+	}
+}
+
+func TestEnergy1hTwoTicksInBucket(t *testing.T) {
+	*dir = t.TempDir()
+	energyClear()
+	t0 := time.Now().Truncate(5 * time.Minute).Add(-10 * time.Minute)
+	ms := []Miner{{IP: "a", Online: true, PowerW: 3000}}
+	histTick(t0.Add(10*time.Second), ms)
+	histMu.Lock() // второй замер в той же 5-минутной ячейке (как после перезапуска модуля)
+	hist["a"] = append(hist["a"], Sample{T: t0.Add(200 * time.Second).Unix(), PowerW: 3000})
+	histMu.Unlock()
+	pts, _, _ := energySeries("1h", t0.Add(6*time.Minute))
+	for _, p := range pts {
+		if w, ok := p["w"].(float64); ok && w != 3000 {
+			t.Fatal("average power must not double", p)
+		}
 	}
 }

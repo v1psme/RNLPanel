@@ -671,12 +671,13 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
     <div style="text-align:right;margin-top:10px"><button type="button" value="cancel" class="o">Отмена</button><button class="p" id="wz-go">Добавить правила</button></div>
   </form></dialog>
   <dialog id="as-edlg" style="max-width:720px;width:94vw"><form method="dialog">
-    <h2>Потребление фермы</h2>
+    <h2>Ферма</h2>
+    <div class="aseg" id="en-met" role="group" aria-label="Показатель" style="margin-bottom:8px"><button type="button" data-m="online">Работают</button><button type="button" data-m="hash">Хешрейт</button><button type="button" data-m="power">Мощность</button><button type="button" data-m="kwh">Потребление</button></div>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div class="aseg" id="en-rng" role="group" aria-label="Период"><button type="button" data-r="1h">Час</button><button type="button" data-r="12h">12 ч</button><button type="button" data-r="24h">24 ч</button><button type="button" data-r="30d">Месяц</button></div>
-      <b id="en-tot" style="font-size:20px;margin-left:auto"></b></div>
-    <div class="ahist"><svg id="en-svg" viewBox="0 0 700 160" preserveAspectRatio="none" style="height:170px" role="img" aria-label="График потребления"></svg><div class="lg" id="en-lg"></div></div>
-    <p class="hint" id="en-h">Считаются ASIC, которые сообщают мощность (Vnish, Antminer 21-й серии, Whatsminer). Замер раз в 5 минут.</p>
-    <label class="chk"><span class="sw"><input type="checkbox" id="en-save"><i></i></span><span>Сохранять информацию<br><span class="hint">Включено — потребление и графики ASIC пишутся в память роутера раз в час и при остановке модуля, поэтому переживают перезапуск (потребление — за месяц, графики — за 48 ч). Выключено — только до перезапуска модуля.</span></span></label>
+      <span style="margin-left:auto;text-align:right"><b id="en-tot" style="font-size:20px"></b><br><span class="hint" id="en-sub" style="margin:0"></span></span></div>
+    <div class="ahist"><svg id="en-svg" viewBox="0 0 700 160" preserveAspectRatio="none" style="height:170px" role="img" aria-label="График фермы"></svg><div class="lg" id="en-lg"></div></div>
+    <p class="hint" id="en-h"></p>
+    <label class="chk"><span class="sw"><input type="checkbox" id="en-save"><i></i></span><span>Сохранять информацию<br><span class="hint">Включено — статистика фермы и графики ASIC пишутся в память роутера раз в час и при остановке модуля, поэтому переживают перезапуск (потребление — за месяц, графики — за 48 ч). Выключено — только до перезапуска модуля.</span></span></label>
     <div id="en-m" class="msg"></div>
     <div style="display:flex;justify-content:space-between;margin-top:10px"><button type="button" class="d" id="en-clr">Очистить информацию</button><button type="button" value="cancel" class="o">Закрыть</button></div>
   </form></dialog>
@@ -1365,8 +1366,10 @@ function asRow(m,j){
 // фокус и прокрутка не теряются при живом обновлении.
 function asRender(){const j=asS,ms=j.miners||[];
   {const c=ms.some(m=>m.online&&asCtl(m));$('as-allon').hidden=!c;$('as-alloff').hidden=!c}
-  queueMicrotask(()=>{const t=$('as-t').children[3];if(!t)return;const on=t.textContent.includes('кВт·ч');if(on===t.classList.contains('entile'))return;t.classList.toggle('entile',on);
-    if(on){t.setAttribute('role','button');t.tabIndex=0;t.title='Потребление: график за час, 12 ч, 24 ч и месяц'}else{t.removeAttribute('role');t.removeAttribute('tabindex');t.title=''}});
+  queueMicrotask(()=>{const ch=$('as-t').children,ttl={online:'Работают',hash:'Хешрейт',power:'Мощность',kwh:'Потребление'};
+    ['online','hash','power','kwh'].forEach((met,i)=>{const t=ch[i];if(!t)return;const on=met!=='kwh'||t.textContent.includes('кВт·ч');
+      if(on===t.classList.contains('entile')&&t.dataset.met===met)return;t.classList.toggle('entile',on);t.dataset.met=met;
+      if(on){t.setAttribute('role','button');t.tabIndex=0;t.title=ttl[met]+': график за час, 12 ч, 24 ч и месяц'}else{t.removeAttribute('role');t.removeAttribute('tabindex');t.title=''}})});
   const ae=document.activeElement,inRules=ae&&ae.closest&&ae.closest('#as-rules');
   const on=ms.filter(m=>m.online),th=on.filter(m=>(m.algo||'sha256')==='sha256').reduce((a,m)=>a+(m.hashHs||0),0)/1e12,w=on.reduce((a,m)=>a+(m.powerW||0),0);
   setH($('as-t'),tile(on.length+' из '+ms.length,'Работают',ms.length&&on.length<ms.length?'warn':'ok',j.scanning?'идёт поиск…':(j.lastPoll&&!j.lastPoll.startsWith('0001')?'обновлено '+new Date(j.lastPoll).toLocaleTimeString():''))+
@@ -1507,24 +1510,34 @@ async function asAll(act){const j=await api('/api/asic/apply-all',{action:act});
   throw new Error('итог не получен — смотрите журнал модуля')}
 $('as-allon').onclick=()=>askThen('Запустить майнинг на всех ASIC, которыми управляет панель? Vnish — запуск майнинга, Antminer — выход из сна, Whatsminer — включение. Работа по графику, выключенная кнопкой «Остановить все», включится снова (выключенная вручную — останется выключенной).',()=>aact($('as-m'),()=>asAll('on'),'Запускаю все…'),'Запустить все');
 $('as-alloff').onclick=()=>askThen('Остановить майнинг на всех ASIC, которыми управляет панель? Работа по графику у них выключится (правила сохранятся) и снова включится по кнопке «Запустить все».',()=>aact($('as-m'),()=>asAll('off'),'Останавливаю все…'),'Остановить все',true);
-// потребление: плитка «кВт·ч» открывает окно с графиком за час / 12 ч / 24 ч / месяц
-let enRng=localStorage.getItem('rn-enrng')||'24h';
-async function enLoad(){const j=await api('/api/asic/energy?range='+enRng);$('en-save').checked=!!j.save;
+// ферма: плитки «Работают / Хешрейт / Мощность / кВт·ч» открывают окно с графиком за час / 12 ч / 24 ч / месяц
+let enRng=localStorage.getItem('rn-enrng')||'24h',enMet='kwh';
+const enMets={online:{v:p=>p.on,f:v=>v.toFixed(v<10&&v%1?1:0),u:'ASIC',h:'Сколько ASIC отвечали (в среднем за столбец). Красная линия — всего ASIC в списке.'},
+  hash:{v:p=>p.hs/1e12,f:v=>v>=100?v.toFixed(0):v.toFixed(1),u:'TH/s',h:'Средний хешрейт SHA-256 (ASIC на других алгоритмах — L9, E9 — не входят, как и в плитке).'},
+  power:{v:p=>p.w/1000,f:v=>v.toFixed(2),u:'кВт',h:'Средняя мощность фермы. Считаются ASIC, которые сообщают мощность, и указанная вручную (жёлтая ⓘ).'},
+  kwh:{v:p=>p.kwh,f:v=>v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2),u:'кВт·ч',h:'Потреблено за столбец. Считаются ASIC, которые сообщают мощность, и указанная вручную. Замер раз в 5 минут.'}};
+async function enLoad(){const j=await api('/api/asic/energy?range='+enRng),M=enMets[enMet];$('en-save').checked=!!j.save;
   $('en-rng').querySelectorAll('button').forEach(b=>{b.classList.toggle('on',b.dataset.r===enRng);b.setAttribute('aria-pressed',b.dataset.r===enRng)});
-  const ps=j.points||[],W=700,H=160,P=4,mx=Math.max(...ps.map(p=>p.kwh),0.001),bw=(W-2*P)/Math.max(1,ps.length);
-  const fmt=v=>v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2);
+  $('en-met').querySelectorAll('button').forEach(b=>{b.classList.toggle('on',b.dataset.m===enMet);b.setAttribute('aria-pressed',b.dataset.m===enMet)});
+  const ps=(j.points||[]).map(p=>({...p,v:p.has?(M.v(p)||0):0})),W=700,H=160,P=4,tot=Math.max(0,...ps.map(p=>p.tot||0)),
+    mx=Math.max(...ps.map(p=>p.v),enMet==='online'?tot:0,0.001),bw=(W-2*P)/Math.max(1,ps.length),Y=v=>H-v/mx*(H-18);
   const lab=t=>{const d=new Date(t*1000);return enRng==='30d'?d.toLocaleDateString([], {day:'2-digit',month:'2-digit'}):d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})};
-  $('en-svg').innerHTML=ps.map((p,i)=>{const h=p.kwh/mx*(H-18);return '<rect x="'+(P+i*bw+bw*0.12).toFixed(1)+'" y="'+(H-h).toFixed(1)+'" width="'+(bw*0.76).toFixed(1)+'" height="'+Math.max(h,p.has?1:0).toFixed(1)+'" fill="var(--acc)" opacity="'+(p.has?.9:.25)+'"><title>'+lab(p.t)+' — '+fmt(p.kwh)+' кВт·ч</title></rect>'}).join('');
-  $('en-tot').textContent=fmt(j.totalKWh||0)+' кВт·ч';
+  $('en-svg').innerHTML=ps.map((p,i)=>{const h=H-Y(p.v);return '<rect x="'+(P+i*bw+bw*0.12).toFixed(1)+'" y="'+Y(p.v).toFixed(1)+'" width="'+(bw*0.76).toFixed(1)+'" height="'+Math.max(h,p.has?1:0).toFixed(1)+'" fill="var(--acc)" opacity="'+(p.has?.9:.25)+'"><title>'+lab(p.t)+' — '+(p.has?M.f(p.v)+' '+M.u+(enMet==='online'&&p.tot?' из '+M.f(p.tot):''):'нет данных')+'</title></rect>'}).join('')+
+    (enMet==='online'&&tot?'<line x1="0" x2="'+W+'" y1="'+Y(tot).toFixed(1)+'" y2="'+Y(tot).toFixed(1)+'" stroke="var(--bad)" stroke-dasharray="4 4" stroke-width="1"/>':'');
+  const a=j.avg||{};
+  if(enMet==='kwh'){$('en-tot').textContent=M.f(j.totalKWh||0)+' кВт·ч';$('en-sub').textContent='за период'}
+  else{const v=a.w!==undefined?M.v(a):null;$('en-tot').textContent=v==null?'—':M.f(v)+' '+(enMet==='online'?'из '+M.f(a.tot||0):M.u);$('en-sub').textContent='в среднем за период'}
   const step={'1h':'по 5 минут','12h':'по часам','24h':'по часам','30d':'по дням'}[enRng];
-  $('en-lg').innerHTML='<span>'+(ps.length?esc(lab(ps[0].t))+' — '+esc(lab(ps[ps.length-1].t)):'')+'</span><span>столбцы '+step+', макс. '+fmt(mx)+' кВт·ч</span>'+(j.since?'<span>данные с '+esc(new Date(j.since*1000).toLocaleString([], {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))+'</span>':'<span>данных пока нет</span>')}
-function enOpen(){msg($('en-m'),'','');$('as-edlg').showModal();enLoad().catch(e=>msg($('en-m'),'err',e.message))}
+  $('en-h').textContent=M.h;
+  $('en-lg').innerHTML='<span>'+(ps.length?esc(lab(ps[0].t))+' — '+esc(lab(ps[ps.length-1].t)):'')+'</span><span>столбцы '+step+', макс. '+M.f(Math.max(...ps.map(p=>p.v),0))+' '+M.u+'</span>'+(j.since?'<span>данные с '+esc(new Date(j.since*1000).toLocaleString([], {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))+'</span>':'<span>данных пока нет</span>')}
+function enOpen(met){if(met)enMet=met;msg($('en-m'),'','');if(!$('as-edlg').open)$('as-edlg').showModal();enLoad().catch(e=>msg($('en-m'),'err',e.message))}
+$('en-met').onclick=e=>{const b=e.target.closest('button[data-m]');if(b)enOpen(b.dataset.m)};
 $('en-rng').onclick=e=>{const b=e.target.closest('button[data-r]');if(!b)return;enRng=b.dataset.r;localStorage.setItem('rn-enrng',enRng);enLoad().catch(er=>msg($('en-m'),'err',er.message))};
 $('en-save').onchange=e=>api('/api/asic/energy-set',{save:e.target.checked}).then(j=>msg($('en-m'),'ok',j.message)).catch(er=>{e.target.checked=!e.target.checked;msg($('en-m'),'err',er.message)});
-$('en-clr').onclick=async()=>{if(!await ask('Очистить информацию о потреблении? Удалятся данные за месяц и история замеров (графики в карточках ASIC начнутся заново).','Очистить',true))return;
+$('en-clr').onclick=async()=>{if(!await ask('Очистить статистику фермы? Удалятся данные за месяц (потребление, хешрейт, мощность, работающие) и история замеров (графики в карточках ASIC начнутся заново).','Очистить',true))return;
   api('/api/asic/energy-set',{clear:true}).then(j=>{msg($('en-m'),'ok',j.message);enLoad();asLoad()}).catch(er=>msg($('en-m'),'err',er.message))};
-$('as-t').addEventListener('click',e=>{const t=e.target.closest('.entile');if(t)enOpen()});
-$('as-t').addEventListener('keydown',e=>{const t=e.target.closest('.entile');if(t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();enOpen()}});
+$('as-t').addEventListener('click',e=>{const t=e.target.closest('.entile');if(t)enOpen(t.dataset.met)});
+$('as-t').addEventListener('keydown',e=>{const t=e.target.closest('.entile');if(t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();enOpen(t.dataset.met)}});
 $('as-scan').onclick=()=>aact($('as-m'),async()=>{const j=await api('/api/asic/scan',{});setTimeout(asLoad,8000);setTimeout(asLoad,20000);return j},'Запускаю поиск…');
 $('as-addb').onclick=()=>{const ip=prompt('IP-адрес ASIC в домашней сети (например 192.168.1.50):');if(ip)aact($('as-m'),()=>api('/api/asic/add',{ip:ip.trim()}),'Проверяю '+ip+'…')};
 function asRuleKind(r){const m=(asS.miners||[]).find(x=>(r.ips||[]).includes(x.ip));return r._kind||(m?asKind(m):(['low','normal','high'].includes(r.action)?'whatsminer':r.action==='on'||r.action==='off'?'stock':'vnish'))}

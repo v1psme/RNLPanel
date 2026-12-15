@@ -31,24 +31,35 @@ var (
 
 // histTick — после опроса: раз в histStep записать замер каждого ASIC.
 func histTick(now time.Time, ms []Miner) {
-	if watts, ok := histRecord(now, ms); ok {
-		energyAdd(now, watts, histStep) // вне histMu: energyAdd берёт mu, а stateResp — mu, затем histMu
+	if f, ok := histRecord(now, ms); ok {
+		energyAdd(now, f, histStep) // вне histMu: energyAdd берёт mu, а stateResp — mu, затем histMu
 	}
 }
 
-func histRecord(now time.Time, ms []Miner) (int, bool) {
+// farmSample — ферма в одном замере.
+type farmSample struct {
+	W, On, Tot int
+	Hs         float64 // только SHA-256 (как плитка «Хешрейт»)
+}
+
+func histRecord(now time.Time, ms []Miner) (farmSample, bool) {
 	histMu.Lock()
 	defer histMu.Unlock()
 	if now.Sub(histLast) < histStep-30*time.Second {
-		return 0, false
+		return farmSample{}, false
 	}
 	histLast = now
 	alive := map[string]bool{}
-	watts := 0
+	var f farmSample
 	for _, m := range ms {
 		alive[m.IP] = true
+		f.Tot++
 		if m.Online {
-			watts += m.PowerW
+			f.W += m.PowerW
+			f.On++
+			if a := algoOf(m.Model); a == "" || a == "sha256" {
+				f.Hs += m.HashHs
+			}
 		}
 		s := Sample{T: now.Unix(), HashHs: m.HashHs, TempC: m.TempMax, PowerW: m.PowerW, Off: !m.Online}
 		h := append(hist[m.IP], s)
@@ -62,7 +73,7 @@ func histRecord(now time.Time, ms []Miner) (int, bool) {
 			delete(hist, ip)
 		}
 	}
-	return watts, true
+	return f, true
 }
 
 func histGet(ip string) []Sample {
