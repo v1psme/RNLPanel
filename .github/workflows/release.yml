@@ -38,6 +38,14 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=mips   GOMIPS=softfloat go build -trimpath -ldflags "$LDA" -o dist/rn-asic-linux-mips ./cmd/rn-asic
           CGO_ENABLED=0 GOOS=linux GOARCH=arm    GOARM=7          go build -trimpath -ldflags "$LDA" -o dist/rn-asic-linux-arm ./cmd/rn-asic
           cp install.sh dist/
+          # сторожа парка (ставит панель): скрипты + список с версиями; суммы в списке должны совпасть с файлами
+          for k in $(jq -r '.scripts[].file' watchdogs/watchdogs.json); do
+            test "$(sha256sum "watchdogs/$k" | cut -d' ' -f1)" = "$(jq -r --arg f "$k" '.scripts[]|select(.file==$f).sha256' watchdogs/watchdogs.json)"
+            grep -q "^# rn-watchdog-version: $(jq -r --arg f "$k" '.scripts[]|select(.file==$f).version' watchdogs/watchdogs.json)\$" "watchdogs/$k"
+            sh -n "watchdogs/$k"
+            cp "watchdogs/$k" dist/
+          done
+          cp watchdogs/watchdogs.json dist/
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
@@ -71,7 +79,7 @@ jobs:
           GOTOOLCHAIN=go1.25.14 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o $GITHUB_WORKSPACE/dist/qwdtt-server-linux-amd64 ./server
       - name: Checksums
         run: |
-          cd dist && sha256sum masterdns-ui-linux-* rnkeenpanel-linux-* rn-asic-linux-* qwdtt-client-linux-* qwdtt-server-linux-amd64 qwdtt-version.txt install.sh > SHA256SUMS
+          cd dist && sha256sum masterdns-ui-linux-* rnkeenpanel-linux-* rn-asic-linux-* qwdtt-client-linux-* qwdtt-server-linux-amd64 qwdtt-version.txt install.sh watchdogs.json $(jq -r '.scripts[].file' ../watchdogs/watchdogs.json) > SHA256SUMS
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}

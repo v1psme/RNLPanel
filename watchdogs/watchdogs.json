@@ -1,0 +1,4 @@
+{"release":"wd-2026.12.15-1","scripts":[
+ {"key":"xkeen-watchdog","file":"xkeen-watchdog.sh","version":"1","sha256":"7028acac94fd98d233ecd0d64633c6b5db28d02e142992a01fb584d241099fd0","path":"/opt/sbin/xkeen-watchdog.sh","cron":"*/10 * * * *","log":"/opt/var/log/xkeen-watchdog.log","requires":["xkeen"],"configs":[],"state":[],"title":"Сторож XKeen","about":"Проверяет политику xkeen, адрес края CDN и работу XKeen/xray, при сбое чинит и перезапускает."},
+ {"key":"proxy-watchdog","file":"proxy-watchdog.sh","version":"3","sha256":"570bf2af2eea535916397ec588e5e01d7a3b374c7125d013339c2de42d433afe","path":"/opt/sbin/proxy-watchdog.sh","cron":"* * * * *","log":"/opt/var/log/proxy-watchdog.log","requires":[],"configs":["/opt/etc/proxy-watchdog.conf"],"state":["/opt/var/run/proxy-watchdog"],"title":"Сторож прокси","about":"Проверяет выход через каждое Proxy-соединение и выключает мёртвые, чтобы политика перешла на резерв."}
+]}

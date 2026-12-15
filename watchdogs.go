@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,7 +33,7 @@ var wdSpecs = []wdSpec{
 	{Key: "proxy-watchdog", Title: "proxy-watchdog", Path: "/opt/sbin/proxy-watchdog.sh", Log: "/opt/var/log/proxy-watchdog.log",
 		Known: map[string]string{"2628390d": "v2", "bee970bf": "v2 + rnkeenpanel"}},
 	{Key: "freeturn-watchdog", Title: "freeturn-watchdog", Path: "/opt/sbin/freeturn-watchdog.sh", Log: "/opt/var/log/freeturn-watchdog.log",
-		Known: map[string]string{"063e7e54": "v3"}},
+		Known: map[string]string{"063e7e54": "v3"}, OnlyIfExists: true}, // AWGM в парке больше нет — только если остался
 	{Key: "tunnel-probe", Title: "tunnel-probe", Path: "/opt/sbin/tunnel-probe.sh", Log: "/opt/var/log/tunnel-probe.log",
 		Known: map[string]string{"2a109929": "текущая"}, OnlyIfExists: true},
 }
@@ -45,6 +46,16 @@ type WatchdogStatus struct {
 	State   string   `json:"state"` // ok | warn | bad | off
 	Note    string   `json:"note,omitempty"`
 	Lines   []string `json:"lines,omitempty"` // последние строки журнала
+	// управление (сторожа из релиза панели)
+	Installed bool   `json:"installed"`
+	Latest    string `json:"latest,omitempty"`    // версия в релизе
+	Update    bool   `json:"update,omitempty"`    // в релизе другая версия
+	Missing   string `json:"missing,omitempty"`   // чего нет на роутере для установки
+	OffReason string `json:"offReason,omitempty"` // #off-<причина>
+	About     string `json:"about,omitempty"`
+	Managed   bool   `json:"managed,omitempty"` // есть в релизе — можно ставить/обновлять
+	Removed   bool   `json:"removed,omitempty"` // пользователь удалил в панели
+	Cadence   string `json:"cadence,omitempty"` // расписание из релиза
 }
 
 func fileMD5(p string) string {
@@ -87,13 +98,33 @@ func watchdogsStatus() resp {
 	tabB, _ := os.ReadFile(crontabPath)
 	tab := string(tabB)
 	crond := pidOf("crond") != ""
+	man, manErr := cachedWDManifest()
+	choices := loadWDChoices()
+	specs := slices.Clone(wdSpecs)
+	inMan := map[string]wdScript{}
+	if man != nil {
+		for _, m := range man.Scripts {
+			inMan[m.Key] = m
+			if !slices.ContainsFunc(specs, func(w wdSpec) bool { return w.Key == m.Key }) {
+				specs = append(specs, wdSpec{Key: m.Key, Title: m.Title, Path: m.Path, Log: m.Log})
+			}
+		}
+	}
 	var list []WatchdogStatus
-	for _, w := range wdSpecs {
+	for _, w := range specs {
 		sum := fileMD5(w.Path)
-		if sum == "" && w.OnlyIfExists {
+		m, managed := inMan[w.Key]
+		if sum == "" && w.OnlyIfExists && !managed {
 			continue
 		}
-		s := WatchdogStatus{Key: w.Key, Title: w.Title, Cron: cronState(tab, w.Path)}
+		s := WatchdogStatus{Key: w.Key, Title: w.Title, Cron: cronState(tab, w.Path), Installed: sum != "",
+			Managed: managed, Removed: slices.Contains(choices.Removed, w.Key), OffReason: cronOffReason(tab, w.Path)}
+		if managed {
+			s.Latest, s.About, s.Missing, s.Cadence = m.Version, m.About, wdMissing(m), m.Cron
+			if m.Title != "" {
+				s.Title = m.Title + " · " + w.Key
+			}
+		}
 		if sum == "" {
 			s.Version, s.State, s.Note = "не установлен", "off", ""
 			if s.Cron == "active" {
@@ -102,15 +133,20 @@ func watchdogsStatus() resp {
 			list = append(list, s)
 			continue
 		}
-		if v, ok := w.Known[sum]; ok {
+		if v := scriptVersion(w.Path); v != "" {
+			s.Version = "v" + v + " (" + sum + ")"
+			s.Update = managed && v != m.Version
+		} else if v, ok := w.Known[sum]; ok {
 			s.Version = v + " (" + sum + ")"
+			s.Update = managed
 		} else {
 			s.Version = "другая сборка (" + sum + ")"
+			s.Update = managed
 		}
 		s.Lines = lastLines(w.Log, 3)
 		switch {
 		case s.Cron == "off":
-			s.State, s.Note = "off", "отключён (строка в cron закомментирована)"
+			s.State, s.Note = "off", "отключён (строка в cron закомментирована"+map[bool]string{true: ": " + s.OffReason, false: ""}[s.OffReason != ""]+")"
 		case s.Cron == "absent":
 			s.State, s.Note = "off", "не запускается: нет строки в cron"
 		case !crond:
@@ -134,7 +170,13 @@ func watchdogsStatus() resp {
 		}
 		list = append(list, s)
 	}
-	return resp{"crond": crond, "list": list}
+	out := resp{"crond": crond, "list": list}
+	if man != nil {
+		out["release"] = man.tag
+	} else if manErr != "" {
+		out["releaseError"] = manErr
+	}
+	return out
 }
 
 // proxyWatchdogHealth — по файлам-пульсу /tmp/proxy-watchdog/*.fails|*.oks (переписываются каждую минуту),

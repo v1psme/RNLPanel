@@ -681,6 +681,20 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "/api/resources":
 		jsonOut(w, 200, resourcesStatus())
 
+	case "/api/watchdogs":
+		var in struct{ Action, Key string }
+		if r.Method != http.MethodPost || readJSON(r, &in) != nil {
+			jsonOut(w, 400, resp{"error": "неверный запрос"})
+			return
+		}
+		msg, err := wdAction(in.Action, in.Key)
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		log.Printf("watchdog %s %s from %s", in.Action, in.Key, clientIP(r))
+		jsonOut(w, 200, resp{"ok": true, "message": msg})
+
 	case "/api/wdlog":
 		jsonOut(w, 200, wdLogEvents(r.URL.Query().Get("key"), 400))
 

@@ -695,7 +695,7 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
 
   <div data-view="wd" hidden>
     <h1>Сторожа</h1>
-    <div class="sub">Скрипты, которые по расписанию (cron) проверяют каналы и чинят их. Панель только показывает их состояние</div>
+    <div class="sub">Скрипты, которые по расписанию (cron) проверяют каналы и чинят их. Ставятся из релиза панели с проверкой sha256; панель их не запускает — только кладёт скрипт и правит строку в cron</div>
     <div class="split">
       <div>
         <div class="lbl">Сторожа роутера</div>
@@ -1031,7 +1031,7 @@ async function refresh(){
     const card=$('wdc');
     if(card.dataset.k!==sw.key){
       card.dataset.k=sw.key;
-      card.innerHTML='<div class="ph"><h2 id="wd-h"></h2></div><div class="tiles" id="wd-t"></div>'+
+      card.innerHTML='<div class="ph"><h2 id="wd-h"></h2><div class="acts" id="wd-a"></div></div><p class="hint" id="wd-ab"></p><div class="msg" id="wd-m"></div><div class="tiles" id="wd-t"></div>'+
         '<h3>События</h3><div class="evsum" id="wd-sum"></div>'+
         '<div class="evf"><div class="seg" id="wd-lv"><a data-l="all">Все</a><a data-l="bad">Проблемы</a><a data-l="fix">Действия</a><a data-l="ok">Всё хорошо</a></div>'+
         '<select id="wd-obj"></select><input id="wd-q" placeholder="Поиск по тексту"></div>'+
@@ -1045,6 +1045,14 @@ async function refresh(){
     }
     if(view==='wd')wdLoad(sw.key);
     $('wd-h').innerHTML=esc(sw.title)+' <span class="tag n">'+esc(sw.version)+'</span>';
+    // управление: установка / обновление из релиза панели, вкл/выкл (строка cron), удаление
+    {let a='';const L=sw.latest?'v'+esc(sw.latest):'';
+      if(sw.managed&&!sw.installed)a+=sw.missing?'<span class="hint" style="display:inline">Нужен '+esc(sw.missing)+'</span>':'<button class="p" data-wa="install">Установить '+L+'</button>';
+      if(sw.managed&&sw.installed&&sw.update)a+=sw.missing?'':'<button class="p" data-wa="update">Обновить до '+L+'</button>';
+      if(sw.installed)a+=sw.cron==='active'?'<button class="o" data-wa="disable">Выключить</button>':'<button class="o" data-wa="enable">Включить</button>';
+      if(sw.installed)a+='<button class="d" data-wa="remove">Удалить</button>';
+      if($('wd-a').dataset.h!==a){$('wd-a').dataset.h=a;$('wd-a').innerHTML=a}
+      $('wd-ab').textContent=[sw.about,sw.cadence?'Расписание: '+sw.cadence:'',sw.removed&&!sw.installed?'Удалён в панели — раскатки парка его не ставят.':'',sw.offReason==='panel'?'Выключен в панели — раскатки парка его не включают.':'',!sw.managed&&sw.installed?'Этого сторожа нет в релизе панели — можно только выключить или удалить.':'',!wdd.release&&wdd.releaseError?'Релиз сторожей: '+wdd.releaseError:''].filter(Boolean).join(' · ')}
     $('wd-t').innerHTML=tile(({ok:'Работает',warn:'Замечания',bad:'Не работает',off:'Отключён'})[sw.state],'Состояние',{ok:'ok',warn:'warn',bad:'bad',off:''}[sw.state],sw.note||'')+
       tile(sw.version.split(' ')[0],'Версия','',(sw.version.match(/\(([0-9a-f]+)\)/)||[])[1]||'')+
       tile(({active:'Включён',off:'Закомментирован',absent:'Нет строки'})[sw.cron],'Cron',sw.cron==='active'?'ok':'')+
@@ -1054,6 +1062,12 @@ async function refresh(){
 
   /* Подписка */
   const sb=d.subscription;
+  if(!$('wdc').dataset.wa){$('wdc').dataset.wa=1;$('wdc').addEventListener('click',async e=>{const b=e.target.closest('[data-wa]');if(!b)return;
+    const key=$('wdc').dataset.k,act=b.dataset.wa,t=($('wd-h').textContent||key).split(' v')[0];
+    const q={remove:'Удалить «'+t+'»? Скрипт и строка в cron будут удалены (журнал и настройки останутся). Раскатки парка не поставят его обратно.',disable:'Выключить «'+t+'»? Строка в cron будет закомментирована; раскатки парка не включат его обратно.'}[act];
+    if(q&&!confirm(q))return;
+    const m=$('wd-m');msg(m,'wait',{install:'Скачиваю и проверяю sha256…',update:'Скачиваю и проверяю sha256…',remove:'Удаляю…',enable:'Включаю…',disable:'Выключаю…'}[act]);b.disabled=true;
+    try{const j=await api('/api/watchdogs',{action:act,key});msg(m,'ok',j.message);refresh()}catch(err){msg(m,'err',err.message)}finally{b.disabled=false}})}
   $('dv-t').innerHTML=tile(d.paired?'Привязан':'Не привязан','Роутер',d.paired?'ok':'warn',d.deviceName||'')+
     tile(sb?(sb.active?'Активна':'Неактивна'):'—',d.subscriptionLabel?esc(d.subscriptionLabel):'Подписка',sb?(sb.active?'ok':'bad'):'',sb&&sb.expiresAt?'до '+new Date(sb.expiresAt).toLocaleDateString('ru-RU'):'')+
     tile(d.paired?(d.masterdns&&d.masterdns.manual?'Вручную':'С сайта'):'Вручную','MasterDNS',d.paired&&d.masterdns&&d.masterdns.manual?'warn':'')+
