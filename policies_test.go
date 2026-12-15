@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 const testRC = `ip policy Policy0
     description wg0
@@ -82,5 +86,16 @@ func TestServiceIfaces(t *testing.T) {
 	m := serviceIfaces(pols, map[string]string{"Wireguard9": "4xKeen", "Proxy1": "xkeenSock5", "Wireguard0": "central"})
 	if m["Wireguard9"] == "" || m["Proxy1"] == "" || m["Wireguard0"] != "" {
 		t.Fatal(m)
+	}
+}
+
+func TestPolicyEmptyPermitsNotNull(t *testing.T) {
+	pols, _ := parsePolicies("ip policy Policy1\n    description \"Empty\"\n!\n")
+	if len(pols) != 1 || pols[0].Permits == nil || pols[0].All == nil {
+		t.Fatal(pols)
+	}
+	b, _ := json.Marshal(pols[0])
+	if strings.Contains(string(b), "null") {
+		t.Fatal(string(b))
 	}
 }

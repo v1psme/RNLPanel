@@ -107,6 +107,12 @@ func parsePolicies(rc string) ([]PolicyInfo, map[string]string) {
 		}
 	}
 	for i := range out {
+		if out[i].Permits == nil { // политика без включённых каналов: в JSON — [], не null (вкладка падала на .length)
+			out[i].Permits = []string{}
+		}
+		if out[i].All == nil {
+			out[i].All = []string{}
+		}
 		out[i].Protected = isProtectedPolicy(out[i].Name, out[i].Desc)
 		for _, p := range hosts {
 			if p == out[i].Name {

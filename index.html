@@ -1286,7 +1286,7 @@ async function polLoad(keepDraft){try{pol=await api('/api/policies');if(!keepDra
 const ifDesc=n=>{const x=(pol.ifaces||[]).find(i=>i.name===n)||{};return x};
 const hostLabel=h=>esc(h.name||h.hostname||h.ip||h.mac);
 function polRender(){
-  const ps=pol.policies||[];
+  const ps=pol.policies||[];ps.forEach(p=>{p.permits=p.permits||[];p.all=p.all||[]}); // старые панели присылали null
   if(!ps.find(p=>p.name===polSel))polSel=(ps.find(p=>!p.protected)||ps[0]||{}).name||'';
   $('poll').innerHTML=ps.map(p=>'<div class="item'+(p.name===polSel?' on':'')+'" data-k="'+esc(p.name)+'"><div class="t">'+dot(p.permits.length?'g':'')+esc(p.desc||p.name)+'<span class="tag n">'+esc(p.name)+'</span></div><div class="s">'+(p.protected?'XKeen · только просмотр · ':'')+'каналов '+p.permits.length+' · устройств '+p.hosts+(pol.autoPolicy===p.name?' · авто':'')+'</div></div>').join('')||'<div class="empty">Политик нет</div>';
   document.querySelectorAll('#poll .item').forEach(e=>e.onclick=()=>{if(polDirty&&!confirm('Порядок каналов не сохранён. Перейти без сохранения?'))return;polSel=e.dataset.k;localStorage.setItem('rn-pol',polSel);polDraft=null;polDirty=false;polRender()});
