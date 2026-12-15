@@ -85,6 +85,7 @@ type Settings struct {
 	ASICShare     bool `json:"asicShare"`     // отображать мои устройства в подписке
 	ASICTgControl bool `json:"asicTgControl"` // управление ASIC через Telegram
 	ASICSpamMin   int  `json:"asicSpamMin"`
+	XKeenWatchOff bool `json:"xkeenWatchOff"` // встроенная проверка XKeen выключена
 }
 
 func loadSettings() {
@@ -1204,6 +1205,7 @@ func main() {
 	go ftLoop()
 	go func() { time.Sleep(15 * time.Second); asicBoot() }()
 	go asicAlertLoop()
+	go xkwLoop()
 	go asicTgLoop()
 	go func() { // доступные версии для показа (кэш 6 ч): только запросы версий, без скачивания
 		time.Sleep(45 * time.Second)

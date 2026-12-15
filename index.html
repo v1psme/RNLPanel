@@ -1047,15 +1047,20 @@ async function refresh(){
     $('wd-h').innerHTML=esc(sw.title)+' <span class="tag n">'+esc(sw.version)+'</span>';
     // управление: установка / обновление из релиза панели, вкл/выкл (строка cron), удаление
     {let a='';const L=sw.latest?'v'+esc(sw.latest):'';
+      if(sw.key==='xkeen-panel'){ // встроенная проверка XKeen
+        if((sw.note||'').startsWith('ждёт'))a+='<button class="p" data-wa="takeover">Перевести на панель</button>';
+        else if(sw.cron==='off')a+='<button class="p" data-wa="enable">Включить</button>';
+        else if(sw.state!=='off'){a+='<button class="o" data-wa="run">Проверить сейчас</button><button class="o" data-wa="disable">Выключить</button>'}
+      }else{
       if(sw.managed&&!sw.installed)a+=sw.missing?'<span class="hint" style="display:inline">Нужен '+esc(sw.missing)+'</span>':'<button class="p" data-wa="install">Установить '+L+'</button>';
       if(sw.managed&&sw.installed&&sw.update)a+=sw.missing?'':'<button class="p" data-wa="update">Обновить до '+L+'</button>';
       if(sw.installed)a+=sw.cron==='active'?'<button class="o" data-wa="disable">Выключить</button>':'<button class="o" data-wa="enable">Включить</button>';
-      if(sw.installed)a+='<button class="d" data-wa="remove">Удалить</button>';
+      if(sw.installed)a+='<button class="d" data-wa="remove">Удалить</button>';}
       if($('wd-a').dataset.h!==a){$('wd-a').dataset.h=a;$('wd-a').innerHTML=a}
       $('wd-ab').textContent=[sw.about,sw.cadence?'Расписание: '+sw.cadence:'',sw.removed&&!sw.installed?'Удалён в панели — раскатки парка его не ставят.':'',sw.offReason==='panel'?'Выключен в панели — раскатки парка его не включают.':'',!sw.managed&&sw.installed?'Этого сторожа нет в релизе панели — можно только выключить или удалить.':'',!wdd.release&&wdd.releaseError?'Релиз сторожей: '+wdd.releaseError:''].filter(Boolean).join(' · ')}
     $('wd-t').innerHTML=tile(({ok:'Работает',warn:'Замечания',bad:'Не работает',off:'Отключён'})[sw.state],'Состояние',{ok:'ok',warn:'warn',bad:'bad',off:''}[sw.state],sw.note||'')+
       tile(sw.version.split(' ')[0],'Версия','',(sw.version.match(/\(([0-9a-f]+)\)/)||[])[1]||'')+
-      tile(({active:'Включён',off:'Закомментирован',absent:'Нет строки'})[sw.cron],'Cron',sw.cron==='active'?'ok':'')+
+      tile(({active:'Включён',off:sw.key==='xkeen-panel'?'Выключен':'Закомментирован',absent:'Нет строки',panel:'Панель'})[sw.cron],sw.key==='xkeen-panel'?'Запуск':'Cron',sw.cron==='active'||sw.cron==='panel'?'ok':'')+
       tile(wdd.crond?'Работает':'Не работает','crond',wdd.crond?'ok':'bad');
 
   }
@@ -1064,9 +1069,9 @@ async function refresh(){
   const sb=d.subscription;
   if(!$('wdc').dataset.wa){$('wdc').dataset.wa=1;$('wdc').addEventListener('click',async e=>{const b=e.target.closest('[data-wa]');if(!b)return;
     const key=$('wdc').dataset.k,act=b.dataset.wa,t=($('wd-h').textContent||key).split(' v')[0];
-    const q={remove:'Удалить «'+t+'»? Скрипт и строка в cron будут удалены (журнал и настройки останутся). Раскатки парка не поставят его обратно.',disable:'Выключить «'+t+'»? Строка в cron будет закомментирована; раскатки парка не включат его обратно.'}[act];
+    const q={remove:'Удалить «'+t+'»? Скрипт и строка в cron будут удалены (журнал и настройки останутся). Раскатки парка не поставят его обратно.',disable:key==='xkeen-panel'?'Выключить проверку XKeen в панели? XKeen никто не будет проверять, пока не включите её или скрипт xkeen-watchdog.':'Выключить «'+t+'»? Строка в cron будет закомментирована; раскатки парка не включат его обратно.',takeover:'Выключить скрипт xkeen-watchdog (#off-panel) и проверять XKeen панелью? Раскатки парка не включат скрипт обратно.'}[act];
     if(q&&!confirm(q))return;
-    const m=$('wd-m');msg(m,'wait',{install:'Скачиваю и проверяю sha256…',update:'Скачиваю и проверяю sha256…',remove:'Удаляю…',enable:'Включаю…',disable:'Выключаю…'}[act]);b.disabled=true;
+    const m=$('wd-m');msg(m,'wait',{run:'Проверяю XKeen (до 2–3 минут, если надо чинить)…',takeover:'Переключаю…',install:'Скачиваю и проверяю sha256…',update:'Скачиваю и проверяю sha256…',remove:'Удаляю…',enable:'Включаю…',disable:'Выключаю…'}[act]);b.disabled=true;
     try{const j=await api('/api/watchdogs',{action:act,key});msg(m,'ok',j.message);refresh()}catch(err){msg(m,'err',err.message)}finally{b.disabled=false}})}
   $('dv-t').innerHTML=tile(d.paired?'Привязан':'Не привязан','Роутер',d.paired?'ok':'warn',d.deviceName||'')+
     tile(sb?(sb.active?'Активна':'Неактивна'):'—',d.subscriptionLabel?esc(d.subscriptionLabel):'Подписка',sb?(sb.active?'ok':'bad'):'',sb&&sb.expiresAt?'до '+new Date(sb.expiresAt).toLocaleDateString('ru-RU'):'')+

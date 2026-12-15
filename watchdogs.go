@@ -170,6 +170,9 @@ func watchdogsStatus() resp {
 		}
 		list = append(list, s)
 	}
+	if _, err := os.Stat(xkeenInitd); err == nil {
+		list = append([]WatchdogStatus{xkwStatus()}, list...) // встроенная проверка XKeen — первой
+	}
 	out := resp{"crond": crond, "list": list}
 	if man != nil {
 		out["release"] = man.tag
@@ -228,6 +231,9 @@ func logSource(src string) string {
 		return xkeenJobLog
 	case "mihomo":
 		return mhLog
+	}
+	if src == "wd:"+xkwKey {
+		return xkwLog
 	}
 	if k, ok := strings.CutPrefix(src, "wd:"); ok {
 		for _, w := range wdSpecs {

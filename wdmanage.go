@@ -298,6 +298,9 @@ func wdMissing(s wdScript) string {
 // ---------- действия ----------
 
 func wdAction(action, key string) (string, error) {
+	if key == xkwKey {
+		return xkwAction(action)
+	}
 	if !wdKeyRe.MatchString(key) {
 		return "", errors.New("неизвестный сторож")
 	}
