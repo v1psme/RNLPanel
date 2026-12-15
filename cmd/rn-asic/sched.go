@@ -191,6 +191,9 @@ func startApplyAll(action string) (int, error) {
 	allJob.Action, allJob.Running, allJob.Started, allJob.Done, allJob.Results = action, true, time.Now(), time.Time{}, nil
 	go func() {
 		res := applyAll(action, targets)
+		if action == "on" {
+			schedOnAfterAll()
+		}
 		okN := 0
 		for _, x := range res {
 			if x.OK {
@@ -303,6 +306,9 @@ func schedOffAll() {
 	if st.SchedOff == nil {
 		st.SchedOff = map[string]bool{}
 	}
+	if st.SchedByAll == nil {
+		st.SchedByAll = map[string]bool{}
+	}
 	var ips []string
 	for _, r := range st.Rules {
 		if r.Off {
@@ -311,6 +317,7 @@ func schedOffAll() {
 		for _, ip := range r.IPs {
 			if st.Miners[ip] != nil && !st.SchedOff[ip] {
 				st.SchedOff[ip] = true
+				st.SchedByAll[ip] = true
 				ips = append(ips, ip)
 			}
 		}
@@ -321,5 +328,30 @@ func schedOffAll() {
 	mu.Unlock()
 	if len(ips) > 0 {
 		event("остановить все: работа по графику выключена для %s (правила сохранены)", strings.Join(ips, ", "))
+	}
+}
+
+// schedOnAfterAll — после «Запустить все»: вернуть работу по графику тем ASIC, у которых её выключила
+// «Остановить все». Выключенную вручную (панель или бот) не трогаем. Текущее правило применится заново.
+func schedOnAfterAll() {
+	mu.Lock()
+	var ips []string
+	for ip := range st.SchedByAll {
+		if st.SchedOff[ip] {
+			delete(st.SchedOff, ip)
+			delete(st.Holds, ip)
+			delete(st.Apply, ip)
+			ips = append(ips, ip)
+		}
+		delete(st.SchedByAll, ip)
+	}
+	if len(ips) > 0 {
+		saveLocked()
+	}
+	mu.Unlock()
+	if len(ips) > 0 {
+		sort.Slice(ips, func(i, j int) bool { return ipLess(ips[i], ips[j]) })
+		event("запустить все: работа по графику снова включена для %s", strings.Join(ips, ", "))
+		go schedTick(time.Now())
 	}
 }

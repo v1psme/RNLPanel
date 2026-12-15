@@ -122,6 +122,8 @@ type store struct {
 	TState   map[string]*tempState  `json:"tstate"`
 	WState   map[string]*watchState `json:"wstate"`
 	SchedOff map[string]bool        `json:"schedOff,omitempty"` // «работа по графику» выключена для ASIC
+	// SchedByAll — выключена кнопкой «Остановить все» (а не вручную): «Запустить все» включит её обратно
+	SchedByAll map[string]bool `json:"schedByAll,omitempty"`
 	// EnergyNoSave — не писать потребление на флеш (только в памяти до перезапуска)
 	EnergyNoSave bool           `json:"energyNoSave,omitempty"`
 	PowerSet     map[string]int `json:"powerSet,omitempty"` // ip → мощность, указанная вручную, Вт
@@ -801,6 +803,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		delete(st.Watch, in.IP)
 		delete(st.WState, in.IP)
 		delete(st.SchedOff, in.IP)
+		delete(st.SchedByAll, in.IP)
 		delete(st.PowerSet, in.IP)
 		for i := range st.Rules {
 			var keep []string
@@ -1014,6 +1017,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		mu.Lock()
+		delete(st.SchedByAll, in.IP) // переключили вручную — «Запустить все» это решение не отменяет
 		if *in.On {
 			delete(st.SchedOff, in.IP)
 			delete(st.Holds, in.IP)

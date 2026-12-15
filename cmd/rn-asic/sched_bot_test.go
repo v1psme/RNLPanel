@@ -171,4 +171,27 @@ func TestStopAllPausesSchedule(t *testing.T) {
 	if !a || b || n != 1 {
 		t.Fatal("stop all must turn schedule off for ASIC with rules and keep rules", a, b, n)
 	}
+	// второй ASIC с правилом, график выключен вручную — «Запустить все» его не включает
+	mu.Lock()
+	st.Rules[0].IPs = append(st.Rules[0].IPs, "192.0.2.31")
+	mu.Unlock()
+	call(t, "POST", "/api/schedule", `{"ip":"192.0.2.31","enabled":false}`)
+	for i := 0; i < 50; i++ { // дождаться окончания фоновой «Остановить все»
+		if !allJobState()["running"].(bool) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if c, b := call(t, "POST", "/api/apply-all", `{"action":"on"}`); c != 200 {
+		t.Fatal(c, b)
+	}
+	for i := 0; i < 50 && allJobState()["running"].(bool); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	mu.Lock()
+	a, b = st.SchedOff["192.0.2.30"], st.SchedOff["192.0.2.31"]
+	mu.Unlock()
+	if a || !b {
+		t.Fatal("start all must re-enable only schedules turned off by stop all", a, b)
+	}
 }
