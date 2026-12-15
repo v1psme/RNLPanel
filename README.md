@@ -39,7 +39,7 @@
 
 **ASIC** (вкладка «ASIC», модуль ставится отдельно): поиск ASIC в сети (Antminer, Whatsminer в том числе на прошивках 2026 г., Vnish, iPollo и др.), хешрейт, температура, мощность (можно указать вручную), режимы и профили Vnish, график работы, контроль хеша и перегрева, «Остановить все» / «Запустить все», статистика фермы: хешрейт по алгоритмам, потребление кВт·ч за час / 12 ч / сутки / месяц.
 
-**Telegram** (через сайт подписки): уведомления ASIC и управление из бота — вкл/выкл, перезагрузка, порог хеша, **режим работы** (профиль Vnish, мощность Whatsminer), график и его правила, «Остановить все» / «Запустить все».
+**Telegram** (через сайт подписки): карточка ASIC с воркером, активным пулом и оборотами вентиляторов, уведомления ASIC и управление из бота — вкл/выкл, перезагрузка, порог хеша, **режим работы** (профиль Vnish, мощность Whatsminer), график и его правила, «Остановить все» / «Запустить все».
 
 **Сторожа** (вкладка «Сторожа», только просмотр): версии и состояние скриптов парка, журнал событий с цветами, свёрнутыми повторами, фильтрами и пояснениями.
 
@@ -81,8 +81,8 @@ curl -4fsSL https://github.com/v1psme/RNLPanel/releases/latest/download/install.
 ## Сборка
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.2 -X main.repo=v1psme/RNLPanel" .
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.2" -o rn-asic ./cmd/rn-asic   # модуль ASIC
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.3 -X main.repo=v1psme/RNLPanel" .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.3" -o rn-asic ./cmd/rn-asic   # модуль ASIC
 # MIPS (KN-1212 и т.п.): GOARCH=mipsle GOMIPS=softfloat
 go test ./...            # MIHOMO_BIN / SINGBOX_BIN — ещё и проверка конфига настоящим ядром
 ```
