@@ -145,7 +145,17 @@ func TestWDInstallRemoveToggle(t *testing.T) {
 	if c := loadWDChoices(); len(c.Removed) != 1 || len(c.Disabled) != 0 {
 		t.Fatal(c)
 	}
+	// обновление скрипта без строки в cron строку не добавляет (сторож остаётся невключённым)
+	os.WriteFile(path, []byte("#!/bin/sh\n"), 0755)
+	if msg, err := wdAction("update", "test-watchdog"); err != nil || strings.Contains(string(mustRead(t, crontabPath)), path) || !strings.Contains(msg, "Строки в cron нет") {
+		t.Fatal("update must not add a cron line", msg, err)
+	}
+	// «Включить» строку добавляет
+	if _, err := wdAction("enable", "test-watchdog"); err != nil || !strings.Contains(string(mustRead(t, crontabPath)), "* * * * * "+path) {
+		t.Fatal("enable must add the cron line", err)
+	}
 	// неверная сумма в списке — не ставим
+	os.Remove(path)
 	man.Scripts[0].SHA256 = strings.Repeat("0", 64)
 	if _, err := wdAction("install", "test-watchdog"); err == nil {
 		t.Fatal("sha mismatch accepted")

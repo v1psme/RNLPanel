@@ -305,7 +305,7 @@ func wdAction(action, key string) (string, error) {
 	defer wdMu.Unlock()
 	switch action {
 	case "install", "update":
-		return wdInstall(key)
+		return wdInstall(key, action == "install")
 	case "remove":
 		return wdRemove(key)
 	case "enable", "disable":
@@ -330,9 +330,10 @@ func wdFind(key string) (*wdManifest, *release, *wdScript, error) {
 	return nil, nil, nil, fmt.Errorf("сторожа %s нет в релизе %s", key, m.tag)
 }
 
-// wdInstall — скачать (sha256 по релизу и по списку), .new → chmod → rename; строка cron: нет — добавить,
-// есть — оставить как есть (выключенный остаётся выключенным).
-func wdInstall(key string) (string, error) {
+// wdInstall — скачать (sha256 по релизу и по списку), .new → chmod → rename. Строка cron: есть — как есть
+// (выключенный остаётся выключенным); нет — добавляет только установка: у обновления отсутствие строки —
+// тоже состояние «не запускать», его не меняем.
+func wdInstall(key string, addCron bool) (string, error) {
 	_, rel, s, err := wdFind(key)
 	if err != nil {
 		return "", err
@@ -376,7 +377,11 @@ func wdInstall(key string) (string, error) {
 		os.Remove(tmp)
 		return "", err
 	}
-	if err := cronEdit(s.Path, func(l string) string { return l }, s.Cron+" "+s.Path); err != nil {
+	add := ""
+	if addCron {
+		add = s.Cron + " " + s.Path
+	}
+	if err := cronEdit(s.Path, func(l string) string { return l }, add); err != nil {
 		return "", fmt.Errorf("скрипт установлен, но crontab не записан: %v", err)
 	}
 	c := loadWDChoices()
@@ -392,7 +397,9 @@ func wdInstall(key string) (string, error) {
 	} else if was == s.Version {
 		msg = s.Title + " " + s.Version + " переустановлен (" + rel.Source + ")."
 	}
-	if r := cronOffReason(string(tab), s.Path); r != "" {
+	if !addCron && cronState(string(tab), s.Path) == "absent" {
+		msg += " Строки в cron нет — он не запускается; «Включить» добавит её."
+	} else if r := cronOffReason(string(tab), s.Path); r != "" {
 		if r == "panel" {
 			r = "в панели"
 		}
