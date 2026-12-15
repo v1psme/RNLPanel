@@ -30,7 +30,6 @@ type energyHour struct {
 var (
 	enMu    sync.Mutex
 	enHours []energyHour
-	enDirty bool
 )
 
 func energyPath() string { return *dir + "/energy.json" }
@@ -77,22 +76,33 @@ func energyAdd(now time.Time, f farmSample, step time.Duration) {
 	for a, v := range f.HA {
 		last.HA[a] += v
 	}
-	enDirty = true
 	enMu.Unlock()
-	if rolled && energySaveOn() { // на флеш — раз в час
-		energyFlush()
+	if rolled && energySaveOn() { // на флеш: потребление — раз в час, графики ASIC — раз в 6 часов (и при остановке)
+		energyWrite()
+		if now.Hour()%6 == 0 {
+			histWrite()
+		}
 	}
 }
 
+// energyFlush — всё на флеш (остановка модуля, включение сохранения).
 func energyFlush() {
+	energyWrite()
+	histWrite()
+}
+
+func energyWrite() {
 	enMu.Lock()
 	b, _ := json.Marshal(enHours)
-	enDirty = false
 	enMu.Unlock()
 	if err := writeSecret(energyPath(), b); err != nil {
 		log.Printf("energy: %v", err)
 	}
-	histMu.Lock() // и история замеров (графики в карточках ASIC) — чтобы не пропадала при перезапуске
+}
+
+// histWrite — история замеров (графики в карточках ASIC), чтобы не пропадала при перезапуске.
+func histWrite() {
+	histMu.Lock()
 	h, _ := json.Marshal(hist)
 	histMu.Unlock()
 	if err := writeSecret(*dir+"/history.json", h); err != nil {

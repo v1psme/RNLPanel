@@ -11,6 +11,7 @@ package main
 //    не шлёт: сообщения бота собирает сайт из полей.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -144,7 +145,7 @@ func asicGet(path string, out any) error {
 // asicPost — команда модулю; ошибка — текст модуля.
 func asicPost(path string, body any) error {
 	b, _ := json.Marshal(body)
-	res, err := asicHTTP.Post("http://"+asicAddr+path, "application/json", strings.NewReader(string(b)))
+	res, err := asicHTTP.Post("http://"+asicAddr+path, "application/json", bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
@@ -308,7 +309,7 @@ func devToken() string {
 
 func asicSendInventory() error {
 	var s asicState
-	if err := asicGet("/api/state", &s); err != nil {
+	if err := asicGet("/api/state?lite=1", &s); err != nil {
 		return err
 	}
 	list := []map[string]any{}
@@ -444,7 +445,7 @@ func asicSendResult(id string, c siteCommand, res map[string]any) {
 	var s asicState
 	if _, has := res["asic"]; !has {
 		res["asic"] = nil
-		if c.IP != "" && asicGet("/api/state", &s) == nil {
+		if c.IP != "" && asicGet("/api/state?lite=1", &s) == nil {
 			for _, m := range s.Miners {
 				if m.IP == c.IP {
 					res["asic"] = s.item(m)
@@ -467,7 +468,7 @@ func asicSendResult(id string, c siteCommand, res map[string]any) {
 // asicRunCommand — выполнить одну команду; при ошибке — код из списка сайта.
 func asicRunCommand(c siteCommand) (bool, string) {
 	var s asicState
-	if err := asicGet("/api/state", &s); err != nil {
+	if err := asicGet("/api/state?lite=1", &s); err != nil {
 		return false, "unreachable"
 	}
 	var m *asicMiner
@@ -688,7 +689,7 @@ func asicRunExt(c siteCommand) map[string]any {
 		return r
 	}
 	var s asicState
-	if err := asicGet("/api/state", &s); err != nil {
+	if err := asicGet("/api/state?lite=1", &s); err != nil {
 		return fail("unreachable", nil)
 	}
 	known := map[string]asicMiner{}
@@ -771,7 +772,7 @@ func asicRunExt(c siteCommand) map[string]any {
 	if err := asicPost("/api/rules", map[string]any{"rules": rules}); err != nil {
 		return fail(ruleErrCode(err), err)
 	}
-	if asicGet("/api/state", &s) != nil {
+	if asicGet("/api/state?lite=1", &s) != nil {
 		return map[string]any{"ok": true, "error": nil}
 	}
 	modes := map[string][]asicMode{}

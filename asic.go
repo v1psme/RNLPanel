@@ -244,7 +244,7 @@ func asicPins() map[string]string {
 // asicPin — закрепить за MAC ASIC его текущий IP. MAC берём у модуля (из ARP роутера), не от браузера.
 func asicPin(ip string) (string, error) {
 	var s asicState
-	if err := asicGet("/api/state", &s); err != nil {
+	if err := asicGet("/api/state?lite=1", &s); err != nil {
 		return "", errors.New("модуль ASIC не отвечает")
 	}
 	mac := ""

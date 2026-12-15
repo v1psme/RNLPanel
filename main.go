@@ -12,6 +12,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/md5"
 	"crypto/rand"
@@ -1142,9 +1143,22 @@ func main() {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
+		// страница меняется только с версией панели: проверка по ETag (304 без тела), сжатие gzip (~230 → ~65 КБ)
+		gz, etag := indexGz()
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Vary", "Accept-Encoding")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Write(gz)
+			return
+		}
 		w.Write(indexHTML)
 	})
 	fav := func(w http.ResponseWriter, r *http.Request) {
@@ -1186,4 +1200,24 @@ func main() {
 	}()
 	log.Printf("RNKeenPanel (masterdns-ui) %s on http://%s", version, *listen)
 	log.Fatal(srv.ListenAndServe())
+}
+
+var (
+	indexOnce sync.Once
+	indexGzB  []byte
+	indexTag  string
+)
+
+// indexGz — сжатая страница и её ETag (считаются один раз).
+func indexGz() ([]byte, string) {
+	indexOnce.Do(func() {
+		var b bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
+		zw.Write(indexHTML)
+		zw.Close()
+		indexGzB = b.Bytes()
+		sum := sha256.Sum256(indexHTML)
+		indexTag = `"` + hex.EncodeToString(sum[:8]) + `"`
+	})
+	return indexGzB, indexTag
 }

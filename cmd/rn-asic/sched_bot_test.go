@@ -218,3 +218,24 @@ func TestEnergy1hTwoTicksInBucket(t *testing.T) {
 		}
 	}
 }
+
+// event() под mu (перегрев в watchTick) раньше вешал модуль навсегда.
+func TestWatchTickOverheatNoDeadlock(t *testing.T) {
+	*dir = t.TempDir()
+	mu.Lock()
+	st = store{Miners: map[string]*Miner{}, Holds: map[string]time.Time{}, Apply: map[string]*applied{}, Watch: map[string]*Watch{}, WState: map[string]*watchState{}, TState: map[string]*tempState{}}
+	st.Miners["192.0.2.40"] = &Miner{IP: "192.0.2.40", Online: true, TempMax: 95}
+	st.Watch["192.0.2.40"] = &Watch{TempC: 80}
+	st.TState["192.0.2.40"] = &tempState{HotSince: time.Now().Add(-5 * time.Minute)}
+	mu.Unlock()
+	done := make(chan bool)
+	go func() { watchTick(time.Now()); done <- true }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("watchTick deadlocked on overheat alert")
+	}
+	if c, b := call(t, "GET", "/api/state?lite=1", ""); c != 200 || strings.Contains(b, `"events"`) {
+		t.Fatal("lite state", c)
+	}
+}

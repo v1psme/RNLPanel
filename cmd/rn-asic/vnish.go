@@ -28,6 +28,7 @@ type vnishClient struct {
 	ip, pass string
 	mu       sync.Mutex
 	token    string
+	failAt   time.Time // пароль не подошёл — не стучимся в /unlock каждый опрос
 }
 
 var (
@@ -95,6 +96,9 @@ func (c *vnishClient) unlock(force bool) (string, error) {
 	if c.token != "" && !force {
 		return c.token, nil
 	}
+	if !c.failAt.IsZero() && time.Since(c.failAt) < 5*time.Minute {
+		return "", errAuth
+	}
 	b, _ := json.Marshal(map[string]string{"pw": c.pass})
 	r, err := httpc.Post(c.url("/unlock"), "application/json", bytes.NewReader(b))
 	if err != nil {
@@ -103,8 +107,12 @@ func (c *vnishClient) unlock(force bool) (string, error) {
 	defer r.Body.Close()
 	if r.StatusCode != 200 {
 		c.token = ""
+		if r.StatusCode == 401 || r.StatusCode == 403 {
+			c.failAt = time.Now()
+		}
 		return "", errAuth
 	}
+	c.failAt = time.Time{}
 	var t struct{ Token string }
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&t); err != nil || t.Token == "" {
 		return "", errAuth
@@ -432,4 +440,14 @@ func nearestPreset(ps []Preset, target float64) (Preset, bool) {
 		}
 	}
 	return best, bd != math.MaxFloat64
+}
+
+// vnForget — забыть вход (пароль поменяли в «Данных входа» — проверить сразу, без паузы после ошибки).
+func vnForget(ip string) {
+	vnMu.Lock()
+	delete(vnClients, ip)
+	vnMu.Unlock()
+	psMu.Lock()
+	delete(psCache, ip)
+	psMu.Unlock()
 }

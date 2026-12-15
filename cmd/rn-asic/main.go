@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -141,6 +142,7 @@ var (
 	lastScan time.Time
 	lastPoll time.Time
 	polling  bool
+	evMu     sync.Mutex // журнал — отдельный замок: event() можно звать и под mu
 	events   []string
 	inflight = map[string]bool{}      // график сейчас применяет действие к ASIC
 	actBusy  = map[string]time.Time{} // ip → когда началось/закончилось последнее действие
@@ -149,12 +151,12 @@ var (
 func event(f string, a ...any) {
 	s := fmt.Sprintf(f, a...)
 	log.Print(s)
-	mu.Lock()
+	evMu.Lock()
 	events = append(events, time.Now().Format("02.01 15:04:05")+" "+s)
 	if len(events) > 200 {
 		events = events[len(events)-200:]
 	}
-	mu.Unlock()
+	evMu.Unlock()
 }
 
 func writeSecret(p string, b []byte) error {
@@ -202,11 +204,25 @@ func load() {
 }
 
 // saveLocked — под mu.
+// На флеш — только опознание ASIC (показатели опроса устаревают за минуту и меняют файл каждый раз),
+// компактно и только если содержимое изменилось: меньше записей во флеш роутера.
+var lastSaved []byte
+
 func saveLocked() {
-	b, _ := json.MarshalIndent(st, "", " ")
+	cp := st
+	cp.Miners = make(map[string]*Miner, len(st.Miners))
+	for ip, m := range st.Miners {
+		cp.Miners[ip] = &Miner{IP: m.IP, Model: m.Model, Maker: m.Maker, FW: m.FW, FWVer: m.FWVer, Manual: m.Manual, MAC: m.MAC, Moved: m.Moved, NoWrite: m.NoWrite, Kind: m.Kind, Seen: m.Seen}
+	}
+	b, _ := json.Marshal(cp)
+	if bytes.Equal(b, lastSaved) {
+		return
+	}
 	if err := writeSecret(*dir+"/state.json", b); err != nil {
 		log.Printf("save: %v", err)
+		return
 	}
+	lastSaved = b
 }
 
 func saveCredsLocked() {
@@ -431,7 +447,9 @@ func doScan() int {
 	for _, m := range found {
 		event("найден %s: %s %s (%s)", m.IP, m.Maker, m.Model, fwTitle(m.FW))
 	}
-	pollAll()
+	if len(found) > 0 { // известные ASIC опрашивает основной цикл — второй опрос подряд не нужен
+		pollAll()
+	}
 	return len(found)
 }
 
@@ -638,7 +656,9 @@ func schedTick(now time.Time) {
 
 func loops() {
 	time.Sleep(3 * time.Second)
-	doScan()
+	if doScan() <= 0 {
+		pollAll() // сразу показать известные ASIC
+	}
 	t := 0
 	for {
 		time.Sleep(30 * time.Second)
@@ -674,7 +694,30 @@ func fwOf(ip string) string {
 	return kindOf(*m)
 }
 
-func stateResp() map[string]any {
+// stateResp — состояние для браузера и панели, уже в JSON: кодируем под mu (карты st живые —
+// кодирование после разблокировки гонялось бы с записью и роняло модуль). lite — без журнала и
+// суточной статистики (панели они не нужны).
+func stateResp(lite bool) []byte {
+	day := map[string]map[string]any{}
+	if !lite { // история — под histMu, не под mu
+		mu.Lock()
+		ips := make([]string, 0, len(st.Miners))
+		for ip := range st.Miners {
+			ips = append(ips, ip)
+		}
+		mu.Unlock()
+		for _, ip := range ips {
+			if avg, down, kwh, n := dayStats(ip, time.Now()); n > 0 {
+				day[ip] = map[string]any{"avgHs": avg, "downMin": down, "kWh": kwh, "hours": float64(n) * histStep.Hours()}
+			}
+		}
+	}
+	var ev []string
+	if !lite {
+		evMu.Lock()
+		ev = append([]string(nil), events...)
+		evMu.Unlock()
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	list := make([]Miner, 0, len(st.Miners))
@@ -686,12 +729,6 @@ func stateResp() map[string]any {
 	for ip, t := range st.Holds {
 		holds[ip] = t.Format(time.RFC3339)
 	}
-	day := map[string]map[string]any{}
-	for _, m := range list {
-		if avg, down, kwh, n := dayStats(m.IP, time.Now()); n > 0 {
-			day[m.IP] = map[string]any{"avgHs": avg, "downMin": down, "kWh": kwh, "hours": float64(n) * histStep.Hours()}
-		}
-	}
 	schedOff := map[string]bool{}
 	for ip, v := range st.SchedOff {
 		if v {
@@ -702,8 +739,13 @@ func stateResp() map[string]any {
 	for ip := range creds {
 		hasCreds[ip] = true
 	}
-	return map[string]any{"version": version, "miners": list, "rules": st.Rules, "holds": holds, "customCreds": hasCreds, "watch": st.Watch, "schedOff": schedOff, "powerSet": st.PowerSet, "day": day,
-		"scanning": scanning, "lastScan": lastScan, "lastPoll": lastPoll, "events": append([]string(nil), events...), "now": time.Now().Format("2006-01-02 15:04")}
+	out := map[string]any{"version": version, "miners": list, "rules": st.Rules, "holds": holds, "customCreds": hasCreds, "watch": st.Watch, "schedOff": schedOff, "powerSet": st.PowerSet,
+		"scanning": scanning, "lastScan": lastScan, "lastPoll": lastPoll, "now": time.Now().Format("2006-01-02 15:04")}
+	if !lite {
+		out["day"], out["events"] = day, ev
+	}
+	b, _ := json.Marshal(out)
+	return b
 }
 
 func ipLess(a, b string) bool {
@@ -770,7 +812,8 @@ func handle(w http.ResponseWriter, r *http.Request) {
 				pollAll()
 			}
 		}
-		jsonOut(w, 200, stateResp())
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Write(stateResp(r.URL.Query().Get("lite") == "1"))
 	case "scan":
 		go doScan()
 		jsonOut(w, 200, map[string]any{"ok": true, "message": "Поиск ASIC запущен."})
@@ -805,6 +848,8 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		delete(st.SchedOff, in.IP)
 		delete(st.SchedByAll, in.IP)
 		delete(st.PowerSet, in.IP)
+		delete(st.TState, in.IP)
+		delete(st.PrevMode, in.IP)
 		for i := range st.Rules {
 			var keep []string
 			for _, ip := range st.Rules[i].IPs {
@@ -823,6 +868,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		vnForget(m.IP)
 		c := cred{User: strings.TrimSpace(in.User), Pass: in.Pass}
 		if c.User == "" && c.Pass == "" { // сброс к заводским
 			mu.Lock()
@@ -1197,7 +1243,7 @@ func checkPresets(rules []Rule) error {
 			if m == nil || mm.FW != "vnish" {
 				continue
 			}
-			ps, err := vnPresets(ip, credFor(mm).Pass)
+			ps, err := presetsCached(ip, credFor(mm).Pass)
 			if err != nil {
 				return fmt.Errorf("правило %d: профили %s не получены: %s", i+1, ip, shortErr(err))
 			}
@@ -1228,6 +1274,14 @@ func findByMACLocked(mac, except string) string {
 }
 
 // migrateIPLocked — ASIC переехал на новый IP: перенести запись, пароль, правила, контроль, паузу.
+// moveKey — перенести значение с ключа old на nw (ASIC сменил адрес).
+func moveKey[V any](m map[string]V, old, nw string) {
+	if v, ok := m[old]; ok && m != nil {
+		m[nw] = v
+		delete(m, old)
+	}
+}
+
 func migrateIPLocked(old, nw string) {
 	m := st.Miners[old]
 	delete(st.Miners, old)
@@ -1245,27 +1299,15 @@ func migrateIPLocked(old, nw string) {
 			}
 		}
 	}
-	for _, mp := range []any{st.Watch, st.WState, st.Holds, st.Apply} {
-		switch x := mp.(type) {
-		case map[string]*Watch:
-			if v, ok := x[old]; ok {
-				x[nw] = v
-				delete(x, old)
-			}
-		case map[string]*watchState:
-			if v, ok := x[old]; ok {
-				x[nw] = v
-				delete(x, old)
-			}
-		case map[string]time.Time:
-			if v, ok := x[old]; ok {
-				x[nw] = v
-				delete(x, old)
-			}
-		case map[string]*applied:
-			delete(x, old)
-		}
-	}
+	moveKey(st.Watch, old, nw)
+	moveKey(st.WState, old, nw)
+	moveKey(st.TState, old, nw)
+	moveKey(st.Holds, old, nw)
+	moveKey(st.SchedOff, old, nw)
+	moveKey(st.SchedByAll, old, nw)
+	moveKey(st.PowerSet, old, nw)
+	moveKey(st.PrevMode, old, nw)
+	delete(st.Apply, old)
 	saveLocked()
 }
 
