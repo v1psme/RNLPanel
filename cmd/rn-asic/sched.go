@@ -185,6 +185,9 @@ func startApplyAll(action string) (int, error) {
 		return 0, errors.New("уже выполняется «" + map[string]string{"on": "запустить", "off": "остановить"}[allJob.Action] + " все» — дождитесь окончания")
 	}
 	targets := allTargets()
+	if action == "off" {
+		schedOffAll() // остановили вручную — график не должен включить их снова
+	}
 	allJob.Action, allJob.Running, allJob.Started, allJob.Done, allJob.Results = action, true, time.Now(), time.Time{}, nil
 	go func() {
 		res := applyAll(action, targets)
@@ -223,7 +226,7 @@ func allTargets() []Miner {
 
 // applyAll — включить / выключить все управляемые ASIC в сети (не больше 6 одновременно).
 // Vnish — запуск / остановка майнинга, сток — сон, Whatsminer — power_on / power_off.
-// График не трогаем: следующее правило сработает как обычно.
+// «Остановить все» выключает работу по графику у ASIC с правилами (правила остаются) — см. schedOffAll.
 func applyAll(action string, list []Miner) []ApplyResult {
 	out := make([]ApplyResult, len(list))
 	sem := make(chan struct{}, 6)
@@ -291,4 +294,32 @@ func modesOf(m Miner) []Mode {
 
 func sortMiners(list []Miner) {
 	sort.Slice(list, func(i, j int) bool { return ipLess(list[i].IP, list[j].IP) })
+}
+
+// schedOffAll — выключить «работу по графику» у всех ASIC, для которых есть включённые правила.
+// Правила не удаляются: включить обратно — в карточке ASIC (панель или бот).
+func schedOffAll() {
+	mu.Lock()
+	if st.SchedOff == nil {
+		st.SchedOff = map[string]bool{}
+	}
+	var ips []string
+	for _, r := range st.Rules {
+		if r.Off {
+			continue
+		}
+		for _, ip := range r.IPs {
+			if st.Miners[ip] != nil && !st.SchedOff[ip] {
+				st.SchedOff[ip] = true
+				ips = append(ips, ip)
+			}
+		}
+	}
+	if len(ips) > 0 {
+		saveLocked()
+	}
+	mu.Unlock()
+	if len(ips) > 0 {
+		event("остановить все: работа по графику выключена для %s (правила сохранены)", strings.Join(ips, ", "))
+	}
 }

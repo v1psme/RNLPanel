@@ -153,3 +153,22 @@ func TestManualPower(t *testing.T) {
 		t.Fatal(cl)
 	}
 }
+
+func TestStopAllPausesSchedule(t *testing.T) {
+	*dir = t.TempDir()
+	mu.Lock()
+	st = store{Miners: map[string]*Miner{}, Holds: map[string]time.Time{}, Apply: map[string]*applied{}}
+	st.Miners["192.0.2.30"] = &Miner{IP: "192.0.2.30", FW: "stock", Maker: "Bitmain", Online: false}
+	st.Miners["192.0.2.31"] = &Miner{IP: "192.0.2.31", FW: "stock", Maker: "Bitmain", Online: false}
+	st.Rules = []Rule{{ID: "r1", Days: []int{1}, At: "10:00", IPs: []string{"192.0.2.30"}, Action: "on"}}
+	mu.Unlock()
+	if c, b := call(t, "POST", "/api/apply-all", `{"action":"off"}`); c != 200 {
+		t.Fatal(c, b)
+	}
+	mu.Lock()
+	a, b, n := st.SchedOff["192.0.2.30"], st.SchedOff["192.0.2.31"], len(st.Rules)
+	mu.Unlock()
+	if !a || b || n != 1 {
+		t.Fatal("stop all must turn schedule off for ASIC with rules and keep rules", a, b, n)
+	}
+}

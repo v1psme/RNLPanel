@@ -1506,7 +1506,7 @@ async function asAll(act){const j=await api('/api/asic/apply-all',{action:act});
     return bad.length?Promise.reject(new Error('Готово '+(rs.length-bad.length)+' из '+rs.length+'. Ошибки: '+bad.map(x=>x.ip+' — '+x.error).join('; '))):{message:'Готово: '+rs.length+' из '+rs.length+(rs.some(x=>x.skipped)?' (часть уже была в нужном состоянии)':'')+'.'}}
   throw new Error('итог не получен — смотрите журнал модуля')}
 $('as-allon').onclick=()=>askThen('Запустить майнинг на всех ASIC, которыми управляет панель? Vnish — запуск майнинга, Antminer — выход из сна, Whatsminer — включение.',()=>aact($('as-m'),()=>asAll('on'),'Запускаю все…'),'Запустить все');
-$('as-alloff').onclick=()=>askThen('Остановить майнинг на всех ASIC, которыми управляет панель? Они не запустятся сами до команды или до следующего правила графика.',()=>aact($('as-m'),()=>asAll('off'),'Останавливаю все…'),'Остановить все',true);
+$('as-alloff').onclick=()=>askThen('Остановить майнинг на всех ASIC, которыми управляет панель? Работа по графику у них выключится (правила сохранятся) — включить её обратно можно в карточке ASIC.',()=>aact($('as-m'),()=>asAll('off'),'Останавливаю все…'),'Остановить все',true);
 // потребление: плитка «кВт·ч» открывает окно с графиком за час / 12 ч / 24 ч / месяц
 let enRng=localStorage.getItem('rn-enrng')||'24h';
 async function enLoad(){const j=await api('/api/asic/energy?range='+enRng);$('en-save').checked=!!j.save;
