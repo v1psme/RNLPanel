@@ -1500,6 +1500,22 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 		msg, err = mhDelete(in.ID)
 	case "/refresh":
 		msg, err = mhRefresh(in.ID)
+	case "/reveal": // полный адрес подписки — по кнопке «Показать» в окне «Изменить» (в списке он замаскирован)
+		mhMu.Lock()
+		mhLoad()
+		u := ""
+		if it := mhFind(in.ID); it != nil && it.Kind == "url" {
+			u = it.URL
+		}
+		mhMu.Unlock()
+		if u == "" {
+			jsonOut(w, 404, resp{"error": "подписка не найдена"})
+			return
+		}
+		log.Printf("mihomo: адрес подписки %s показан для %s", in.ID, clientIP(r))
+		w.Header().Set("Cache-Control", "no-store")
+		jsonOut(w, 200, resp{"ok": true, "url": u})
+		return
 	case "/test":
 		var out resp
 		if out, err = mhTest(in.ID); err == nil {

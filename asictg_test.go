@@ -76,6 +76,8 @@ func TestASICRunCommand(t *testing.T) {
 			w.Write([]byte(`{"miners":[{"ip":"192.168.1.5","model":"Antminer T21","kind":"vnish","online":true,"hashHs":2e14,"algo":"sha256","control":true},
 			{"ip":"192.168.1.6","model":"ASIC","kind":"other","online":true,"hashHs":1e14,"algo":"sha256","control":false}],
 			"watch":{"192.168.1.5":{"minHs":1.8e14,"action":"notify"}}}`))
+		case "/api/modes":
+			w.Write([]byte(`{"modes":[{"id":"3700","title":"3700 watt ~ 200 TH"},{"id":"bad<id>","title":"x"}]}`))
 		default:
 			var b map[string]any
 			json.NewDecoder(r.Body).Decode(&b)
@@ -115,6 +117,17 @@ func TestASICRunCommand(t *testing.T) {
 	}
 	if ok, _ := run("asic_reboot", "192.168.1.5", `null`); !ok || last()["_path"] != "/api/reboot" {
 		t.Fatal("reboot", last())
+	}
+	if ok, _ := run("asic_mode", "192.168.1.5", `"3700"`); !ok || last()["_path"] != "/api/apply" || last()["action"] != "3700" {
+		t.Fatal("mode", last())
+	}
+	for _, v := range []string{`"9999"`, `"bad<id>"`, `5`} {
+		if ok, code := run("asic_mode", "192.168.1.5", v); ok || code != "invalid_value" {
+			t.Fatal("mode not in list must be invalid_value", v, code)
+		}
+	}
+	if ok, code := run("asic_mode", "192.168.1.6", `"3700"`); ok || code != "unsupported" {
+		t.Fatal("mode on uncontrollable", code)
 	}
 }
 

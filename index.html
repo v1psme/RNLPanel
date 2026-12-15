@@ -577,7 +577,8 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
         <div id="mh-fields" hidden>
           <label>Название <input id="mh-label" placeholder="по умолчанию — из ссылки или адреса"></label>
           <label data-f="links">Ссылки — по одной в строке <textarea id="mh-links" class="pw" rows="5" placeholder="vless://…&#10;hysteria2://…"></textarea></label>
-          <label data-f="url">Адрес подписки <input id="mh-url" class="pw" placeholder="https://…"></label>
+          <label data-f="url">Адрес подписки <input id="mh-url" class="pw" placeholder="https://…" autocomplete="off" spellcheck="false"></label>
+          <div data-f="url" id="mh-urlacts" class="acts" hidden style="margin:-4px 0 8px"><button type="button" class="o" id="mh-urlshow">Показать адрес</button><button type="button" class="o" id="mh-urlcopy">Копировать</button></div>
           <label data-f="ua">User-Agent <input id="mh-ua" placeholder="clash.meta"></label>
           <label data-f="refresh">Обновление списка серверов <select id="mh-rh"><option value="0">Только вручную</option><option value="1">Каждый час</option><option value="6">Каждые 6 ч</option><option value="12">Каждые 12 ч</option><option value="24">Раз в сутки</option><option value="168">Раз в неделю</option></select></label>
           <label data-f="headers">Заголовки запроса — «Имя: значение» по строкам <textarea id="mh-hdr" class="pw" rows="3" placeholder="User-Agent: Happ/4.6.0&#10;X-HWID: …"></textarea><span class="hint" id="mh-hdrh"></span></label>
@@ -601,7 +602,7 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
           <label data-f="filter">Исключить <input id="mh-excl" placeholder="trial|expire"></label>
           <label data-f="iface">Исходящий интерфейс <select id="mh-iface"></select><span class="hint">Через какой выход роутера идут соединения к серверам (модем, отдельный WAN). По умолчанию — как у роутера.</span></label>
           <label data-f="enabled" class="chk" style="color:var(--fg)"><span class="sw"><input type="checkbox" id="mh-en"><i></i></span><span>Включено<br><span class="hint" style="margin:0">Выключенное не работает, его Proxy-соединение в Keenetic отключается.</span></span></label>
-          <p class="hint" id="mh-edhint" hidden>Поля со ссылками и адресом пустые: сохранённые не показываются. Оставьте пустыми, чтобы не менять.</p>
+          <p class="hint" id="mh-edhint" hidden>Поля со ссылками и адресом пустые: сохранённые не показываются (адрес подписки — кнопкой «Показать адрес»). Оставьте пустыми, чтобы не менять.</p>
         </div>
         <div id="mh-dm" class="msg"></div>
         <div style="text-align:right;margin-top:10px"><button type="button" value="cancel" class="o" id="mh-cancel">Отмена</button><button class="p" id="mh-save" hidden>Сохранить</button></div>
@@ -1857,6 +1858,7 @@ function mhOpenDlg(kind,it){
     $('mh-iface').value=it.iface||'';$('mh-en').checked=it.enabled!==false;
     if((it.headers||[]).length)$('mh-hdrh').textContent='Сохранено: '+it.headers.join(', ')+'. Пусто — не менять, «-» — убрать все.'}
   $('mh-edhint').hidden=!(it&&['single','inline','url'].includes(it.kind));
+  mhUrlShown=false;$('mh-url').classList.add('pw');$('mh-urlshow').textContent='Показать адрес';
   $('mh-dt').textContent=it?'Изменить «'+it.label+'»':'Добавить';
   if(kind)mhKindSel(kind,it);else{$('mh-kinds').hidden=false;$('mh-fields').hidden=true;$('mh-save').hidden=true}
   $('mh-dlg').showModal();
@@ -1865,6 +1867,7 @@ function mhKindSel(k,it){
   mhKind=k;$('mh-kinds').hidden=true;$('mh-fields').hidden=false;$('mh-save').hidden=false;
   const show={links:k==='single'||k==='inline',url:k==='url',ua:k==='url'&&!it,headers:k==='url',refresh:k==='url',path:k==='file',uses:k==='agg',mode:k!=='single',filter:k!=='single',auto:k!=='single',iface:k!=='agg',enabled:!!it};
   document.querySelectorAll('#mh-fields [data-f]').forEach(e=>e.hidden=!show[e.dataset.f]);
+  $('mh-urlacts').hidden=!(k==='url'&&it);
   mhSetMode(it?it.mode:(k==='single'?'select':'url-test'));
   if(!it)$('mh-dt').textContent={single:'Один сервер',inline:'Группа серверов',url:'Подписка по URL',file:'Подписка из файла',agg:'Сводная группа'}[k];
   if(k==='agg'){const src=(mh.items||[]).filter(x=>x.kind!=='agg'&&x.kind!=='single');$('mh-uses').innerHTML=src.length?src.map(x=>'<label><input type="checkbox" value="'+esc(x.id)+'"'+(it&&(it.uses||[]).includes(x.id)?' checked':'')+'> '+esc(x.label)+' <span class="hint" style="display:inline">'+KIND[x.kind]+'</span></label>').join(''):'<p class="hint">Сначала добавьте подписки или группы серверов.</p>'}
@@ -1888,6 +1891,21 @@ $('mh-save').onclick=async e=>{
     if(!mhEdit){mhSeg=['url','file','agg'].includes(mhKind)?'sub':'tun';localStorage.setItem('rn-mhseg',mhSeg)}mhLoad()}
   catch(err){msg($('mh-dm'),'err',err.message)}finally{$('mh-save').disabled=false}
 };
+// адрес подписки: в списке замаскирован, полный — по кнопке (сохранённый подставляется в поле; не меняли — не меняется)
+var mhUrlShown=false; // var: читается в mhOpenDlg
+async function mhUrlFetch(){
+  if(!$('mh-url').value&&mhEdit){const j=await api('/api/mihomo/reveal',{id:mhEdit.id});$('mh-url').value=j.url||''}
+  return $('mh-url').value}
+$('mh-urlshow').onclick=async()=>{
+  try{if(!mhUrlShown)await mhUrlFetch();mhUrlShown=!mhUrlShown;$('mh-url').classList.toggle('pw',!mhUrlShown);$('mh-urlshow').textContent=mhUrlShown?'Скрыть адрес':'Показать адрес'}
+  catch(err){msg($('mh-dm'),'err',err.message)}};
+$('mh-urlcopy').onclick=async()=>{
+  try{const u=await mhUrlFetch();if(!u)return;
+    // по http (адрес роутера) navigator.clipboard нет; запасной путь — поле внутри окна (вне модального окна фокус не встаёт)
+    let ok=false;try{await navigator.clipboard.writeText(u);ok=true}catch(_){const t=document.createElement('textarea');t.value=u;t.style.cssText='position:fixed;left:0;top:0;opacity:0';$('mh-f').appendChild(t);t.focus();t.select();try{ok=document.execCommand('copy')}catch(_){}t.remove()}
+    if(ok)msg($('mh-dm'),'ok','Адрес подписки скопирован.');
+    else{mhUrlShown=true;$('mh-url').classList.remove('pw');$('mh-urlshow').textContent='Скрыть адрес';$('mh-url').focus();$('mh-url').select();msg($('mh-dm'),'err','Браузер не дал скопировать — адрес выделен в поле, нажмите Ctrl+C.')}}
+  catch(err){msg($('mh-dm'),'err',err.message)}};
 $('mh-dlg').addEventListener('close',()=>{$('mh-links').value='';$('mh-url').value='';$('mh-hdr').value=''}); // ссылки — секреты, не держим в форме
 const mhAct=(a,q,w,extra)=>{if(q&&!confirm(q))return;mact(()=>api('/api/mihomo',Object.assign({action:a},extra||{})),w)};
 const coreSize={mihomo:'~60 МБ',singbox:'~60 МБ'},coreName={mihomo:'Mihomo',singbox:'SingBox (awgm-box)'},CORE_NEED=70;

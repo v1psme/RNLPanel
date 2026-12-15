@@ -356,7 +356,8 @@ type siteCommand struct {
 var (
 	cmdIDRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	cmdTypes = map[string]bool{"asic_status": true, "asic_reboot": true, "asic_power": true, "asic_threshold": true,
-		"asic_schedule": true, "asic_power_all": true, "asic_rule_add": true, "asic_rule_delete": true, "asic_rule_toggle": true}
+		"asic_schedule": true, "asic_power_all": true, "asic_rule_add": true, "asic_rule_delete": true, "asic_rule_toggle": true,
+		"asic_mode": true}
 	cmdNoIP   = map[string]bool{"asic_power_all": true, "asic_rule_add": true, "asic_rule_delete": true, "asic_rule_toggle": true}
 	cmdMu     sync.Mutex
 	cmdDone   = map[string]bool{} // уже выполненные id — сайт может прислать команду повторно
@@ -422,6 +423,22 @@ func asicPollCommands() bool {
 			}
 			res := asicRunExt(c)
 			asicSendResult(id, c, res)
+			continue
+		}
+		if c.Type == "asic_mode" {
+			// смена режима (профиль Vnish, мощность Whatsminer) с проверкой — до ~2 мин: не держим остальные команды
+			if !cmdRateOK(c.IP, time.Now()) {
+				asicSendResult(id, c, map[string]any{"ok": false, "error": "busy"})
+				continue
+			}
+			go func(id string, c siteCommand) {
+				ok, code := asicRunCommand(c)
+				res := map[string]any{"ok": ok, "error": nil}
+				if !ok {
+					res["error"] = code
+				}
+				asicSendResult(id, c, res)
+			}(id, c)
 			continue
 		}
 		var ok bool
@@ -496,6 +513,23 @@ func asicRunCommand(c siteCommand) (bool, string) {
 		}
 		if !m.Control {
 			return false, "unsupported"
+		}
+		err = asicPost("/api/apply", map[string]any{"ip": c.IP, "action": v})
+	case "asic_mode":
+		// value — id режима из inventory (modes[].id): профиль Vnish, у Whatsminer — on/off/low/normal/high
+		var v string
+		if json.Unmarshal(c.Value, &v) != nil || !ruleActionRe.MatchString(v) {
+			return false, "invalid_value"
+		}
+		if !m.Control || m.Kind == "other" {
+			return false, "unsupported"
+		}
+		known := false
+		for _, md := range asicModes(c.IP) {
+			known = known || md.ID == v
+		}
+		if !known {
+			return false, "invalid_value"
 		}
 		err = asicPost("/api/apply", map[string]any{"ip": c.IP, "action": v})
 	case "asic_threshold":
