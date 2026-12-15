@@ -104,10 +104,17 @@ func xkwRun() string {
 	fix := func(f string, a ...any) { s := fmt.Sprintf(f, a...); fixes = append(fixes, s); xkwWrite("  %s", s) }
 
 	xrayUp := pidOf("xray") != ""
-	edge := xkwCheckEdge(xrayUp, bad, fix)
-	xkwCheckPolicy(bad, fix)
-	xkwCheckResolv(bad, fix)
-	xkwCheckXray(bad, fix)
+	edge := ""
+	if xkwStoppedByPanel() {
+		// остановлен кнопкой в панели: хук и xray не трогаем (init start и xkeen -start подняли бы его снова)
+		xkwCheckResolv(bad, fix)
+		edge = " (XKeen остановлен в панели — xray, хук и адрес края не проверяются)"
+	} else {
+		edge = xkwCheckEdge(xrayUp, bad, fix)
+		xkwCheckPolicy(bad, fix)
+		xkwCheckResolv(bad, fix)
+		xkwCheckXray(bad, fix)
+	}
 
 	xkwMu.Lock()
 	xkwLastRun, xkwLastErr, xkwLastFix = time.Now(), strings.Join(errs, "; "), strings.Join(fixes, "; ")
@@ -471,10 +478,6 @@ func xkwCheckXray(bad, fix func(string, ...any)) {
 	if pidOf("xray") != "" {
 		return
 	}
-	if j := xkeenJob(); j.Action == "stop" && j.OK && !j.Running {
-		xkwWrite("Xray не запущен — остановлен кнопкой в панели, не запускаю")
-		return
-	}
 	xkwMu.Lock()
 	since := time.Since(xkwStarted)
 	if since < 20*time.Minute {
@@ -574,4 +577,10 @@ func xkwAction(action string) (string, error) {
 		return msg + "Проверки XKeen теперь делает панель — первая уже идёт.", nil
 	}
 	return "", errors.New("неизвестное действие")
+}
+
+// xkwStoppedByPanel — последняя команда XKeen из панели — успешная «Остановить».
+var xkwStoppedByPanel = func() bool {
+	j := xkeenJob()
+	return j.Action == "stop" && j.OK && !j.Running
 }
