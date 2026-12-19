@@ -540,8 +540,12 @@ func xkwAction(action string) (string, error) {
 		return xkwRun(), nil
 	case "enable", "disable":
 		setMu.Lock()
+		old := settings
 		settings.XKeenWatchOff = action == "disable"
 		err := saveSettings()
+		if err != nil {
+			settings = old
+		}
 		setMu.Unlock()
 		if err != nil {
 			return "", err

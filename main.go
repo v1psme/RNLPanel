@@ -47,12 +47,12 @@ const (
 	svcPath  = "/opt/etc/init.d/S97masterdns"
 	logPath  = "/opt/var/log/masterdns.log"
 	binPath  = "/opt/sbin/masterdns-client"
-	uiPath   = dir + "/ui.json"
 	socksPrt = "18000"
 )
 
 // var, чтобы тесты могли подменить путь
 var cfgPath = dir + "/client_config.toml"
+var uiPath = dir + "/ui.json"
 
 //go:embed index.html
 var indexHTML []byte
@@ -110,12 +110,10 @@ func clampInterval(n int) int {
 	return n
 }
 
+// saveSettings — атомарно; каталога может не быть: его создаёт установка MasterDNS, а панель работает и без неё
 func saveSettings() error {
 	b, _ := json.Marshal(settings)
-	if err := os.WriteFile(uiPath, b, 0600); err != nil {
-		return err
-	}
-	return os.Chmod(uiPath, 0600) // WriteFile не меняет права существующего файла
+	return writeSecret(uiPath, b)
 }
 
 func getSettings() Settings {
@@ -859,8 +857,14 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 400, resp{"error": "неверный запрос"})
 			return
 		}
+		on := func(b *bool) bool { return b != nil && *b }
+		if (on(in.ASICShare) || on(in.ASICTgControl)) && asicSpec.installed() == "" {
+			jsonOut(w, 400, resp{"error": "Сначала установите модуль ASIC (вкладка «ASIC»)."})
+			return
+		}
 		var m []string
 		setMu.Lock()
+		old := settings
 		if in.RequireLogin != nil {
 			settings.RequireLogin = *in.RequireLogin
 			m = append(m, map[bool]string{true: "Теперь при входе нужен логин и пароль роутера.", false: "Вход без пароля (только из локальной сети)."}[*in.RequireLogin])
@@ -911,6 +915,9 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		err := saveSettings()
+		if err != nil {
+			settings = old // не записалось — не показываем как включённое
+		}
 		setMu.Unlock()
 		if err != nil {
 			jsonOut(w, 500, resp{"error": err.Error()})
@@ -1192,6 +1199,7 @@ func main() {
 		handleAPI(w, r)
 	})
 	srv := &http.Server{Addr: *listen, Handler: checkHost(mux), ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 300 * time.Second, IdleTimeout: 60 * time.Second}
+	os.MkdirAll(dir, 0700) // без MasterDNS каталога нет, а настройки, резолверы и правки пишутся в него
 	loadDevice()
 	go watchdogLoop()
 	go autoUpdateLoop()

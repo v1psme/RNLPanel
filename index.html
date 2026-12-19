@@ -291,7 +291,8 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
 
 <div id="offl" class="offl" role="alert" hidden></div>
 <dialog id="cf" aria-labelledby="cf-t"><form method="dialog"><p id="cf-t" style="white-space:pre-line;margin:0 0 12px"></p>
-<div style="text-align:right"><button value="" class="o">Отмена</button><button value="ok" id="cf-ok" class="p">Да</button></div></form></dialog>
+<input id="cf-i" autocomplete="off" aria-labelledby="cf-t" style="margin:0 0 12px" hidden>
+<div style="text-align:right"><button value="" id="cf-no" class="o">Отмена</button><button value="ok" id="cf-ok" class="p">Да</button></div></form></dialog>
 <div id="toasts" aria-live="polite"></div>
 <section id="app" hidden>
   <div id="pg" class="prog" hidden role="status"><span class="spin" id="pgs"></span><span id="pgt"></span><div class="bar" id="pgb"><i id="pgi"></i></div></div>
@@ -798,9 +799,17 @@ function msg(el,cls,t){el.className='msg '+cls;el.textContent=t;el.setAttribute(
   if((cls==='ok'||cls==='err')&&t&&!el.closest('dialog')){const r=el.getBoundingClientRect();if(!r.height||r.bottom<60||r.top>innerHeight)toast(cls,t)}}
 function show(on){$('app').hidden=!on;$('hdr').hidden=!on;$('login').hidden=on;if(on)refresh()}
 let busy=false,lastBtn=null,pendingBtn=null;
-// ask — своё окно подтверждения (вместо confirm: на телефоне не блокирует страницу, кнопки крупные)
-function ask(q,ok,danger){return new Promise(r=>{$('cf-t').textContent=q;$('cf-ok').textContent=ok||'Да';$('cf-ok').className=danger?'d':'p';
-  const d=$('cf');d.returnValue='';d.onclose=()=>r(d.returnValue==='ok');d.showModal();$('cf-ok').focus()})}
+// ask — своё окно вместо confirm/alert/prompt браузера: на телефоне их кнопки не нажать
+// o.no — надпись второй кнопки ('' — без неё), o.input — поле ввода (значение по умолчанию)
+// нажатая до окна кнопка остаётся «своей»: крутиться будет она, а не «Да»
+function ask(q,ok,danger,o){o=o||{};const b=lastBtn&&lastBtn.isConnected?lastBtn:null;return new Promise(r=>{
+  const d=$('cf'),i=$('cf-i'),inp=o.input!==undefined;
+  $('cf-t').textContent=q;$('cf-ok').textContent=ok||'Да';$('cf-ok').className=danger?'d':'p';
+  $('cf-no').textContent=o.no||'Отмена';$('cf-no').hidden=o.no==='';i.hidden=!inp;i.value=inp?o.input:'';
+  d.returnValue='';d.onclose=()=>{lastBtn=b;r(d.returnValue==='ok')};d.showModal();(inp?i:$('cf-ok')).focus()})}
+$('cf-i').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('cf').close('ok')}};
+const tell=t=>ask(t,'Понятно',false,{no:''});
+const askText=async(q,ok)=>await ask(q,ok,false,{input:''})?$('cf-i').value.trim():'';
 // askThen — спросить и выполнить; крутится кнопка, по которой нажали изначально
 function askThen(q,fn,ok,danger){const b=lastBtn&&lastBtn.isConnected?lastBtn:null;ask(q,ok,danger).then(y=>{if(y){pendingBtn=b;fn()}})}
 document.addEventListener('click',e=>{lastBtn=e.target.closest&&e.target.closest('button')},true);
@@ -1070,7 +1079,7 @@ async function refresh(){
   if(!$('wdc').dataset.wa){$('wdc').dataset.wa=1;$('wdc').addEventListener('click',async e=>{const b=e.target.closest('[data-wa]');if(!b)return;
     const key=$('wdc').dataset.k,act=b.dataset.wa,t=($('wd-h').textContent||key).split(' v')[0];
     const q={remove:'Удалить «'+t+'»? Скрипт и строка в cron будут удалены (журнал и настройки останутся). Раскатки парка не поставят его обратно.',disable:key==='xkeen-panel'?'Выключить проверку XKeen в панели? XKeen никто не будет проверять, пока не включите её или скрипт xkeen-watchdog.':'Выключить «'+t+'»? Строка в cron будет закомментирована; раскатки парка не включат его обратно.',takeover:'Выключить скрипт xkeen-watchdog (#off-panel) и проверять XKeen панелью? Раскатки парка не включат скрипт обратно.'}[act];
-    if(q&&!confirm(q))return;
+    if(q&&!await ask(q,{remove:'Удалить',disable:'Выключить',takeover:'Перевести'}[act],act==='remove'))return;
     const m=$('wd-m');msg(m,'wait',{run:'Проверяю XKeen (до 2–3 минут, если надо чинить)…',takeover:'Переключаю…',install:'Скачиваю и проверяю sha256…',update:'Скачиваю и проверяю sha256…',remove:'Удаляю…',enable:'Включаю…',disable:'Выключаю…'}[act]);b.disabled=true;
     try{const j=await api('/api/watchdogs',{action:act,key});msg(m,'ok',j.message);refresh()}catch(err){msg(m,'err',err.message)}finally{b.disabled=false}})}
   $('dv-t').innerHTML=tile(d.paired?'Привязан':'Не привязан','Роутер',d.paired?'ok':'warn',d.deviceName||'')+
@@ -1113,9 +1122,9 @@ async function refresh(){
   $('reqlogin').checked=!!st.requireLogin; $('autoupd').checked=!!st.autoUpdate; $('wd').checked=!!st.watchdog;
   {const tg=d.telegramLinked,inst=!!(cl.asic&&cl.asic.installed);
    $('atg-st').innerHTML=!d.paired?'Роутер не привязан к подписке RedNetLine — Telegram недоступен.':tg===true?dot('g')+'Telegram привязан к подписке.':tg===false?dot('y')+'Telegram не привязан к подписке — привяжите его в личном кабинете RedNetLine.':dot('')+'Сайт RedNetLine ещё не поддерживает уведомления ASIC — заработает после его обновления.';
-   if(!inst)$('atg-st').innerHTML+=' Модуль ASIC не установлен (вкладка «ASIC»).';
+   if(!inst)$('atg-st').innerHTML+=' <b>Модуль ASIC не установлен</b> — сначала установите его на вкладке «ASIC», без него отображение и управление не включить.';
    $('atg-notify').checked=!st.asicNotifyOff; $('atg-share').checked=!!st.asicShare; $('atg-ctl').checked=!!st.asicTgControl;
-   $('atg-notify').disabled=tg!==true; $('atg-share').disabled=(!d.paired||tg===undefined)&&!st.asicShare; $('atg-ctl').disabled=tg!==true&&!st.asicTgControl;
+   $('atg-notify').disabled=tg!==true; $('atg-share').disabled=inst&&(!d.paired||tg===undefined)&&!st.asicShare; $('atg-ctl').disabled=inst&&tg!==true&&!st.asicTgControl;
    if(document.activeElement!==$('atg-spam'))$('atg-spam').value=st.asicSpamMin||5;}
   if(document.activeElement!==$('wdi'))$('wdi').value=st.watchInterval||60;
   $('out').hidden=!st.requireLogin; $('ver').textContent=s.panel||'';
@@ -1132,8 +1141,8 @@ $('b-stop').onclick=()=>act($('am'),()=>api('/api/action',{action:'stop'}),'Ос
 $('b-restart').onclick=()=>act($('am'),()=>api('/api/action',{action:'restart'}));
 $('b-test').onclick=()=>act($('am'),()=>api('/api/test',{}),'Проверяю…');
 let xkWasRunning=false,xkCore=null;
-function xkOp(action,question){
-  if(question&&!confirm(question))return;
+async function xkOp(action,question){
+  if(question&&!await ask(question))return;
   let version='';if(action.startsWith('core:')){version=action.slice(5);action='core'}
   act($('xkm'),async()=>{const j=await api('/api/xkeen',{action,version});xkWasRunning=true;$('xkjob').hidden=false;$('xkjob').open=true;$('xkjob')._stick=true;return j},'Запускаю…');
 }
@@ -1142,7 +1151,7 @@ $('b-xku').onclick=()=>xkOp('update','Обновить XKeen? Сначала с�
 $('xk').addEventListener('click',e=>{const b=e.target.closest('button[data-x]');if(b)$(b.dataset.x).click()});
 // общее окно выбора версии (ядро xray, Mihomo)
 let verCtx=null;
-function openVer(o){if(!(o.versions||[]).length){alert('Список версий ещё не получен — нажмите «Проверить обновления» в «Настройках».');return}
+function openVer(o){if(!(o.versions||[]).length){tell('Список версий ещё не получен — нажмите «Проверить обновления» в «Настройках».');return}
   verCtx=o;const cur=mnv(o.cur);
   $('xc-title').textContent=o.title;$('xc-hint').textContent=o.hint;$('xc-cur').textContent=o.cur||'—';
   $('xc-list').innerHTML=o.versions.map((v,i)=>'<label class="vrow'+(mnv(v)===cur?' cur':'')+'"><span class="vchip '+(i===0?'new':(mnv(v)===cur?'inst':''))+'">'+esc(v)+'</span>'+(i===0?'<span class="vtag">новая</span>':'')+(mnv(v)===cur?'<span class="vtag">установлена</span>':'')+'<input type="radio" name="xcv" value="'+esc(v)+'"'+(i===0?' checked':'')+'><i></i></label>').join('');
@@ -1218,8 +1227,8 @@ const linkTest=async(path,el,last,size)=>{el.hidden=false;el.innerHTML=row('Те
   catch(e){el.innerHTML=row('Тест','<span style="color:var(--bad)">'+esc(e.message)+'</span>')}};
 $('b-fttest').onclick=()=>linkTest('/api/freeturn-run',$('ft-tr'),ftLast,+$('ft-tsize').value);
 $('b-ftstart').onclick=()=>act($('ftm'),()=>api('/api/freeturn-run',{action:'start',location:$('ft-loc').value}),'Запускаю FreeTurn и создаю WireGuard…');
-$('b-ftstop').onclick=()=>{if(confirm('Остановить FreeTurn? Его WireGuard в Keenetic будет выключен.'))act($('ftm'),()=>api('/api/freeturn-run',{action:'stop'}),'Останавливаю…')};
-$('b-ftdel').onclick=()=>{if(confirm('Остановить FreeTurn и удалить его WireGuard из Keenetic? Из политик он тоже уйдёт.'))act($('ftm'),()=>api('/api/freeturn-run',{action:'remove'}),'Удаляю…')};
+$('b-ftstop').onclick=()=>askThen('Остановить FreeTurn? Его WireGuard в Keenetic будет выключен.',()=>act($('ftm'),()=>api('/api/freeturn-run',{action:'stop'}),'Останавливаю…'),'Остановить');
+$('b-ftdel').onclick=()=>askThen('Остановить FreeTurn и удалить его WireGuard из Keenetic? Из политик он тоже уйдёт.',()=>act($('ftm'),()=>api('/api/freeturn-run',{action:'remove'}),'Удаляю…'),'Удалить',true);
 $('b-ftset').onclick=()=>{const r=ftLast,st=r.settings||{};
   $('fs-cookies').value='';$('fs-links').value='';
   $('fs-ch').innerHTML=r.cookies?'<span style="color:var(--ok)">Сессия VK сохранена'+(r.cookiesAt?' '+esc(r.cookiesAt):'')+'</span>. Поле пустое — оставить как есть; вставьте новые куки, чтобы заменить.':'<span class="warn">Сессия VK не сохранена.</span>';
@@ -1234,7 +1243,7 @@ $('fs-save').onclick=async e=>{e.preventDefault();
   if($('fs-links').value.trim())b.links=$('fs-links').value;
   msg($('fs-m'),'wait','Сохраняю…');
   try{const j=await api('/api/freeturn-run',b);$('ft-dlg').close();msg($('ftm'),'ok',j.message);refresh()}catch(err){msg($('fs-m'),'err',err.message)}};
-$('fs-clr').onclick=async e=>{e.preventDefault();if(!confirm('Удалить сохранённую сессию VK с роутера?'))return;try{const j=await api('/api/freeturn-run',{action:'save',clearCookies:true});$('ft-dlg').close();msg($('ftm'),'ok',j.message);refresh()}catch(err){msg($('fs-m'),'err',err.message)}};
+$('fs-clr').onclick=async e=>{e.preventDefault();if(!await ask('Удалить сохранённую сессию VK с роутера?','Удалить',true))return;try{const j=await api('/api/freeturn-run',{action:'save',clearCookies:true});$('ft-dlg').close();msg($('ftm'),'ok',j.message);refresh()}catch(err){msg($('fs-m'),'err',err.message)}};
 $('ft-dlg').addEventListener('close',()=>{$('fs-cookies').value='';$('fs-links').value=''});
 $('b-qwtest').onclick=async()=>{
   const el=$('qw-tr');el.hidden=false;el.innerHTML=row('Тест','<span class="spin"></span>проверяю задержку, адрес выхода и скорость через '+esc(qwLast.iface||'WireGuard')+'… (до 40 с)');
@@ -1262,39 +1271,42 @@ $('qs-save').onclick=async e=>{e.preventDefault();
   try{const j=await api('/api/qwdtt-run',b);$('qs-pass').value='';$('qw-dlg').close();msg($('qwm'),'ok',j.message);refresh()}catch(err){msg($('qs-m'),'err',err.message)}};
 $('qw-dlg').addEventListener('close',()=>$('qs-pass').value='');
 $('b-qwstart').onclick=()=>act($('qwm'),()=>api('/api/qwdtt-run',{action:'start',node:$('qw-node').value}),'Запускаю qwdtt…');
-$('b-qwstop').onclick=()=>{if(confirm('Остановить qwdtt? Его WireGuard в Keenetic будет выключен, политика перейдёт на следующий канал.'))act($('qwm'),()=>api('/api/qwdtt-run',{action:'stop'}),'Останавливаю…')};
-$('b-qwdel').onclick=()=>{if(confirm('Остановить qwdtt и удалить его WireGuard-подключение из Keenetic? Из политик оно тоже уйдёт.'))act($('qwm'),()=>api('/api/qwdtt-run',{action:'remove'}),'Удаляю…')};
-$('b-ftr').onclick=()=>{if(confirm('Удалить клиент FreeTurn с роутера?'))install('freeturn-remove',$('ftm'))};
-$('b-qwr').onclick=()=>{if(confirm('Удалить клиент qwdtt с роутера?'))install('qwdtt-remove',$('qwm'))};
+$('b-qwstop').onclick=()=>askThen('Остановить qwdtt? Его WireGuard в Keenetic будет выключен, политика перейдёт на следующий канал.',()=>act($('qwm'),()=>api('/api/qwdtt-run',{action:'stop'}),'Останавливаю…'),'Остановить');
+$('b-qwdel').onclick=()=>askThen('Остановить qwdtt и удалить его WireGuard-подключение из Keenetic? Из политик оно тоже уйдёт.',()=>act($('qwm'),()=>api('/api/qwdtt-run',{action:'remove'}),'Удаляю…'),'Удалить',true);
+$('b-ftr').onclick=()=>askThen('Удалить клиент FreeTurn с роутера?',()=>install('freeturn-remove',$('ftm')),'Удалить',true);
+$('b-qwr').onclick=()=>askThen('Удалить клиент qwdtt с роутера?',()=>install('qwdtt-remove',$('qwm')),'Удалить',true);
 $('b-chk').onclick=()=>act($('um'),async()=>{const u=await api('/api/updates',{force:true});const s=await api('/api/status'),c=s.clients||{};return{ok:!u.error,message:u.error||'Проверено: MasterDNS '+(u.masterdns||'?')+(u.panel?', панель '+u.panel:'')+', FreeTurn '+((c.freeturn||{}).latest||'?')+', qwdtt '+((c.qwdtt||{}).latest||'нет сборки')}},'Проверяю обновления…');
-$('b-pair').onclick=()=>{const c=$('pcode').value.trim();
+$('b-pair').onclick=async()=>{const c=$('pcode').value.trim();
   if(!c){msg($('dm'),'err','Вставьте ссылку подписки или код привязки');return}
-  if(last.device&&last.device.paired&&!confirm('Роутер уже привязан к подписке. Подключить другую? Настройки каналов будут взяты с новой подписки.'))return;
+  if(last.device&&last.device.paired&&!await ask('Роутер уже привязан к подписке. Подключить другую? Настройки каналов будут взяты с новой подписки.','Подключить'))return;
   const isCode=/^[A-Za-z0-9]{4}[-\s]?[A-Za-z0-9]{4}$/.test(c);
   act($('dm'),async()=>{const j=await api('/api/device',isCode?{action:'pair',code:c}:{action:'pairkey',key:c});$('pcode').value='';return j},'Подключаю подписку и получаю настройки… (до минуты)')};
 $('b-dref').onclick=()=>act($('dm'),()=>api('/api/device',{action:'refresh'}),'Запрашиваю сайт…');
-$('b-dsite').onclick=()=>{if(confirm('Заменить ручные настройки MasterDNS настройками с сайта?'))act($('dm'),()=>api('/api/device',{action:'usesite'}),'Получаю настройки с сайта…')};
-$('b-dun').onclick=()=>{if(confirm('Отвязать роутер от подписки? Текущие настройки останутся, но перестанут обновляться с сайта.'))act($('dm'),()=>api('/api/device',{action:'unpair'}),'Отвязываю…')};
+$('b-dsite').onclick=()=>askThen('Заменить ручные настройки MasterDNS настройками с сайта?',()=>act($('dm'),()=>api('/api/device',{action:'usesite'}),'Получаю настройки с сайта…'),'Заменить');
+$('b-dun').onclick=()=>askThen('Отвязать роутер от подписки? Текущие настройки останутся, но перестанут обновляться с сайта.',()=>act($('dm'),()=>api('/api/device',{action:'unpair'}),'Отвязываю…'),'Отвязать',true);
 $('b-ftman').onclick=()=>act($('ftmm'),async()=>{const j=await api('/api/manual',{service:'freeturn',links:$('ft-links').value});$('ft-links').value='';return j},'Проверяю ссылки…');
 $('b-qwman').onclick=()=>act($('qwmm'),async()=>{const j=await api('/api/manual',{service:'qwdtt',links:$('qw-link').value});$('qw-link').value='';return j},'Проверяю ссылку…');
-$('b-ftsite').onclick=()=>{if(confirm('Удалить ручные ссылки FreeTurn и брать их с сайта?'))act($('ftmm'),()=>api('/api/manual',{service:'freeturn',clear:true}))};
-$('b-qwsite').onclick=()=>{if(confirm('Удалить ручную ссылку qwdtt и брать её с сайта?'))act($('qwmm'),()=>api('/api/manual',{service:'qwdtt',clear:true}))};
+$('b-ftsite').onclick=()=>askThen('Удалить ручные ссылки FreeTurn и брать их с сайта?',()=>act($('ftmm'),()=>api('/api/manual',{service:'freeturn',clear:true})),'Удалить',true);
+$('b-qwsite').onclick=()=>askThen('Удалить ручную ссылку qwdtt и брать её с сайта?',()=>act($('qwmm'),()=>api('/api/manual',{service:'qwdtt',clear:true})),'Удалить',true);
 $('b-link').onclick=()=>act($('lkm'),async()=>{const v=$('link').value.trim();if(!v)throw new Error('вставьте ссылку');const j=await api('/api/link',{link:v});$('link').value='';return j});
 $('b-key').onclick=()=>act($('km'),async()=>{const v=$('key').value.trim();if(!v)throw new Error('вставьте ключ');const j=await api('/api/key',{key:v});$('key').value='';return j});
 $('b-res').onclick=()=>act($('rm'),()=>api('/api/resolvers',{list:$('res').value}));
 $('b-yandex').onclick=()=>{$('res').value='77.88.8.8\n77.88.8.1'};
 $('b-pxc').onclick=()=>act($('pm'),()=>api('/api/proxy',{action:'create'}),'Создаю соединение в Keenetic…');
-$('b-pxd').onclick=()=>{if(confirm('Удалить Proxy-соединение MasterDNS? Оно будет убрано и из политик.'))act($('pm'),()=>api('/api/proxy',{action:'delete'}),'Удаляю…')};
+$('b-pxd').onclick=()=>askThen('Удалить Proxy-соединение MasterDNS? Оно будет убрано и из политик.',()=>act($('pm'),()=>api('/api/proxy',{action:'delete'}),'Удаляю…'),'Удалить',true);
 $('b-wdi').onclick=()=>{const n=parseInt($('wdi').value,10);if(!(n>=15&&n<=3600)){msg($('pm'),'err','Интервал — от 15 до 3600 секунд');return}setOpt($('pm'),{watchInterval:n})};
 $('wd').onchange=e=>setOpt($('pm'),{watchdog:e.target.checked});
 $('burst').onchange=e=>act($('rm'),()=>api('/api/action',{action:e.target.checked?'burst-on':'burst-off'}));
 $('autoupd').onchange=e=>setOpt($('um'),{autoUpdate:e.target.checked});
 $('atg-notify').onchange=e=>setOpt($('atg-m'),{asicNotify:e.target.checked});
-$('atg-share').onchange=e=>{if(e.target.checked&&!confirm('Показывать ASIC этого роутера в подписке RedNetLine (личный кабинет и Telegram-бот)? Только просмотр, без паролей и воркеров.')){e.target.checked=false;return}setOpt($('atg-m'),{asicShare:e.target.checked})};
-$('atg-ctl').onchange=e=>{if(e.target.checked&&!confirm('Разрешить управлять ASIC этого роутера из Telegram-бота RedNetLine (перезагрузка, запуск / остановка, порог)? Команды принимаются только от Telegram, привязанного к подписке. Отображение устройств в подписке тоже включится.')){e.target.checked=false;return}setOpt($('atg-m'),{asicTgControl:e.target.checked})};
+// включать без модуля нечего; выключить оставшееся с прошлого раза можно
+const atgNoMod=e=>{const a=((last.clients||{}).asic)||{};if(!e.target.checked||a.installed)return false;
+  e.target.checked=false;msg($('atg-m'),'err','Сначала установите модуль ASIC (вкладка «ASIC»).');return true};
+$('atg-share').onchange=async e=>{if(atgNoMod(e))return;const on=e.target.checked;if(on&&!await ask('Показывать ASIC этого роутера в подписке RedNetLine (личный кабинет и Telegram-бот)? Только просмотр, без паролей и воркеров.','Показывать')){e.target.checked=false;return}setOpt($('atg-m'),{asicShare:on})};
+$('atg-ctl').onchange=async e=>{if(atgNoMod(e))return;const on=e.target.checked;if(on&&!await ask('Разрешить управлять ASIC этого роутера из Telegram-бота RedNetLine (перезагрузка, запуск / остановка, порог)? Команды принимаются только от Telegram, привязанного к подписке. Отображение устройств в подписке тоже включится.','Разрешить')){e.target.checked=false;return}setOpt($('atg-m'),{asicTgControl:on})};
 $('b-atg-spam').onclick=()=>{const n=parseInt($('atg-spam').value,10);if(!(n>=1&&n<=1440)){msg($('atg-m'),'err','От 1 до 1440 минут');return}setOpt($('atg-m'),{asicSpamMin:n})};
-$('reqlogin').onchange=e=>{const on=e.target.checked;
-  if(!on&&!confirm('Открывать панель без пароля для всех устройств домашней сети?')){e.target.checked=true;return}
+$('reqlogin').onchange=async e=>{const on=e.target.checked;
+  if(!on&&!await ask('Открывать панель без пароля для всех устройств домашней сети?','Открывать')){e.target.checked=true;return}
   setOpt($('sm'),{requireLogin:on})};
 document.querySelectorAll('.sw input').forEach(i=>i.setAttribute('role','switch'));
 setView(view); setCh(ch);
@@ -1308,7 +1320,7 @@ function polRender(){
   const ps=pol.policies||[];ps.forEach(p=>{p.permits=p.permits||[];p.all=p.all||[]}); // старые панели присылали null
   if(!ps.find(p=>p.name===polSel))polSel=(ps.find(p=>!p.protected)||ps[0]||{}).name||'';
   $('poll').innerHTML=ps.map(p=>'<div class="item'+(p.name===polSel?' on':'')+'" data-k="'+esc(p.name)+'"><div class="t">'+dot(p.permits.length?'g':'')+esc(p.desc||p.name)+'<span class="tag n">'+esc(p.name)+'</span></div><div class="s">'+(p.protected?'XKeen · только просмотр · ':'')+'каналов '+p.permits.length+' · устройств '+p.hosts+(pol.autoPolicy===p.name?' · авто':'')+'</div></div>').join('')||'<div class="empty">Политик нет</div>';
-  document.querySelectorAll('#poll .item').forEach(e=>e.onclick=()=>{if(polDirty&&!confirm('Порядок каналов не сохранён. Перейти без сохранения?'))return;polSel=e.dataset.k;localStorage.setItem('rn-pol',polSel);polDraft=null;polDirty=false;polRender()});
+  document.querySelectorAll('#poll .item').forEach(e=>e.onclick=async()=>{if(polDirty&&!await ask('Порядок каналов не сохранён. Перейти без сохранения?','Перейти'))return;polSel=e.dataset.k;localStorage.setItem('rn-pol',polSel);polDraft=null;polDirty=false;polRender()});
   const p=ps.find(x=>x.name===polSel);if(!p){$('polc').innerHTML='<div class="empty">Создайте политику</div>';return}
   if(!polDraft)polDraft=p.permits.slice();
   const ro=p.protected,hosts=(pol.hosts||[]);
@@ -1342,15 +1354,15 @@ function polRender(){
   $('pol-add').onchange=e=>{if(e.target.value){polDraft.push(e.target.value);polDirty=true;polRender()}};
   if($('b-polundo'))$('b-polundo').onclick=()=>{polDraft=null;polDirty=false;polRender()};
   const pact=(body,wait)=>act($('polm'),async()=>{const j=await api('/api/policies',body);return j},wait).then(()=>polLoad());
-  $('b-polsave').onclick=()=>{if(!polDraft.length&&!confirm('Без каналов у устройств этой политики не будет выхода в интернет. Сохранить?'))return;pact({action:'set',name:p.name,permits:polDraft},'Сохраняю порядок…')};
+  $('b-polsave').onclick=async()=>{const permits=polDraft;if(!permits.length&&!await ask('Без каналов у устройств этой политики не будет выхода в интернет. Сохранить?','Сохранить',true))return;pact({action:'set',name:p.name,permits},'Сохраняю порядок…')};
   $('b-polren').onclick=()=>pact({action:'rename',name:p.name,desc:$('pol-desc').value},'Сохраняю…');
-  $('b-poldel').onclick=()=>{if(confirm('Удалить политику «'+(p.desc||p.name)+'»? Её устройства ('+inP.length+') перейдут в политику по умолчанию.'))pact({action:'delete',name:p.name},'Удаляю…')};
+  $('b-poldel').onclick=()=>askThen('Удалить политику «'+(p.desc||p.name)+'»? Её устройства ('+inP.length+') перейдут в политику по умолчанию.',()=>pact({action:'delete',name:p.name},'Удаляю…'),'Удалить',true);
   $('pol-auto').onchange=e=>pact({action:'auto',policy:e.target.checked?p.name:''},'Сохраняю…');
-  $('pol-host').onchange=e=>{const mac=e.target.value;if(!mac)return;const x=hosts.find(y=>y.mac===mac)||{};if(confirm('Перевести «'+(x.name||x.hostname||x.ip||mac)+'» в политику «'+(p.desc||p.name)+'»?'))pact({action:'host',mac,policy:p.name},'Перевожу устройство…');else e.target.value=''};
-  c.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{if(confirm('Убрать устройство из политики? Оно перейдёт в политику по умолчанию.'))pact({action:'host',mac:b.dataset.h,policy:''},'Перевожу…')});
+  $('pol-host').onchange=async e=>{const sel=e.target,mac=sel.value;if(!mac)return;const x=hosts.find(y=>y.mac===mac)||{};if(await ask('Перевести «'+(x.name||x.hostname||x.ip||mac)+'» в политику «'+(p.desc||p.name)+'»?','Перевести'))pact({action:'host',mac,policy:p.name},'Перевожу устройство…');else sel.value=''};
+  c.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>askThen('Убрать устройство из политики? Оно перейдёт в политику по умолчанию.',()=>pact({action:'host',mac:b.dataset.h,policy:''},'Перевожу…'),'Убрать'));
 }
-$('b-polnew').onclick=async()=>{const d=prompt('Название новой политики (например, «Резерв» или «Телевизоры»):');if(!d)return;
-  try{const j=await api('/api/policies',{action:'create',desc:d});const m=(j.message||'').match(/\((Policy\d+)\)/);if(m){polSel=m[1];localStorage.setItem('rn-pol',polSel)}await polLoad();const pm=$('polm');if(pm)msg(pm,'ok',j.message)}catch(e){alert(e.message)}};
+$('b-polnew').onclick=async()=>{const d=await askText('Название новой политики (например, «Резерв» или «Телевизоры»):','Создать');if(!d)return;
+  try{const j=await api('/api/policies',{action:'create',desc:d});const m=(j.message||'').match(/\((Policy\d+)\)/);if(m){polSel=m[1];localStorage.setItem('rn-pol',polSel)}await polLoad();const pm=$('polm');if(pm)msg(pm,'ok',j.message)}catch(e){toast('err',e.message)}};
 
 /* ---------- ресурсы ---------- */
 const dur=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+' дн '+h+' ч':h?h+' ч '+m+' мин':m?m+' мин':s+' с'};
@@ -1531,8 +1543,8 @@ function asBind(){const box=$('as-acts');if(!box)return;const ip=box.dataset.ip,
 $('as-cgo').onclick=async e=>{e.preventDefault();const ip=$('as-cdlg').dataset.ip;msg($('as-cm'),'wait','Проверяю вход…');
   try{const j=await api('/api/asic/creds',{ip,user:$('as-cu').value,pass:$('as-cp').value});$('as-cp').value='';$('as-cdlg').close();msg($('as-m'),'ok',j.message);delete asPresets[ip];asLoad()}catch(err){msg($('as-cm'),'err',err.message)}};
 $('as-inst').onclick=()=>install('asic',$('as-im'));
-$('as-del').onclick=()=>{if(!confirm('Удалить модуль ASIC? График перестанет работать. Пароли ASIC и график останутся на роутере (пригодятся при повторной установке).'))return;
-  const purge=confirm('Удалить заодно сохранённые пароли ASIC и график?\n\nОК — удалить всё, Отмена — оставить.');install(purge?'asic-purge':'asic-remove',$('as-dm'))};
+$('as-del').onclick=async()=>{if(!await ask('Удалить модуль ASIC? График перестанет работать. Пароли ASIC и график можно оставить на роутере — об этом спрошу дальше.','Удалить',true))return;
+  const purge=await ask('Удалить заодно сохранённые пароли ASIC и график? Если оставить, они пригодятся при повторной установке.','Удалить всё',true,{no:'Оставить'});install(purge?'asic-purge':'asic-remove',$('as-dm'))};
 // «Запустить / остановить все» — модуль делает это в фоне (минуты), здесь ждём итог
 async function asAll(act){const j=await api('/api/asic/apply-all',{action:act});msg($('as-m'),'',j.message||'Выполняется…');
   for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,6000));const s=await api('/api/asic/apply-all').catch(()=>null);if(!s||s.running)continue;
@@ -1586,7 +1598,7 @@ $('as-t').addEventListener('click',e=>{const sw=e.target.closest('[data-talg]');
   document.addEventListener('click',e=>{const d=e.target;if(d.tagName==='DIALOG'&&d.open&&downOut&&out(d,e)){d.close('');}downOut=false},true)}
 $('as-t').addEventListener('keydown',e=>{const t=e.target.closest('.entile');if(t&&e.target===t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();if(t.dataset.met==='hash'){const h=t.querySelector('[data-alg]');enAlg=h?h.dataset.alg:'sha256'}enOpen(t.dataset.met)}});
 $('as-scan').onclick=()=>aact($('as-m'),async()=>{const j=await api('/api/asic/scan',{});setTimeout(asLoad,8000);setTimeout(asLoad,20000);return j},'Запускаю поиск…');
-$('as-addb').onclick=()=>{const ip=prompt('IP-адрес ASIC в домашней сети (например 192.168.1.50):');if(ip)aact($('as-m'),()=>api('/api/asic/add',{ip:ip.trim()}),'Проверяю '+ip+'…')};
+$('as-addb').onclick=async()=>{const ip=await askText('IP-адрес ASIC в домашней сети (например 192.168.1.50):','Добавить');if(ip)aact($('as-m'),()=>api('/api/asic/add',{ip}),'Проверяю '+ip+'…')};
 function asRuleKind(r){const m=(asS.miners||[]).find(x=>(r.ips||[]).includes(x.ip));return r._kind||(m?asKind(m):(['low','normal','high'].includes(r.action)?'whatsminer':r.action==='on'||r.action==='off'?'stock':'vnish'))}
 const asCol=['#0096e1','#8b5cf6','#16a34a','#d97706','#db2777','#0d9488','#64748b','#dc2626'];
 const asColOf=i=>asCol[i%asCol.length];
@@ -1738,10 +1750,10 @@ $('wz-go').onclick=e=>{e.preventDefault();if(!wz.ips.length){msg($('wz-m'),'err'
 $('as-radd').onclick=()=>{if(!asRules)asRules=[];const v=(asS.miners||[]).filter(asCtl);const k=v.some(m=>asKind(m)==='vnish')?'vnish':v.length?asKind(v[0]):'vnish';
   asRules.push({days:[1,2,3,4,5],at:'18:00',ips:[],action:k==='vnish'?'th:200':'on',_kind:k});asMark();asRulesRender();
   const els=document.querySelectorAll('#as-rules .rc');if(els.length)els[els.length-1].scrollIntoView({behavior:'smooth',block:'center'})};
-$('as-rsave').onclick=()=>{const nowT=asNowMin(),sw=[];
+$('as-rsave').onclick=async()=>{const nowT=asNowMin(),sw=[];
   for(const m of (asS.miners||[]).filter(asCtl)){const c=asAt(m.ip,nowT);if(!c)continue;const r=asRules[c.i];
     if(r.action==='on'&&(m.modeId==='1'||m.modeId==='off'||m.state==='stopped')||r.action==='off'&&!(m.modeId==='1'||m.modeId==='off'||m.state==='stopped')||(r.action&&!['on','off'].includes(r.action)&&r.action!==m.modeId&&!r.action.startsWith('th:')))sw.push(m.ip+' → '+asActText(r))}
-  if(sw.length&&!confirm('По графику сейчас должны переключиться:\n'+sw.join('\n')+'\n\nСохранить и переключить?'))return;
+  if(sw.length&&!await ask('По графику сейчас должны переключиться:\n'+sw.join('\n')+'\n\nСохранить и переключить?','Сохранить'))return;
   asSaveRules()};
 $('as-rcancel').onclick=()=>{asDirty=false;asRules=JSON.parse(JSON.stringify(asS.rules||[]));asRulesRender();toast('ok','Изменения графика отменены')};
 addEventListener('beforeunload',e=>{if(asDirty||(typeof polDirty!=='undefined'&&polDirty)){e.preventDefault();e.returnValue=''}});
@@ -1861,7 +1873,7 @@ function mhClick(e){
     case 'spone':mact(()=>api('/api/mihomo/speed',{id,name:b.dataset.n,size:mhSize}),'Проверяю скорость через '+b.dataset.n+'…');break;
     case 'spstop':mact(()=>api('/api/mihomo/speed',{id,action:'stop'}),'Останавливаю…');break;
     case 'edit':mhOpenDlg(it.kind,it);break;
-    case 'del':if(confirm('Удалить «'+it.label+'»?'+(it.proxy?' Его Proxy-соединение '+it.proxy+' тоже будет удалено из Keenetic.':'')))mact(()=>api('/api/mihomo/delete',{id}),'Удаляю…');
+    case 'del':askThen('Удалить «'+it.label+'»?'+(it.proxy?' Его Proxy-соединение '+it.proxy+' тоже будет удалено из Keenetic.':''),()=>mact(()=>api('/api/mihomo/delete',{id}),'Удаляю…'),'Удалить',true);
   }
 }
 ['mh-list','mh-agg'].forEach(x=>{$(x).onclick=mhClick;$(x).onchange=e=>{if(e.target.dataset.a==='spsize'){mhSize=+e.target.value;localStorage.setItem('rn-mhsize',mhSize)}};$(x).addEventListener('toggle',e=>{const c=e.target.closest&&e.target.closest('.mc');if(c&&e.target.tagName==='DETAILS'){e.target.open?mhOpen.add(c.dataset.id):mhOpen.delete(c.dataset.id)}},true)});
@@ -1926,7 +1938,7 @@ $('mh-urlcopy').onclick=async()=>{
     else{mhUrlShown=true;$('mh-url').classList.remove('pw');$('mh-urlshow').textContent='Скрыть адрес';$('mh-url').focus();$('mh-url').select();msg($('mh-dm'),'err','Браузер не дал скопировать — адрес выделен в поле, нажмите Ctrl+C.')}}
   catch(err){msg($('mh-dm'),'err',err.message)}};
 $('mh-dlg').addEventListener('close',()=>{$('mh-links').value='';$('mh-url').value='';$('mh-hdr').value=''}); // ссылки — секреты, не держим в форме
-const mhAct=(a,q,w,extra)=>{if(q&&!confirm(q))return;mact(()=>api('/api/mihomo',Object.assign({action:a},extra||{})),w)};
+const mhAct=async(a,q,w,extra)=>{if(q&&!await ask(q))return;mact(()=>api('/api/mihomo',Object.assign({action:a},extra||{})),w)};
 const coreSize={mihomo:'~60 МБ',singbox:'~60 МБ'},coreName={mihomo:'Mihomo',singbox:'SingBox (awgm-box)'},CORE_NEED=70;
 $('b-mhi').onclick=()=>{const c=mh.core||'mihomo';mhAct('install','Установить '+coreName[c]+' ('+coreSize[c]+')? Ядро скачается с зеркала подписки или с GitHub с проверкой контрольной суммы.','Скачиваю и устанавливаю '+coreName[c]+'… (до пары минут)',{core:c})};
 document.querySelectorAll('#mh-core a').forEach(a=>a.onclick=async()=>{
@@ -1934,12 +1946,12 @@ document.querySelectorAll('#mh-core a').forEach(a=>a.onclick=async()=>{
   if(!info.installed){
     const free=mh.optFreeMB||0,oi=(mh.cores||{})[cur]||{};
     if(free&&free<CORE_NEED){
-      if(!oi.installed){alert('На /opt свободно '+free+' МБ, а для '+coreName[c]+' нужно ~'+CORE_NEED+' МБ. Освободите место или перенесите Entware на USB-накопитель.');return;}
-      if(!confirm('На /opt свободно '+free+' МБ — двум ядрам места не хватит (каждое ~60 МБ; так бывает, когда Entware во встроенной памяти роутера).\n\nЗаменить '+coreName[cur]+' на '+coreName[c]+'? '+coreName[cur]+' будет удалён, затем скачается '+coreName[c]+' и туннели переключатся на него. На время установки (1–2 минуты) туннели не работают. Если установка не удастся — '+coreName[cur]+' поставится обратно.'))return;
+      if(!oi.installed){tell('На /opt свободно '+free+' МБ, а для '+coreName[c]+' нужно ~'+CORE_NEED+' МБ. Освободите место или перенесите Entware на USB-накопитель.');return;}
+      if(!await ask('На /opt свободно '+free+' МБ — двум ядрам места не хватит (каждое ~60 МБ; так бывает, когда Entware во встроенной памяти роутера).\n\nЗаменить '+coreName[cur]+' на '+coreName[c]+'? '+coreName[cur]+' будет удалён, затем скачается '+coreName[c]+' и туннели переключатся на него. На время установки (1–2 минуты) туннели не работают. Если установка не удастся — '+coreName[cur]+' поставится обратно.'))return;
       mact(()=>api('/api/mihomo',{action:'replace',core:c}),'Заменяю '+coreName[cur]+' на '+coreName[c]+'… (1–2 минуты)');return;}
-    if(!confirm(coreName[c]+' не установлен. Установить ('+coreSize[c]+', свободно '+(free||'?')+' МБ) и переключить туннели на него?'))return;
+    if(!await ask(coreName[c]+' не установлен. Установить ('+coreSize[c]+', свободно '+(free||'?')+' МБ) и переключить туннели на него?'))return;
     await act($('mhm'),()=>api('/api/mihomo',{action:'install',core:c}),'Скачиваю и устанавливаю '+coreName[c]+'… (до пары минут)');}
-  else if(!confirm('Переключить туннели и подписки на '+coreName[c]+'? Порты и Proxy-соединения Keenetic останутся прежними, политики не меняются. Туннели прервутся на несколько секунд.'))return;
+  else if(!await ask('Переключить туннели и подписки на '+coreName[c]+'? Порты и Proxy-соединения Keenetic останутся прежними, политики не меняются. Туннели прервутся на несколько секунд.'))return;
   mact(()=>api('/api/mihomo',{action:'core',core:c}),'Переключаю ядро на '+coreName[c]+'…')});
 const mhPick=()=>openVer({title:'Обновления '+(mh.coreTitle||'Mihomo'),versions:mh.versions,cur:mh.version,
   warn:'Перед заменой новая версия проверит ваш конфиг; если не примет — останется текущая. Туннели на несколько секунд прервутся.',
