@@ -188,25 +188,36 @@ func splitHostPortLoose(s string) (string, string, error) {
 const qwSvcScript = `#!/bin/sh
 # qwdtt для RedNetLine Panel: клиент в режиме vpn, WireGuard в Keenetic создаёт панель. Цикл с перезапуском.
 BIN=/opt/sbin/rn-qwdtt; DIR=/opt/etc/rnkeenpanel/qwdtt; LOG=/opt/var/log/rn-qwdtt.log; PIDF=/var/run/rn-qwdtt-loop.pid
+# Падает сразу после запуска — пауза растёт: 10 с, 20, 40 … до 10 мин (47.1: падение каждые 10 с без конца
+# перезапускало WireGuard, ndm съедал процессор, роутер переставал отвечать). Проработал минуту — счёт сначала.
 loop() {
+  F=0
   while :; do
     . $DIR/run.env
     mkdir -p $DIR/run; cd $DIR/run
+    T0=$(date +%s)
+    ( sleep 60; rm -f $DIR/run/crashloop ) &
     PW="$PASS"; [ -n "$PWENV" ] && { export QWDTT_PASSWORD="$PASS"; PW=; }
     if [ -n "$VK" ]; then
       $BIN -peer "$PEER" ${PW:+-password "$PW"} -n "$N" -vk-auth "$AUTH" -vk "$VK" -listen "$LISTEN" -device-id "$DEVID" -captcha-mode "$CAP" -obfs "$OBFS" -go-dns "$GODNS" ${TT:+-turn-transport "$TT"} 2>&1 | sed '/╔/,/╚/d' >>$LOG
     else
       $BIN -peer "$PEER" ${PW:+-password "$PW"} -n "$N" -vk-auth "$AUTH" -teams-cache $DIR/teams.json -listen "$LISTEN" -device-id "$DEVID" -captcha-mode "$CAP" -obfs "$OBFS" -go-dns "$GODNS" ${TT:+-turn-transport "$TT"} 2>&1 | sed '/╔/,/╚/d' >>$LOG
     fi
-    logger -t rn-qwdtt "exited, restart in 10 s"
-    sleep 10
+    T=$(( $(date +%s) - T0 ))
+    if [ $T -lt 60 ]; then F=$((F+1)); else F=0; fi
+    D=10; i=1
+    while [ $i -lt $F ] && [ $D -lt 600 ]; do D=$((D*2)); i=$((i+1)); done
+    [ $D -gt 600 ] && D=600
+    if [ $F -ge 3 ]; then echo "$F $D $(date +%s)" > $DIR/run/crashloop; else rm -f $DIR/run/crashloop; fi
+    logger -t rn-qwdtt "exited after $T s, restart in $D s"
+    sleep $D
   done
 }
 case "$1" in
   start)   [ -f $PIDF ] && kill -0 $(cat $PIDF) 2>/dev/null && exit 0
            [ -x $BIN ] && [ -f $DIR/run.env ] && [ -f $DIR/enabled ] || { echo "not configured"; exit 0; }
            ( loop ) </dev/null >/dev/null 2>&1 & echo $! > $PIDF ;;
-  stop)    [ -f $PIDF ] && kill $(cat $PIDF) 2>/dev/null; rm -f $PIDF; killall rn-qwdtt 2>/dev/null ;;
+  stop)    [ -f $PIDF ] && kill $(cat $PIDF) 2>/dev/null; rm -f $PIDF $DIR/run/crashloop; killall rn-qwdtt 2>/dev/null ;;
   restart) $0 stop; sleep 2; $0 start ;;
   status)  pidof rn-qwdtt >/dev/null && echo alive || echo dead ;;
 esac
@@ -262,6 +273,20 @@ func qwStart(node string, workers int) (string, error) {
 		msg += " WireGuard в Keenetic создастся, когда сервер выдаст настройки (обычно 5–20 с)."
 	}
 	return msg, nil
+}
+
+// qwCrashLoop — «клиент падает сразу после запуска», если так (файл пишет цикл init-скрипта).
+func qwCrashLoop() string {
+	b, err := os.ReadFile(qwDir() + "/run/crashloop")
+	if err != nil {
+		return ""
+	}
+	var n, d int
+	var at int64
+	if k, _ := fmt.Sscan(string(b), &n, &d, &at); k < 2 || n < 1 {
+		return ""
+	}
+	return fmt.Sprintf("клиент падает сразу после запуска (%d раз подряд) — следующая попытка через %s. Подробности — в журнале qwdtt и системном журнале роутера; если не проходит, перезагрузите роутер.", n, (time.Duration(d) * time.Second).String())
 }
 
 func qwStop() (string, error) {
@@ -402,6 +427,9 @@ func qwAutoRestart() {
 	if !s.Enabled || !s.AutoRestart || time.Since(s.restarted) < 5*time.Minute || time.Since(s.started) < 2*time.Minute {
 		return
 	}
+	if qwCrashLoop() != "" { // клиент падает сразу — перезапуск ничего не даст, а паузу цикла сбросит
+		return
+	}
 	why := ""
 	switch {
 	case s.RestartH > 0 && time.Since(s.started) > time.Duration(s.RestartH)*time.Hour:
@@ -516,7 +544,7 @@ func qwRunStatus() resp {
 	qwLoad()
 	s := qw
 	qwMu.Unlock()
-	r := resp{"enabled": s.Enabled, "running": pidOf("rn-qwdtt") != "", "node": s.Node, "name": s.Name, "peer": s.Peer,
+	r := resp{"enabled": s.Enabled, "running": pidOf("rn-qwdtt") != "", "crash": map[bool]string{true: qwCrashLoop()}[s.Enabled], "node": s.Node, "name": s.Name, "peer": s.Peer,
 		"workers": s.Workers, "iface": s.Iface, "err": s.Err, "port": qwPort, "deviceId": firstNonEmpty(s.DeviceOver, qwDeviceID()),
 		"settings": resp{"peer": s.PeerOver, "passSet": s.PassOver != "", "captcha": firstNonEmpty(s.Captcha, "auto"),
 			"autoRestart": s.AutoRestart, "restartH": s.RestartH, "obfs": firstNonEmpty(s.Obfs, "audio"), "deviceId": s.DeviceOver,
@@ -633,10 +661,15 @@ func qwSaveSettings(in qwInput) (string, error) {
 	}
 	qwMu.Lock()
 	n.started, n.restarted = qw.started, qw.restarted
+	same := qw
+	same.AutoRestart, same.RestartH = n.AutoRestart, n.RestartH // их читает панель, клиенту перезапуск не нужен
 	qw = n
 	qwSave()
-	en := qw.Enabled
+	en := qw.Enabled && same != n
 	qwMu.Unlock()
+	if !en && n.Enabled {
+		return "Сохранено.", nil
+	}
 	if en {
 		msg, err := qwStart(n.Node, -1)
 		if err != nil {

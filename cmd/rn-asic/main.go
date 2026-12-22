@@ -455,33 +455,51 @@ func doScan() int {
 	return len(found)
 }
 
-// reidentify — ASIC, опознанные раньше как «Другая» без производителя (старая версия модуля не знала
-// их прошивку, например iPollo), опознать заново: новая версия может узнать больше.
+// reidentify — опознать заново:
+//   - «Другая» без производителя (старая версия модуля не знала их прошивку, например iPollo) — раз в 6 ч;
+//   - не отвечающие своим способом, но живые по HTTP (ASIC перепрошили: сток → Vnish и т.п.;
+//     96.92: опрашивался как сток, а отвечал страницей Vnish) — раз в 30 мин.
 var reidentAt = map[string]time.Time{}
+
+var reidPortOpen = portOpen // var — для тестов
 
 func reidentify() {
 	mu.Lock()
 	var ips []string
+	var dead []string
 	for ip, m := range st.Miners {
-		if m.FW == "other" && m.Maker == "" && m.Online && time.Since(reidentAt[ip]) > 6*time.Hour {
+		switch {
+		case m.FW == "other" && m.Maker == "" && m.Online && time.Since(reidentAt[ip]) > 6*time.Hour:
 			reidentAt[ip] = time.Now()
 			ips = append(ips, ip)
+		case !m.Online && m.Err != "" && !m.Moved && time.Since(reidentAt[ip]) > 30*time.Minute:
+			reidentAt[ip] = time.Now()
+			dead = append(dead, ip)
 		}
 	}
 	mu.Unlock()
+	for _, ip := range dead { // выключенные не опознаём: identify на мёртвый адрес — несколько таймаутов
+		if reidPortOpen(ip, "80", 2*time.Second) {
+			ips = append(ips, ip)
+		}
+	}
 	for _, ip := range ips {
 		n := identify(ip)
 		if n.FW == "" || (n.FW == "other" && n.Maker == "") {
 			continue
 		}
 		mu.Lock()
-		if m := st.Miners[ip]; m != nil {
+		changed := false
+		if m := st.Miners[ip]; m != nil && (m.FW != n.FW || m.Maker != n.Maker || m.Model != n.Model) {
 			m.Model, m.Maker, m.FW, m.FWVer = n.Model, n.Maker, n.FW, n.FWVer
 			m.Kind, m.Algo = kindOf(*m), algoOf(m.Model)
 			saveLocked()
+			changed = true
 		}
 		mu.Unlock()
-		event("%s опознан заново: %s %s (%s)", ip, n.Maker, n.Model, fwTitle(n.FW))
+		if changed {
+			event("%s опознан заново: %s %s (%s)", ip, n.Maker, n.Model, fwTitle(n.FW))
+		}
 	}
 }
 

@@ -42,7 +42,26 @@ var (
 	ndmFails    int
 	ndmBackTill time.Time
 	errNdmBusy  = errors.New("Keenetic перегружен — панель повторит позже")
+
+	// show running-config просят многие (политики, прокси, WireGuard, XKeen, ASIC) почти одновременно:
+	// одно чтение на 3 с; любая команда-изменение сбрасывает запомненное.
+	ndmRCMu  sync.Mutex
+	ndmRC    string
+	ndmRCAt  time.Time
+	ndmRCTTL = 3 * time.Second
 )
+
+func ndmRCGet() (string, bool) {
+	ndmRCMu.Lock()
+	defer ndmRCMu.Unlock()
+	return ndmRC, ndmRC != "" && time.Since(ndmRCAt) < ndmRCTTL
+}
+
+func ndmRCSet(s string) {
+	ndmRCMu.Lock()
+	ndmRC, ndmRCAt = s, time.Now()
+	ndmRCMu.Unlock()
+}
 
 func ndmBusy() bool {
 	ndmBackMu.Lock()
@@ -68,6 +87,11 @@ func ndmResult(stalled bool) {
 
 func ndmExec(cmd string) (string, error) {
 	show := strings.HasPrefix(cmd, "show ")
+	if cmd == "show running-config" {
+		if s, ok := ndmRCGet(); ok {
+			return s, nil
+		}
+	}
 	if show && ndmBusy() {
 		return "", errNdmBusy
 	}
@@ -77,12 +101,27 @@ func ndmExec(cmd string) (string, error) {
 		return "", errNdmBusy
 	}
 	defer func() { <-ndmSem }()
+	rc := cmd == "show running-config"
+	if rc {
+		if s, ok := ndmRCGet(); ok { // пока ждали очередь, его уже прочитали
+			return s, nil
+		}
+	}
+	if show && ndmBusy() { // пока ждали очередь, Keenetic перестал отвечать — не добавляем ему ещё
+		return "", errNdmBusy
+	}
+	if !show {
+		ndmRCSet("")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "ndmc", "-c", cmd).CombinedOutput()
 	var ee *exec.ExitError
 	ndmResult(ctx.Err() != nil || (err != nil && !errors.As(err, &ee))) // таймаут или ndmc не запустился
 	s := strings.ReplaceAll(string(out), "\x1b[K", "")
+	if rc && err == nil && s != "" {
+		ndmRCSet(s)
+	}
 	if err == nil && !strings.HasPrefix(cmd, "show ") && regexp.MustCompile(`(?i)\berror\b`).MatchString(s) {
 		err = errors.New(strings.TrimSpace(s))
 	}

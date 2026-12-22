@@ -959,7 +959,7 @@ async function refresh(){
   $('qw-t').innerHTML=clientTiles(cl.qwdtt,q);
   { const r=s.qwrun||{},wg=r.wg||{},inst=!!(cl.qwdtt||{}).installed;
     const hs=wg.handshake,hsOK=hs!=null&&hs>0&&hs<180;
-    $('qw-rt').innerHTML=tile(r.enabled?(r.running?'Работает':'Запускается'):'Выключен','Клиент',r.enabled?(r.running?'ok':'warn'):'')+
+    $('qw-rt').innerHTML=tile(r.enabled?(r.crash?'Падает':r.running?'Работает':'Запускается'):'Выключен','Клиент',r.enabled?(r.crash?'bad':r.running?'ok':'warn'):'')+
       tile(r.iface||'—','WireGuard',r.iface?(wg.connected?'ok':'warn'):'',r.iface?(wg.connected?'подключён':'ждёт рукопожатия'):(r.enabled?'создастся после настроек от сервера':''))+
       tile(hs!=null&&hs>0?(hs<60?hs+' с назад':Math.round(hs/60)+' мин назад'):'—','Рукопожатие',hs>0?(hsOK?'ok':'bad'):'')+
       tile(wg.rx!=null?fmtB(wg.rx):'—','Получено','',wg.tx!=null?'отправлено '+fmtB(wg.tx):'');
@@ -968,6 +968,7 @@ async function refresh(){
     g+=row('Потоков',(r.workers||r.linkWorkers||'—')+(r.workers?' (задано в настройках)':' (из ссылки)'));
     g+=row('ID устройства',esc(r.deviceId||''));
     if(r.err)g+=row('Ошибка','<span style="color:var(--bad)">'+esc(r.err)+'</span>');
+    if(r.crash)g+=row('Сбой','<span style="color:var(--bad)">'+esc(r.crash)+'</span>');
     if(r.sourceErr)g+=row('Ссылка','<span class="warn">'+esc(r.sourceErr)+'</span>');
     $('qw-rg').innerHTML=g;
     const sel=$('qw-node'),nodes=(q&&q.nodes)||[];
