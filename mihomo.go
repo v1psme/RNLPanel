@@ -148,7 +148,7 @@ func mhConfig(st mhState) ([]byte, error) {
 			p = map[string]any{"type": "http", "url": it.URL, "path": "./providers/" + it.ID + ".txt",
 				"interval": max(it.RefreshHours, 0) * 3600, "health-check": hc()}
 			h := map[string]any{}
-			for k, v := range it.Headers {
+			for k, v := range subHeaders(it.Headers) {
 				h[k] = []string{v}
 			}
 			if _, ok := it.Headers["User-Agent"]; !ok && it.UserAgent != "" {
@@ -317,18 +317,6 @@ func mhPublicURL(s string) error {
 		return errors.New("адрес подписки указывает на этот роутер")
 	}
 	return nil
-}
-
-// mhMaskURL — для показа: схема и хост, путь с токеном скрыт.
-func mhMaskURL(s string) string {
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" {
-		return "…"
-	}
-	if u.Path != "" && u.Path != "/" || u.RawQuery != "" {
-		return u.Scheme + "://" + u.Host + "/…"
-	}
-	return u.Scheme + "://" + u.Host
 }
 
 var mhModes = map[string]string{"select": "ручной выбор", "url-test": "автовыбор по пингу", "fallback": "резерв: первый рабочий"}
@@ -1353,7 +1341,7 @@ func mhStatus() resp {
 			"filter": it.Filter, "exclude": it.Exclude, "uses": it.Uses}
 		switch it.Kind {
 		case "url":
-			r["url"], r["refreshHours"], r["userAgent"] = mhMaskURL(it.URL), it.RefreshHours, it.UserAgent
+			r["url"], r["refreshHours"], r["userAgent"] = it.URL, it.RefreshHours, it.UserAgent
 		case "file":
 			r["path"], r["fetched"] = it.Path, it.Fetched
 		case "single", "inline":

@@ -43,7 +43,6 @@ import (
 
 const (
 	dir      = "/opt/etc/masterdns"
-	resPath  = dir + "/client_resolvers.txt"
 	svcPath  = "/opt/etc/init.d/S97masterdns"
 	logPath  = "/opt/var/log/masterdns.log"
 	binPath  = "/opt/sbin/masterdns-client"
@@ -59,6 +58,8 @@ var indexHTML []byte
 
 //go:embed favicon.svg
 var faviconSVG []byte // значок RedNetLine
+
+var resPath = dir + "/client_resolvers.txt" // var: тесты подменяют
 
 var (
 	authURL  string
@@ -86,6 +87,7 @@ type Settings struct {
 	ASICTgControl bool `json:"asicTgControl"` // управление ASIC через Telegram
 	ASICSpamMin   int  `json:"asicSpamMin"`
 	XKeenWatchOff bool `json:"xkeenWatchOff"` // встроенная проверка XKeen выключена
+	ResolversAuto bool `json:"resolversAuto"` // брать DNS-резолверы MasterDNS с сайта RedNetLine
 }
 
 func loadSettings() {
@@ -556,6 +558,7 @@ func status() resp {
 		"socks":      socks,
 		"socksAddr":  "127.0.0.1:" + socksPrt,
 		"resolvers":  resolvers(),
+		"resSync":    resSyncStatus(),
 		"valid":      valid,
 		"mtu":        mtu,
 		"errors":     errs,
@@ -765,31 +768,31 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 400, resp{"error": "неверный запрос"})
 			return
 		}
-		ipRe := regexp.MustCompile(`^\d{1,3}(\.\d{1,3}){3}(:\d{1,5})?$`)
-		var out []string
-		for _, l := range strings.FieldsFunc(in.List, func(r rune) bool { return r == '\n' || r == ',' || r == ' ' || r == '\r' }) {
-			if !ipRe.MatchString(l) {
-				jsonOut(w, 400, resp{"error": "неверный адрес: " + l})
-				return
-			}
-			if !strings.Contains(l, ":") {
-				l += ":53"
-			}
-			out = append(out, l)
-		}
-		if len(out) == 0 {
-			jsonOut(w, 400, resp{"error": "список пуст"})
+		out, err := parseResolverList(strings.FieldsFunc(in.List, func(r rune) bool { return r == '\n' || r == ',' || r == ' ' || r == '\r' }))
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
 			return
 		}
+		note := "Резолверы сохранены."
+		setMu.Lock()
+		if settings.ResolversAuto {
+			settings.ResolversAuto = false // ручной список сайт не затирает
+			if saveSettings() == nil {
+				note = "Резолверы сохранены, автообновление с сайта выключено."
+			} else {
+				settings.ResolversAuto = true
+			}
+		}
+		setMu.Unlock()
 		mu.Lock()
 		defer mu.Unlock()
 		os.WriteFile(resPath, []byte(strings.Join(out, "\n")+"\n"), 0600)
 		if pidOf("masterdns-clien") == "" {
-			jsonOut(w, 200, resp{"ok": true, "message": "Резолверы сохранены."})
+			jsonOut(w, 200, resp{"ok": true, "message": note})
 			return
 		}
 		ok, msg := restartAndWait()
-		jsonOut(w, 200, resp{"ok": ok, "message": "Резолверы сохранены. " + msg})
+		jsonOut(w, 200, resp{"ok": ok, "message": note + " " + msg})
 
 	case "/api/action":
 		var in struct{ Action string }
@@ -849,6 +852,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "/api/settings":
 		var in struct {
 			RequireLogin, AutoUpdate, Watchdog   *bool
+			ResolversAuto                        *bool
 			WatchInterval                        *int
 			ASICNotify, ASICTgControl, ASICShare *bool
 			ASICSpamMin                          *int
@@ -872,6 +876,10 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		if in.AutoUpdate != nil {
 			settings.AutoUpdate = *in.AutoUpdate
 			m = append(m, map[bool]string{true: "Автообновление включено (проверка раз в сутки).", false: "Автообновление выключено."}[*in.AutoUpdate])
+		}
+		if in.ResolversAuto != nil {
+			settings.ResolversAuto = *in.ResolversAuto
+			m = append(m, map[bool]string{true: "Резолверы берутся с сайта RedNetLine (проверка каждые 6 ч, сейчас — сразу).", false: "Автообновление резолверов выключено, список остаётся как есть."}[*in.ResolversAuto])
 		}
 		if in.Watchdog != nil {
 			settings.Watchdog = *in.Watchdog
@@ -922,6 +930,12 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			jsonOut(w, 500, resp{"error": err.Error()})
 			return
+		}
+		if on(in.ResolversAuto) {
+			select {
+			case resWake <- struct{}{}:
+			default:
+			}
 		}
 		if in.RequireLogin != nil && *in.RequireLogin && !authed(r) {
 			issueSession(w) // включивший не вылетает сразу
@@ -1203,6 +1217,7 @@ func main() {
 	loadDevice()
 	go watchdogLoop()
 	go autoUpdateLoop()
+	go resolversLoop()
 	go deviceLoop()
 	go func() { time.Sleep(20 * time.Second); mhBoot() }()
 	go logTrimLoop()

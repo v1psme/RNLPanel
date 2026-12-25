@@ -25,9 +25,6 @@ func TestMhLinks(t *testing.T) {
 	if mhLinkName(testVless) != "NL Amsterdam" {
 		t.Fatal(mhLinkName(testVless))
 	}
-	if mhMaskURL("https://sub.example.com/api/v1/client/subscribe?token=SECRET") != "https://sub.example.com/…" {
-		t.Fatal("mask")
-	}
 	if mhPublicURL("http://192.168.1.1/sub") == nil || mhPublicURL("https://127.0.0.1/") == nil || mhPublicURL("https://sub.example.com/x") != nil {
 		t.Fatal("url check")
 	}

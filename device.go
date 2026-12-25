@@ -845,3 +845,45 @@ func refetchSiteConfig() {
 	devMu.Unlock()
 	go pollConfig()
 }
+
+// ---------- заголовки устройства для подписок ----------
+
+// Панели подписок с лимитом устройств (Remnawave и подобные, ответ с X-Hwid-Active) без x-hwid
+// отдают 404. Роутер передаёт постоянный идентификатор — одно устройство на роутер; он выводится
+// из ID панели, но не совпадает с ним.
+var (
+	subHdrOnce sync.Once
+	subHdr     map[string]string
+)
+
+func subDeviceHeaders() map[string]string {
+	subHdrOnce.Do(func() {
+		devMu.Lock()
+		id := dev.ID
+		devMu.Unlock()
+		sum := sha256.Sum256([]byte("hwid:" + id))
+		model := strings.TrimSpace(ndmField("show version", "description"))
+		if model == "" {
+			model = "Keenetic"
+		}
+		subHdr = map[string]string{
+			"X-Hwid":         hex.EncodeToString(sum[:])[:16],
+			"X-Device-Os":    "Linux",
+			"X-Ver-Os":       runtime.GOARCH,
+			"X-Device-Model": trimTo(model, 64),
+		}
+	})
+	return subHdr
+}
+
+// subHeaders — заголовки запроса подписки: заголовки устройства, поверх — заданные пользователем.
+func subHeaders(user map[string]string) map[string]string {
+	h := map[string]string{}
+	for k, v := range subDeviceHeaders() {
+		h[k] = v
+	}
+	for k, v := range user {
+		h[http.CanonicalHeaderKey(k)] = v
+	}
+	return h
+}

@@ -442,7 +442,7 @@ func sbFetch(it *MhItem) (int, error) {
 			return 0, err
 		}
 		req.Header.Set("User-Agent", firstNonEmpty(it.UserAgent, "sing-box/1.12"))
-		for k, v := range it.Headers {
+		for k, v := range subHeaders(it.Headers) {
 			req.Header.Set(k, v)
 		}
 		r, via, err := sbGet(req, it.Port)
