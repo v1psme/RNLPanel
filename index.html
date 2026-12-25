@@ -351,7 +351,6 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
 
           <details class="sec">
             <summary>DNS-резолверы</summary>
-            <label class="chk" style="margin-top:12px"><span class="sw"><input type="checkbox" id="resauto"><i></i></span><span>Брать резолверы с серверов RedNetLine<br><span class="hint" id="resauto-h">Список обновляется с сайта каждые 6 часов. Если изменить его вручную, автообновление выключится.</span></span></label>
             <textarea id="res" spellcheck="false" style="margin-top:12px"></textarea>
             <p class="hint">По одному в строке, IP или IP:порт. При белых списках обычно проходят Яндекс DNS (77.88.8.8, 77.88.8.1) или DNS оператора.</p>
             <button class="p" id="b-res">Сохранить</button>
@@ -738,6 +737,14 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
       <div class="grid" id="cmp"></div>
       <button class="p" id="b-inst">Установить MasterDNS</button>
       <label class="chk"><span class="sw"><input type="checkbox" id="autoupd"><i></i></span><span>Автообновление MasterDNS и панели (раз в сутки)<br><span class="hint warn">Версия клиента должна подходить к серверу. Если сервер не обновлялся, новый клиент может не подключиться — тогда выключите и нажмите «Установить» после обновления сервера.</span></span></label>
+    </div>
+    <div class="card" style="max-width:860px">
+      <div class="ph"><h2>Профиль DNS</h2></div>
+      <div class="hint" id="dp-st" style="margin:0 0 6px"></div>
+      <label class="chk"><span class="sw"><input type="checkbox" id="dpauto"><i></i></span><span>Брать профиль DNS с серверов RedNetLine<br><span class="hint">Серверы DNS-over-TLS и DNS-over-HTTPS из профиля RedNetLine прописываются в DNS Keenetic и обновляются каждые 6 часов. Нужны компоненты Keenetic «DNS-over-TLS» и «DNS-over-HTTPS».</span></span></label>
+      <label class="chk"><span class="sw"><input type="checkbox" id="dpprune"><i></i></span><span>Удалять лишние DNS-записи<br><span class="hint">В Keenetic останутся только серверы DoT/DoH из профиля RedNetLine: остальные, в том числе добавленные вручную, будут удалены. Выключено — панель убирает только свои прежние записи.</span></span></label>
+      <label class="chk"><span class="sw"><input type="checkbox" id="dpnoisp"><i></i></span><span>Отключить DNS провайдера<br><span class="hint">DNS, который выдаёт провайдер, отключается на интернет-подключениях — но только после того, как серверы профиля RedNetLine прописаны в Keenetic. Выключите — DNS провайдера вернётся там, где его отключила панель.</span></span></label>
+      <div id="dpm" class="msg"></div>
     </div>
     <div class="card" style="max-width:860px">
       <div class="ph"><h2>ASIC и Telegram</h2></div>
@@ -1131,10 +1138,10 @@ async function refresh(){
   if(document.activeElement!==$('wdi'))$('wdi').value=st.watchInterval||60;
   $('out').hidden=!st.requireLogin; $('ver').textContent=s.panel||'';
   if(document.activeElement!==$('res'))$('res').value=(s.resolvers||[]).join('\n');
-  {const rs=s.resSync||{};$('resauto').checked=!!st.resolversAuto;
-   $('resauto-h').innerHTML=!st.resolversAuto?'Список обновляется с сайта каждые 6 часов. Если изменить его вручную, автообновление выключится.':
-     rs.err?dot('y')+'Последняя проверка '+esc(rs.at||'')+': '+esc(rs.err)+'. Текущий список оставлен.':
-     rs.at?dot('g')+'Проверено '+esc(rs.at)+(rs.count?', на сайте '+rs.count+' шт.':'')+'. Следующая проверка — через 6 часов.':'Скоро проверю список на сайте.'}
+  {const dp=s.dnsProfile||{};$('dpauto').checked=!!st.dnsProfileAuto;$('dpprune').checked=!!st.dnsProfilePrune;
+   $('dpauto').disabled=!!dp.missing&&!st.dnsProfileAuto;$('dpprune').disabled=!st.dnsProfileAuto&&!st.dnsProfilePrune;$('dpnoisp').checked=!!st.dnsNoIsp;$('dpnoisp').disabled=!st.dnsProfileAuto&&!st.dnsNoIsp;
+   $('dp-st').innerHTML=dp.missing?dot('y')+'В Keenetic не установлены '+esc(dp.missing.replace(/^компонент(ы)? /,''))+' — установите их («Общие настройки» → «Изменить набор компонентов»), без них профиль DNS не включить.':
+     !st.dnsProfileAuto?'':dp.err?dot('y')+'Проверка '+esc(dp.at||'')+': '+esc(dp.err):dp.at?dot('g')+esc(dp.msg||'Профиль DNS совпадает с сайтом.')+' Проверено '+esc(dp.at)+'.':'Скоро проверю профиль на сайте.'}
   $('burst').checked=s.burstTest!==false; $('burst').disabled=!s.configured;
   loadLogs();
 }
@@ -1304,7 +1311,13 @@ $('b-wdi').onclick=()=>{const n=parseInt($('wdi').value,10);if(!(n>=15&&n<=3600)
 $('wd').onchange=e=>setOpt($('pm'),{watchdog:e.target.checked});
 $('burst').onchange=e=>act($('rm'),()=>api('/api/action',{action:e.target.checked?'burst-on':'burst-off'}));
 $('autoupd').onchange=e=>setOpt($('um'),{autoUpdate:e.target.checked});
-$('resauto').onchange=e=>setOpt($('rm'),{resolversAuto:e.target.checked});
+$('dpauto').onchange=e=>setOpt($('dpm'),{dnsProfileAuto:e.target.checked});
+$('dpnoisp').onchange=async e=>{const v=e.target.checked;
+  if(v&&!await ask('Отключить DNS провайдера? Keenetic перестанет использовать DNS, который выдаёт провайдер, и будет работать только через серверы профиля RedNetLine. Отключение произойдёт после того, как они прописаны в Keenetic.','Отключить',true)){e.target.checked=false;return}
+  setOpt($('dpm'),{dnsNoIsp:v})};
+$('dpprune').onchange=async e=>{const v=e.target.checked;
+  if(v&&!await ask('Удалять лишние DNS-записи? Из DNS Keenetic будут удалены все серверы DoT/DoH, которых нет в профиле RedNetLine, в том числе добавленные вручную.','Удалять',true)){e.target.checked=false;return}
+  setOpt($('dpm'),{dnsProfilePrune:v})};
 $('atg-notify').onchange=e=>setOpt($('atg-m'),{asicNotify:e.target.checked});
 // включать без модуля нечего; выключить оставшееся с прошлого раза можно
 const atgNoMod=e=>{const a=((last.clients||{}).asic)||{};if(!e.target.checked||a.installed)return false;

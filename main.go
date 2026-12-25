@@ -82,12 +82,14 @@ type Settings struct {
 	WatchInterval int `json:"watchInterval"`
 	// ASIC и Telegram: уведомления (по умолчанию включены), управление из бота (по умолчанию выключено),
 	// защита от спама — не чаще раза в N минут на ASIC и тип уведомления
-	ASICNotifyOff bool `json:"asicNotifyOff"`
-	ASICShare     bool `json:"asicShare"`     // отображать мои устройства в подписке
-	ASICTgControl bool `json:"asicTgControl"` // управление ASIC через Telegram
-	ASICSpamMin   int  `json:"asicSpamMin"`
-	XKeenWatchOff bool `json:"xkeenWatchOff"` // встроенная проверка XKeen выключена
-	ResolversAuto bool `json:"resolversAuto"` // брать DNS-резолверы MasterDNS с сайта RedNetLine
+	ASICNotifyOff   bool `json:"asicNotifyOff"`
+	ASICShare       bool `json:"asicShare"`     // отображать мои устройства в подписке
+	ASICTgControl   bool `json:"asicTgControl"` // управление ASIC через Telegram
+	ASICSpamMin     int  `json:"asicSpamMin"`
+	XKeenWatchOff   bool `json:"xkeenWatchOff"`   // встроенная проверка XKeen выключена
+	DNSProfileAuto  bool `json:"dnsProfileAuto"`  // профиль DNS Keenetic (DoT/DoH) — с сайта RedNetLine
+	DNSProfilePrune bool `json:"dnsProfilePrune"` // удалять DoT/DoH, которых нет в профиле RedNetLine
+	DNSNoISP        bool `json:"dnsNoIsp"`        // отключить DNS провайдера (после установки профиля)
 }
 
 func loadSettings() {
@@ -558,7 +560,7 @@ func status() resp {
 		"socks":      socks,
 		"socksAddr":  "127.0.0.1:" + socksPrt,
 		"resolvers":  resolvers(),
-		"resSync":    resSyncStatus(),
+		"dnsProfile": dpStatus(),
 		"valid":      valid,
 		"mtu":        mtu,
 		"errors":     errs,
@@ -774,16 +776,6 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		note := "Резолверы сохранены."
-		setMu.Lock()
-		if settings.ResolversAuto {
-			settings.ResolversAuto = false // ручной список сайт не затирает
-			if saveSettings() == nil {
-				note = "Резолверы сохранены, автообновление с сайта выключено."
-			} else {
-				settings.ResolversAuto = true
-			}
-		}
-		setMu.Unlock()
 		mu.Lock()
 		defer mu.Unlock()
 		os.WriteFile(resPath, []byte(strings.Join(out, "\n")+"\n"), 0600)
@@ -852,7 +844,8 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "/api/settings":
 		var in struct {
 			RequireLogin, AutoUpdate, Watchdog   *bool
-			ResolversAuto                        *bool
+			DNSProfileAuto, DNSProfilePrune      *bool
+			DNSNoISP                             *bool
 			WatchInterval                        *int
 			ASICNotify, ASICTgControl, ASICShare *bool
 			ASICSpamMin                          *int
@@ -862,6 +855,12 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		on := func(b *bool) bool { return b != nil && *b }
+		if on(in.DNSProfileAuto) {
+			if miss := dnsMissingComponents(); miss != "" {
+				jsonOut(w, 400, resp{"error": "Сначала установите в Keenetic " + miss + " («Общие настройки» → «Изменить набор компонентов»)."})
+				return
+			}
+		}
 		if (on(in.ASICShare) || on(in.ASICTgControl)) && asicSpec.installed() == "" {
 			jsonOut(w, 400, resp{"error": "Сначала установите модуль ASIC (вкладка «ASIC»)."})
 			return
@@ -877,9 +876,26 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			settings.AutoUpdate = *in.AutoUpdate
 			m = append(m, map[bool]string{true: "Автообновление включено (проверка раз в сутки).", false: "Автообновление выключено."}[*in.AutoUpdate])
 		}
-		if in.ResolversAuto != nil {
-			settings.ResolversAuto = *in.ResolversAuto
-			m = append(m, map[bool]string{true: "Резолверы берутся с сайта RedNetLine (проверка каждые 6 ч, сейчас — сразу).", false: "Автообновление резолверов выключено, список остаётся как есть."}[*in.ResolversAuto])
+		if in.DNSProfileAuto != nil {
+			settings.DNSProfileAuto = *in.DNSProfileAuto
+			m = append(m, map[bool]string{true: "Профиль DNS берётся с сайта RedNetLine (проверка каждые 6 ч, сейчас — сразу).", false: "Автообновление профиля DNS выключено, серверы DoT/DoH в Keenetic остаются как есть."}[*in.DNSProfileAuto])
+		}
+		if in.DNSProfilePrune != nil {
+			settings.DNSProfilePrune = *in.DNSProfilePrune
+			m = append(m, map[bool]string{true: "Лишние DNS-записи будут удаляться: в Keenetic останутся только серверы DoT/DoH из профиля RedNetLine.", false: "Лишние DNS-записи не удаляются: панель убирает только свои старые записи."}[*in.DNSProfilePrune])
+		}
+		if in.DNSNoISP != nil {
+			if *in.DNSNoISP && !settings.DNSProfileAuto && !on(in.DNSProfileAuto) {
+				setMu.Unlock()
+				jsonOut(w, 400, resp{"error": "Сначала включите «Брать профиль DNS с серверов RedNetLine»: без него роутер останется без DNS."})
+				return
+			}
+			settings.DNSNoISP = *in.DNSNoISP
+			m = append(m, map[bool]string{true: "DNS провайдера будет отключён, как только серверы профиля RedNetLine появятся в Keenetic.", false: "DNS провайдера возвращён там, где его отключала панель."}[*in.DNSNoISP])
+		}
+		if in.DNSProfileAuto != nil && !*in.DNSProfileAuto && settings.DNSNoISP {
+			settings.DNSNoISP = false // без профиля RedNetLine DNS провайдера нужен
+			m = append(m, "DNS провайдера возвращён там, где его отключала панель.")
 		}
 		if in.Watchdog != nil {
 			settings.Watchdog = *in.Watchdog
@@ -931,9 +947,14 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 500, resp{"error": err.Error()})
 			return
 		}
-		if on(in.ResolversAuto) {
+		if old.DNSNoISP && !getSettings().DNSNoISP {
+			if _, err := restoreISP(); err != nil {
+				log.Printf("dns profile: restore ISP DNS: %v", err)
+			}
+		}
+		if on(in.DNSProfileAuto) || ((on(in.DNSProfilePrune) || on(in.DNSNoISP)) && getSettings().DNSProfileAuto) {
 			select {
-			case resWake <- struct{}{}:
+			case dpWake <- struct{}{}:
 			default:
 			}
 		}
@@ -1217,7 +1238,7 @@ func main() {
 	loadDevice()
 	go watchdogLoop()
 	go autoUpdateLoop()
-	go resolversLoop()
+	go dnsProfileLoop()
 	go deviceLoop()
 	go func() { time.Sleep(20 * time.Second); mhBoot() }()
 	go logTrimLoop()
