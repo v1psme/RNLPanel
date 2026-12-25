@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"io"
 	"os"
 	"os/exec"
@@ -171,7 +172,12 @@ func updateXrayCore(ver string) (string, error) {
 		return msg + " Старое ядро сохранено как " + prev + ".", nil
 	}
 	// откат
-	jobLog("после замены XKeen не заработал (%v %v) — возвращаю старое ядро", rerr, verr)
+	why := strings.TrimSpace(fmt.Sprint(firstErr(rerr, verr)))
+	if out := xrayRunProbe(); out != "" {
+		why += "; xray: " + out
+	}
+	jobLog("после замены XKeen не заработал (%s) — возвращаю старое ядро", why)
+	log.Printf("xkeen core %s: did not work (%s), rolling back", nv, why)
 	os.Remove(xrayBin)
 	if err := moveFile(prev, xrayBin); err != nil {
 		return "", fmt.Errorf("новое ядро не заработало, и старое вернуть не удалось: %v — старое лежит в %s", err, prev)
@@ -180,7 +186,7 @@ func updateXrayCore(ver string) (string, error) {
 	if _, err := verifyXKeen("Возвращено старое ядро"); err != nil {
 		return "", errors.New("новое ядро не заработало; старое возвращено, но XKeen пока не работает — смотрите журнал")
 	}
-	return "", errors.New("новое ядро " + nv + " не заработало — возвращено старое " + firstNonEmpty(cur, "") + ", XKeen работает")
+	return "", errors.New("новое ядро " + nv + " не заработало (" + why + ") — возвращено старое " + firstNonEmpty(cur, "") + ", XKeen работает")
 }
 
 // extractZipFile — достать один файл (по имени в корне или в любой папке архива) в dst с правами 0755.
@@ -330,4 +336,30 @@ func mirrorVersions(repo string) []string {
 		return out
 	}
 	return nil
+}
+
+func firstErr(es ...error) error {
+	for _, e := range es {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// xrayRunProbe — если xray не запущен: что он пишет при запуске с рабочим конфигом (последняя строка
+// с ошибкой, без UUID). Пусто — xray работает или причину не узнать.
+func xrayRunProbe() string {
+	if pidOf("xray") != "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, xrayBin, "run", "-test", "-confdir", xrayConfs)
+	cmd.Env = xrayEnv()
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return ""
+	}
+	return xrayWhy(out)
 }
