@@ -1239,6 +1239,7 @@ func main() {
 	go watchdogLoop()
 	go autoUpdateLoop()
 	go dnsProfileLoop()
+	go dnsHealthLoop()
 	go deviceLoop()
 	go func() { time.Sleep(20 * time.Second); mhBoot() }()
 	go logTrimLoop()

@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestParseResolverList(t *testing.T) {
@@ -96,14 +98,14 @@ func TestApplyDNSProfile(t *testing.T) {
 	prev := dpState{DoH: []dpDoH{{URL: "https://old.example.com/dns-query"}}}
 
 	cmds := fakeDNSNdm(t, dpVersion, dpRC)
-	add, rm, err := applyDNSProfile(p, prev, false)
+	add, rm, err := applyDNSProfile(p, prev, false, false)
 	want := "dns-proxy tls upstream 9.9.9.9 853 sni dns.quad9.net|dns-proxy no https upstream https://old.example.com/dns-query|system configuration save"
 	if err != nil || add != 1 || rm != 1 || strings.Join(*cmds, "|") != want {
 		t.Fatal(add, rm, err, *cmds)
 	}
 
 	cmds = fakeDNSNdm(t, dpVersion, dpRC)
-	add, rm, err = applyDNSProfile(p, dpState{}, true)
+	add, rm, err = applyDNSProfile(p, dpState{}, true, false)
 	want = "dns-proxy tls upstream 9.9.9.9 853 sni dns.quad9.net|dns-proxy no tls upstream 8.8.8.8 853|dns-proxy no https upstream https://old.example.com/dns-query|system configuration save"
 	if err != nil || add != 1 || rm != 2 || strings.Join(*cmds, "|") != want {
 		t.Fatal(add, rm, err, *cmds)
@@ -111,7 +113,7 @@ func TestApplyDNSProfile(t *testing.T) {
 
 	cmds = fakeDNSNdm(t, dpVersion, dpRC)
 	p2 := dnsProfile{Version: 1, DoT: []dpDoT{{Address: "1.1.1.1", Port: 853}, {Address: "8.8.8.8", Port: 853}}, DoH: []dpDoH{{URL: "https://dns.google/dns-query"}, {URL: "https://old.example.com/dns-query"}}}
-	if add, rm, err = applyDNSProfile(p2, dpState{}, true); err != nil || add+rm != 0 || len(*cmds) != 0 {
+	if add, rm, err = applyDNSProfile(p2, dpState{}, true, false); err != nil || add+rm != 0 || len(*cmds) != 0 {
 		t.Fatal("no-op:", add, rm, err, *cmds)
 	}
 }
@@ -215,6 +217,87 @@ func TestNoISPNeedsProfile(t *testing.T) {
 	handleAPI(w, r)
 	if w.Code != 400 || getSettings().DNSNoISP {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestDNSFallback(t *testing.T) {
+	tmp := t.TempDir()
+	oldSP := dpStatePath
+	dpStatePath = filepath.Join(tmp, "dp.json")
+	setMu.Lock()
+	oldSet := settings
+	settings.DNSProfileAuto, settings.DNSProfilePrune = true, false
+	setMu.Unlock()
+	oldT, oldH := dpProbeDoT, dpProbeDoH
+	t.Cleanup(func() {
+		dpStatePath = oldSP
+		dpProbeDoT, dpProbeDoH = oldT, oldH
+		setMu.Lock()
+		settings = oldSet
+		setMu.Unlock()
+	})
+
+	p := dnsProfile{Version: 1, DoT: []dpDoT{{Address: "1.1.1.1", SNI: "cloudflare-dns.com"}, {Address: "77.88.8.8", SNI: "common.dot.dns.yandex.net", Fallback: true}},
+		DoH: []dpDoH{{URL: "https://yandex.example.com/dns-query", Fallback: true}}}
+	if err := p.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if (&dnsProfile{Version: 1, DoT: []dpDoT{{Address: "77.88.8.8", Fallback: true}}}).validate() == nil {
+		t.Fatal("fallback-only profile accepted")
+	}
+	// обычный режим: резервных в Keenetic нет (чужой 8.8.8.8 не трогаем)
+	cmds := fakeDNSNdm(t, dpVersion, dpRC)
+	if _, _, err := applyDNSProfile(p, dpState{}, false, false); err != nil || strings.Contains(strings.Join(*cmds, "|"), "77.88.8.8") {
+		t.Fatal(err, *cmds)
+	}
+	b, _ := json.Marshal(dpState{DoT: p.DoT, DoH: p.DoH})
+	os.WriteFile(dpStatePath, b, 0600)
+	down := true
+	dpProbeDoT = func(d dpDoT, _ time.Duration) error {
+		if d.Fallback {
+			t.Fatal("fallback probed")
+		}
+		if down {
+			return errors.New("timeout")
+		}
+		return nil
+	}
+	dpProbeDoH = func(dpDoH, time.Duration) error { t.Fatal("fallback DoH probed"); return nil }
+	dpHealth.fails, dpHealth.oks = 0, 0
+	cmds = fakeDNSNdm(t, dpVersion, dpRC)
+	for i := 0; i < 2; i++ {
+		dpHealthStep()
+	}
+	if len(*cmds) != 0 || loadDPState().FallbackOn {
+		t.Fatal("switched too early", *cmds)
+	}
+	dpHealthStep()
+	if !loadDPState().FallbackOn || !strings.Contains(strings.Join(*cmds, "|"), "dns-proxy tls upstream 77.88.8.8 853 sni common.dot.dns.yandex.net") ||
+		!strings.Contains(strings.Join(*cmds, "|"), "dns-proxy https upstream https://yandex.example.com/dns-query dnsm") {
+		t.Fatal("fallback not added", *cmds)
+	}
+	// основные вернулись: после 3 удач резерв убирается
+	down = true
+	rc := strings.Replace(dpRC, "!\ninterface Proxy1", "    tls upstream 77.88.8.8 853 sni common.dot.dns.yandex.net\n    https upstream https://yandex.example.com/dns-query dnsm\n!\ninterface Proxy1", 1)
+	cmds = fakeDNSNdm(t, dpVersion, rc)
+	down = false
+	for i := 0; i < 3; i++ {
+		dpHealthStep()
+	}
+	j := strings.Join(*cmds, "|")
+	if loadDPState().FallbackOn || !strings.Contains(j, "dns-proxy no tls upstream 77.88.8.8 853") || !strings.Contains(j, "dns-proxy no https upstream https://yandex.example.com/dns-query") || strings.Contains(j, "8.8.8.8 853|") && strings.Contains(j, "no tls upstream 8.8.8.8") {
+		t.Fatal("fallback not removed", *cmds)
+	}
+}
+
+func TestDNSWire(t *testing.T) {
+	q, id := dnsQuery("ya.ru")
+	if len(q) != 12+1+2+1+2+1+4 {
+		t.Fatal(len(q))
+	}
+	resp := append([]byte{byte(id >> 8), byte(id), 0x81, 0x80}, q[4:]...)
+	if !dnsAnswerOK(resp, id) || dnsAnswerOK(resp, id+1) || dnsAnswerOK(q, id) {
+		t.Fatal("answer check")
 	}
 }
 

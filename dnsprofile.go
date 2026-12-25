@@ -6,7 +6,12 @@ package main
 //
 //	{"version":1,"rev":"…",
 //	 "dot":[{"address":"1.2.3.4","port":853,"sni":"dns.example.com"}],
-//	 "doh":[{"url":"https://dns.example.com/dns-query","format":"dnsm"}]}
+//	 "doh":[{"url":"https://dns.example.com/dns-query","format":"dnsm"},
+//	        {"url":"https://reserve.example.com/dns-query","fallback":true}]}
+//
+// «fallback» — резерв: Keenetic не знает приоритетов и спрашивает все серверы сразу, поэтому
+// резервные панель держит выключенными и добавляет, только когда основные не отвечают
+// (3 проверки подряд раз в минуту), а убирает после 3 удачных.
 //
 // С ETag (304 — без изменений). Серверы прописываются в dns-proxy Keenetic
 // (tls upstream / https upstream). Панель помнит, какие записи поставила она:
@@ -37,14 +42,16 @@ const (
 var dpStatePath = dir + "/dns-profile.json" // var: тесты подменяют
 
 type dpDoT struct {
-	Address string `json:"address"`
-	Port    int    `json:"port"`
-	SNI     string `json:"sni"`
+	Address  string `json:"address"`
+	Port     int    `json:"port"`
+	SNI      string `json:"sni"`
+	Fallback bool   `json:"fallback,omitempty"`
 }
 
 type dpDoH struct {
-	URL    string `json:"url"`
-	Format string `json:"format"`
+	URL      string `json:"url"`
+	Format   string `json:"format"`
+	Fallback bool   `json:"fallback,omitempty"`
 }
 
 type dnsProfile struct {
@@ -62,6 +69,8 @@ type dpState struct {
 	DoH  []dpDoH `json:"doh"`
 	// NoISP — подключения, на которых DNS провайдера отключила панель (вернёт при выключении галочки)
 	NoISP []string `json:"noIsp,omitempty"`
+	// FallbackOn — основные серверы не отвечают, резервные добавлены
+	FallbackOn bool `json:"fallbackOn,omitempty"`
 }
 
 var (
@@ -89,6 +98,20 @@ func (p *dnsProfile) validate() error {
 	}
 	if len(p.DoT) > dpMax || len(p.DoH) > dpMax {
 		return fmt.Errorf("в профиле больше %d серверов одного типа", dpMax)
+	}
+	primary := 0
+	for _, d := range p.DoT {
+		if !d.Fallback {
+			primary++
+		}
+	}
+	for _, d := range p.DoH {
+		if !d.Fallback {
+			primary++
+		}
+	}
+	if primary == 0 {
+		return errors.New("в профиле только резервные серверы")
 	}
 	seen := map[string]bool{}
 	for i := range p.DoT {
@@ -175,12 +198,12 @@ func dpProfilePresent(st dpState) (bool, error) {
 		return false, nil
 	}
 	for _, d := range st.DoT {
-		if !dot[d.key()] {
+		if !d.Fallback && !dot[d.key()] {
 			return false, nil
 		}
 	}
 	for _, d := range st.DoH {
-		if !doh[d.URL] {
+		if !d.Fallback && !doh[d.URL] {
 			return false, nil
 		}
 	}
@@ -224,14 +247,20 @@ func keeneticDNS() (map[string]bool, map[string]bool, error) {
 }
 
 // applyDNSProfile — привести dns-proxy к профилю: добавить недостающие, убрать свои старые
-// (prune — убрать все, которых нет в профиле).
-func applyDNSProfile(p dnsProfile, prev dpState, prune bool) (added, removed int, err error) {
+// (prune — убрать все, которых нет в профиле). fb — резервные серверы нужны (основные не отвечают);
+// иначе резервных в Keenetic быть не должно.
+func applyDNSProfile(p dnsProfile, prev dpState, prune, fb bool) (added, removed int, err error) {
 	dot, doh, err := keeneticDNS()
 	if err != nil {
 		return 0, 0, err
 	}
 	want := map[string]bool{}
+	var rmDoT, rmDoH []string
 	for _, d := range p.DoT {
+		if d.Fallback && !fb {
+			rmDoT = append(rmDoT, d.key())
+			continue
+		}
 		want["t"+d.key()] = true
 		if !dot[d.key()] {
 			cmd := fmt.Sprintf("dns-proxy tls upstream %s %d", d.Address, d.Port)
@@ -245,6 +274,10 @@ func applyDNSProfile(p dnsProfile, prev dpState, prune bool) (added, removed int
 		}
 	}
 	for _, d := range p.DoH {
+		if d.Fallback && !fb {
+			rmDoH = append(rmDoH, d.URL)
+			continue
+		}
 		want["h"+d.URL] = true
 		if !doh[d.URL] {
 			if _, err := ndm("dns-proxy https upstream " + d.URL + " " + d.Format); err != nil {
@@ -253,7 +286,6 @@ func applyDNSProfile(p dnsProfile, prev dpState, prune bool) (added, removed int
 			added++
 		}
 	}
-	var rmDoT, rmDoH []string
 	if prune {
 		for k := range dot {
 			rmDoT = append(rmDoT, k)
@@ -271,8 +303,10 @@ func applyDNSProfile(p dnsProfile, prev dpState, prune bool) (added, removed int
 	}
 	sort.Strings(rmDoT)
 	sort.Strings(rmDoH)
+	done := map[string]bool{}
 	for _, k := range rmDoT {
-		if !want["t"+k] && dot[k] {
+		if !want["t"+k] && dot[k] && !done["t"+k] {
+			done["t"+k] = true
 			ip, port, _ := strings.Cut(k, ":")
 			if _, err := ndm("dns-proxy no tls upstream " + ip + " " + port); err == nil {
 				removed++
@@ -280,7 +314,8 @@ func applyDNSProfile(p dnsProfile, prev dpState, prune bool) (added, removed int
 		}
 	}
 	for _, u := range rmDoH {
-		if !want["h"+u] && doh[u] {
+		if !want["h"+u] && doh[u] && !done["h"+u] {
+			done["h"+u] = true
 			if _, err := ndm("dns-proxy no https upstream " + u); err == nil {
 				removed++
 			}
@@ -341,11 +376,11 @@ func syncDNSProfile(force bool) (string, error) {
 		if !getSettings().DNSProfileAuto {
 			return "", errors.New("автообновление профиля DNS выключено")
 		}
-		added, removed, err := applyDNSProfile(p, prev, getSettings().DNSProfilePrune)
+		added, removed, err := applyDNSProfile(p, prev, getSettings().DNSProfilePrune, prev.FallbackOn)
 		if err != nil {
 			return "", err
 		}
-		st := dpState{ETag: h.Get("ETag"), Rev: p.Rev, DoT: p.DoT, DoH: p.DoH, NoISP: prev.NoISP}
+		st := dpState{ETag: h.Get("ETag"), Rev: p.Rev, DoT: p.DoT, DoH: p.DoH, NoISP: prev.NoISP, FallbackOn: prev.FallbackOn}
 		noisp := 0
 		if getSettings().DNSNoISP {
 			// только когда серверы профиля действительно стоят в Keenetic
@@ -529,7 +564,9 @@ func dpStatus() resp {
 	miss := dpMissingCached()
 	dpRun.Lock()
 	defer dpRun.Unlock()
-	r := resp{"err": dpRun.Err, "msg": dpRun.Msg, "dot": dpRun.DoT, "doh": dpRun.DoH, "missing": miss}
+	st := loadDPState()
+	r := resp{"err": dpRun.Err, "msg": dpRun.Msg, "dot": dpRun.DoT, "doh": dpRun.DoH, "missing": miss,
+		"fallbackOn": st.FallbackOn, "hasFallback": dpHasFallback(st)}
 	if !dpRun.At.IsZero() {
 		r["at"] = dpRun.At.Format("02.01 15:04")
 	}
