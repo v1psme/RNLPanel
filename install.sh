@@ -47,9 +47,11 @@ echo "Скачиваю панель для $A..."
 ok=0
 for try in 1 2 3 4; do
     if curl -4fsSL -o $TMP "$URL/masterdns-ui-linux-$A"; then
-        if ! command -v sha256sum >/dev/null 2>&1; then ok=1; break; fi
+        if command -v sha256sum >/dev/null 2>&1; then GOT=$(sha256sum $TMP | awk '{print $1}')
+        elif command -v openssl >/dev/null 2>&1; then GOT=$(openssl dgst -sha256 $TMP | awk '{print $NF}')
+        else echo "Нет sha256sum — проверить файл нечем. Установите: opkg install coreutils-sha256sum"; rm -f $TMP; exit 1; fi
         SUM=$(curl -4fsSL "$URL/SHA256SUMS" | awk -v f="masterdns-ui-linux-$A" '$2==f || $2=="*"f {print $1}')
-        if [ -n "$SUM" ] && [ "$(sha256sum $TMP | awk '{print $1}')" = "$SUM" ]; then ok=1; break; fi
+        if [ -n "$SUM" ] && [ "$GOT" = "$SUM" ]; then ok=1; break; fi
         echo "Контрольная сумма пока не совпала (релиз мог ещё загружаться) — повтор через 20 с ($try/4)"
     else
         echo "Не удалось скачать — повтор через 20 с ($try/4)"

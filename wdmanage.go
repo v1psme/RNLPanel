@@ -78,7 +78,9 @@ func (m *wdManifest) validate() error {
 			wdCronRe.MatchString(s.Cron) && wdVerRe.MatchString(s.Version) && wdSumRe.MatchString(strings.ToLower(s.SHA256)) &&
 			strings.HasPrefix(s.Log, "/opt/var/log/") && !strings.Contains(s.Log, "..") && !seen[s.Key]
 		for _, d := range s.State {
-			ok = ok && (strings.HasPrefix(d, "/opt/var/run/") || strings.HasPrefix(d, "/tmp/")) && !strings.Contains(d, "..") && len(d) > 14
+			// /tmp/mnt — флешки: файлы состояния сторожа там быть не могут, а удаляются они целиком
+			ok = ok && (strings.HasPrefix(d, "/opt/var/run/") || strings.HasPrefix(d, "/tmp/")) && !strings.HasPrefix(d, "/tmp/mnt") &&
+				!strings.Contains(d, "..") && len(d) > 14
 		}
 		if !ok {
 			return fmt.Errorf("в списке сторожей неверная запись %q", s.Key)
@@ -117,7 +119,7 @@ func fetchWDManifest() (*wdManifest, *release, error) {
 	}
 	var buf bytes.Buffer
 	if err := download(a, sum, func(r io.Reader) error {
-		_, err := buf.ReadFrom(r)
+		_, err := buf.ReadFrom(io.LimitReader(r, 1<<20)) // список сторожей — килобайты; больше — не он
 		return err
 	}); err != nil {
 		return nil, nil, err

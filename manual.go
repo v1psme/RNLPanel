@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -102,6 +103,11 @@ func parseQWDTTLink(l string) (QWDTTLink, error) {
 	}
 	v := u.Query()
 	q.Name, q.Peer, q.Pass, q.Workers, q.Mode = v.Get("name"), v.Get("peer"), v.Get("pass"), v.Get("workers"), v.Get("mode")
+	if q.Workers != "" {
+		if n, err := strconv.Atoi(q.Workers); err != nil || n < 0 || n > 64 {
+			return q, errors.New("в ссылке qwdtt workers — число от 0 до 64")
+		}
+	}
 	q.Auth = strings.ToLower(strings.TrimSpace(v.Get("auth")))
 	if q.Auth != "" && !qwdttAuthOK.MatchString(q.Auth) {
 		return q, errors.New("в ссылке qwdtt неизвестный способ входа auth=" + q.Auth)

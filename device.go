@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -859,15 +860,18 @@ var (
 func subDeviceHeaders() map[string]string {
 	subHdrOnce.Do(func() {
 		devMu.Lock()
-		id := dev.ID
+		id, salt := dev.ID, dev.Salt
 		devMu.Unlock()
-		sum := sha256.Sum256([]byte("hwid:" + id))
+		// HMAC с секретной солью устройства: по открытому ID панели HWID не вычислить
+		mac := hmac.New(sha256.New, []byte(salt))
+		mac.Write([]byte("hwid:" + id))
+		sum := mac.Sum(nil)
 		model := strings.TrimSpace(ndmField("show version", "description"))
 		if model == "" {
 			model = "Keenetic"
 		}
 		subHdr = map[string]string{
-			"X-Hwid":         hex.EncodeToString(sum[:])[:16],
+			"X-Hwid":         hex.EncodeToString(sum)[:16],
 			"X-Device-Os":    "Linux",
 			"X-Ver-Os":       runtime.GOARCH,
 			"X-Device-Model": trimTo(model, 64),

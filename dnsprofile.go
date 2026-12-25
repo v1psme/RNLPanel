@@ -71,9 +71,12 @@ type dpState struct {
 	NoISP []string `json:"noIsp,omitempty"`
 	// FallbackOn — основные серверы не отвечают, резервные добавлены
 	FallbackOn bool `json:"fallbackOn,omitempty"`
+	// ISPBack — серверы профиля не отвечают, DNS провайдера на NoISP временно возвращён
+	ISPBack bool `json:"ispBack,omitempty"`
 }
 
 var (
+	dpRevRe  = regexp.MustCompile(`^[A-Za-z0-9._:+-]{0,64}$`)
 	dpIPRe   = regexp.MustCompile(`^\d{1,3}(\.\d{1,3}){3}$`)
 	dpHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,62}\.)+[A-Za-z]{2,63}$`)
 	dpWake   = make(chan struct{}, 1)
@@ -92,6 +95,9 @@ func (d dpDoT) key() string { return fmt.Sprintf("%s:%d", d.Address, d.Port) }
 func (p *dnsProfile) validate() error {
 	if p.Version != 1 {
 		return errors.New("сайт прислал профиль неизвестного формата — обновите панель")
+	}
+	if !dpRevRe.MatchString(p.Rev) {
+		return errors.New("неверная версия профиля (rev)")
 	}
 	if len(p.DoT)+len(p.DoH) == 0 {
 		return errors.New("в профиле нет серверов")
@@ -119,7 +125,8 @@ func (p *dnsProfile) validate() error {
 		if d.Port == 0 {
 			d.Port = 853
 		}
-		if !dpIPRe.MatchString(d.Address) || d.Port < 1 || d.Port > 65535 || (d.SNI != "" && !dpHostRe.MatchString(d.SNI)) {
+		// SNI обязателен: без него сертификат сервера не проверить
+		if !dpIPRe.MatchString(d.Address) || d.Port < 1 || d.Port > 65535 || !dpHostRe.MatchString(d.SNI) {
 			return fmt.Errorf("неверный сервер DoT: %s", shorten(d.Address+" "+d.SNI, 60))
 		}
 		if seen[d.key()] {
@@ -350,9 +357,12 @@ func syncDNSProfile(force bool) (string, error) {
 		}
 		if code == 304 {
 			m := "Профиль DNS на сайте не изменился."
-			if getSettings().DNSNoISP && len(prev.DoT)+len(prev.DoH) > 0 {
+			if getSettings().DNSNoISP && len(prev.DoT)+len(prev.DoH) > 0 && !prev.ISPBack {
 				if ok, err := dpProfilePresent(prev); err != nil || !ok {
 					return "", errors.New("серверов профиля RedNetLine нет в DNS Keenetic — DNS провайдера не отключаю")
+				}
+				if live, why := dpPrimaryOK(prev); !live {
+					return "", errors.New("серверы профиля RedNetLine не отвечают (" + why + ") — DNS провайдера не отключаю")
 				}
 				n, err := applyNoISP(&prev)
 				if err != nil {
@@ -376,13 +386,22 @@ func syncDNSProfile(force bool) (string, error) {
 		if !getSettings().DNSProfileAuto {
 			return "", errors.New("автообновление профиля DNS выключено")
 		}
-		added, removed, err := applyDNSProfile(p, prev, getSettings().DNSProfilePrune, prev.FallbackOn)
+		// удалять чужие записи и отключать DNS провайдера — только если основные серверы профиля
+		// действительно отвечают; не отвечают — сразу резерв
+		live, why := dpPrimaryOK(dpState{DoT: p.DoT, DoH: p.DoH})
+		fb := prev.FallbackOn || (!live && dpHasFallback(dpState{DoT: p.DoT, DoH: p.DoH}))
+		added, removed, err := applyDNSProfile(p, prev, getSettings().DNSProfilePrune && live, fb)
 		if err != nil {
 			return "", err
 		}
-		st := dpState{ETag: h.Get("ETag"), Rev: p.Rev, DoT: p.DoT, DoH: p.DoH, NoISP: prev.NoISP, FallbackOn: prev.FallbackOn}
+		st := dpState{ETag: h.Get("ETag"), Rev: p.Rev, DoT: p.DoT, DoH: p.DoH, NoISP: prev.NoISP, FallbackOn: fb, ISPBack: prev.ISPBack}
 		noisp := 0
-		if getSettings().DNSNoISP {
+		if !live {
+			b, _ := json.Marshal(st)
+			writeSecret(dpStatePath, b)
+			return "", fmt.Errorf("профиль записан, но его основные серверы не отвечают (%s) — лишние записи не удаляю, DNS провайдера не отключаю", why)
+		}
+		if getSettings().DNSNoISP && !st.ISPBack {
 			// только когда серверы профиля действительно стоят в Keenetic
 			if ok, err := dpProfilePresent(st); err != nil || !ok {
 				return "", errors.New("серверов профиля RedNetLine нет в DNS Keenetic — DNS провайдера не отключаю")

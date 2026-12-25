@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -52,9 +53,6 @@ func dnsAnswerOK(b []byte, id uint16) bool {
 
 var dpProbeDoT = func(d dpDoT, timeout time.Duration) error {
 	cfg := &tls.Config{ServerName: d.SNI, MinVersion: tls.VersionTLS12}
-	if d.SNI == "" {
-		cfg.InsecureSkipVerify = true // без SNI сертификат проверить не на что: проверяем только, что DNS отвечает
-	}
 	dl := &net.Dialer{Timeout: timeout}
 	c, err := tls.DialWithDialer(dl, "tcp", net.JoinHostPort(d.Address, strconv.Itoa(d.Port)), cfg)
 	if err != nil {
@@ -103,11 +101,11 @@ var dpProbeDoH = func(d dpDoH, timeout time.Duration) error {
 	return nil
 }
 
-// dpPrimaryOK — отвечает ли хотя бы один основной сервер профиля.
-func dpPrimaryOK(st dpState) (bool, string) {
+// dpServersOK — отвечает ли хотя бы один сервер профиля: основной (fallback=false) или резервный.
+var dpServersOK = func(st dpState, fallback bool) (bool, string) {
 	why := ""
 	for _, d := range st.DoT {
-		if d.Fallback {
+		if d.Fallback != fallback {
 			continue
 		}
 		if err := dpProbeDoT(d, 5*time.Second); err == nil {
@@ -117,7 +115,7 @@ func dpPrimaryOK(st dpState) (bool, string) {
 		}
 	}
 	for _, d := range st.DoH {
-		if d.Fallback {
+		if d.Fallback != fallback {
 			continue
 		}
 		if err := dpProbeDoH(d, 8*time.Second); err == nil {
@@ -128,6 +126,8 @@ func dpPrimaryOK(st dpState) (bool, string) {
 	}
 	return false, why
 }
+
+func dpPrimaryOK(st dpState) (bool, string) { return dpServersOK(st, false) }
 
 func dpHasFallback(st dpState) bool {
 	for _, d := range st.DoT {
@@ -147,14 +147,14 @@ var dpHealth struct {
 	fails, oks int
 }
 
-// dpHealthStep — одна проверка; переключает резерв при необходимости.
+// dpHealthStep — одна проверка: резерв, а если не отвечают и резервные — временно DNS провайдера.
 func dpHealthStep() {
 	if !getSettings().DNSProfileAuto {
 		dpHealth.fails, dpHealth.oks = 0, 0
 		return
 	}
 	st := loadDPState()
-	if !dpHasFallback(st) {
+	if !dpHasFallback(st) && len(st.NoISP) == 0 && !st.ISPBack {
 		return
 	}
 	ok, why := dpPrimaryOK(st)
@@ -164,21 +164,75 @@ func dpHealthStep() {
 		dpHealth.fails, dpHealth.oks = dpHealth.fails+1, 0
 	}
 	switch {
-	case !st.FallbackOn && dpHealth.fails >= dpFailAfter:
-		if err := dpSetFallback(true); err != nil {
-			log.Printf("dns profile: fallback on: %v", err)
-			return
+	case !ok && dpHealth.fails >= dpFailAfter:
+		if dpHasFallback(st) && !st.FallbackOn {
+			if err := dpSetFallback(true); err != nil {
+				log.Printf("dns profile: fallback on: %v", err)
+				return
+			}
+			log.Printf("dns profile: primary servers do not answer (%s) — fallback servers added", why)
+			dpNote("Основные серверы DNS не отвечают — добавлены резервные.")
+			st = loadDPState()
 		}
-		log.Printf("dns profile: primary servers do not answer (%s) — fallback servers added", why)
-		dpNote("Основные серверы DNS не отвечают — добавлены резервные.")
-	case st.FallbackOn && dpHealth.oks >= dpOKAfter:
-		if err := dpSetFallback(false); err != nil {
-			log.Printf("dns profile: fallback off: %v", err)
-			return
+		if len(st.NoISP) > 0 && !st.ISPBack {
+			if fb, _ := dpServersOK(st, true); dpHasFallback(st) && fb {
+				return // резервные отвечают — DNS есть
+			}
+			if err := dpSetISPBack(true); err != nil {
+				log.Printf("dns profile: ISP DNS back: %v", err)
+				return
+			}
+			log.Printf("dns profile: no profile server answers (%s) — ISP DNS restored for now", why)
+			dpNote("Серверы профиля DNS не отвечают — DNS провайдера временно возвращён.")
 		}
-		log.Printf("dns profile: primary servers answer again — fallback servers removed")
-		dpNote("Основные серверы DNS снова отвечают — резервные убраны.")
+	case ok && dpHealth.oks >= dpOKAfter:
+		if st.FallbackOn {
+			if err := dpSetFallback(false); err != nil {
+				log.Printf("dns profile: fallback off: %v", err)
+				return
+			}
+			log.Printf("dns profile: primary servers answer again — fallback servers removed")
+			dpNote("Основные серверы DNS снова отвечают — резервные убраны.")
+		}
+		if st.ISPBack {
+			if err := dpSetISPBack(false); err != nil {
+				log.Printf("dns profile: ISP DNS off again: %v", err)
+				return
+			}
+			log.Printf("dns profile: profile servers answer again — ISP DNS off again")
+			dpNote("Серверы профиля DNS снова отвечают — DNS провайдера снова отключён.")
+		}
 	}
+}
+
+// dpSetISPBack — временно вернуть (on) или снова отключить DNS провайдера на подключениях,
+// где его отключила панель; список подключений сохраняется.
+func dpSetISPBack(on bool) error {
+	dpMu.Lock()
+	defer dpMu.Unlock()
+	st := loadDPState()
+	if !on && !getSettings().DNSNoISP {
+		st.NoISP = nil // галочку сняли, пока DNS провайдера был возвращён
+	}
+	for _, name := range st.NoISP {
+		var err error
+		if on {
+			if _, err = ndm("interface " + name + " ip name-servers"); err == nil {
+				ndm("interface " + name + " ipv6 name-servers")
+			}
+		} else if _, err = ndm("interface " + name + " no ip name-servers"); err == nil {
+			ndm("interface " + name + " no ipv6 name-servers")
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %s", name, shortErr(err))
+		}
+	}
+	if len(st.NoISP) > 0 {
+		ndm("system configuration save")
+	}
+	st.ISPBack = on
+	b, _ := json.Marshal(st)
+	return writeSecret(dpStatePath, b)
 }
 
 func dpNote(m string) {

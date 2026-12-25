@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -73,7 +74,7 @@ func TestDNSComponents(t *testing.T) {
 }
 
 func TestDNSProfileValidate(t *testing.T) {
-	p := dnsProfile{Version: 1, DoT: []dpDoT{{Address: "1.2.3.4", SNI: "dns.example.com"}}, DoH: []dpDoH{{URL: "https://dns.example.com/dns-query"}}}
+	p := dnsProfile{Version: 1, Rev: "r-1", DoT: []dpDoT{{Address: "1.2.3.4", SNI: "dns.example.com"}}, DoH: []dpDoH{{URL: "https://dns.example.com/dns-query"}}}
 	if err := p.validate(); err != nil || p.DoT[0].Port != 853 || p.DoH[0].Format != "dnsm" {
 		t.Fatal(err, p)
 	}
@@ -82,6 +83,8 @@ func TestDNSProfileValidate(t *testing.T) {
 		{Version: 1},
 		{Version: 1, DoT: []dpDoT{{Address: "dns.example.com"}}},
 		{Version: 1, DoT: []dpDoT{{Address: "1.2.3.4", SNI: "a b"}}},
+		{Version: 1, DoT: []dpDoT{{Address: "1.2.3.4"}}},
+		{Version: 1, Rev: "bad rev\n", DoT: []dpDoT{{Address: "1.2.3.4", SNI: "dns.example.com"}}},
 		{Version: 1, DoH: []dpDoH{{URL: "http://dns.example.com/q"}}},
 		{Version: 1, DoH: []dpDoH{{URL: "https://dns.example.com/q; reboot"}}},
 		{Version: 1, DoH: []dpDoH{{URL: "https://dns.example.com/q", Format: "xml"}}},
@@ -290,6 +293,43 @@ func TestDNSFallback(t *testing.T) {
 	}
 }
 
+func TestDNSISPBack(t *testing.T) {
+	tmp := t.TempDir()
+	oldSP := dpStatePath
+	dpStatePath = filepath.Join(tmp, "dp.json")
+	setMu.Lock()
+	oldSet := settings
+	settings.DNSProfileAuto, settings.DNSNoISP = true, true
+	setMu.Unlock()
+	oldT := dpProbeDoT
+	t.Cleanup(func() { dpStatePath = oldSP; dpProbeDoT = oldT; setMu.Lock(); settings = oldSet; setMu.Unlock() })
+	b, _ := json.Marshal(dpState{DoT: []dpDoT{{Address: "1.1.1.1", Port: 853, SNI: "x.example.com"}}, NoISP: []string{"GigabitEthernet1"}})
+	os.WriteFile(dpStatePath, b, 0600)
+	down := true
+	dpProbeDoT = func(dpDoT, time.Duration) error {
+		if down {
+			return errors.New("timeout")
+		}
+		return nil
+	}
+	dpHealth.fails, dpHealth.oks = 0, 0
+	cmds := fakeDNSNdm(t, dpVersion, dpWanRC)
+	for i := 0; i < 3; i++ {
+		dpHealthStep()
+	}
+	if st := loadDPState(); !st.ISPBack || !strings.HasPrefix(strings.Join(*cmds, "|"), "interface GigabitEthernet1 ip name-servers|") {
+		t.Fatal("ISP DNS not restored", st, *cmds)
+	}
+	down = false
+	cmds = fakeDNSNdm(t, dpVersion, dpWanRC)
+	for i := 0; i < 3; i++ {
+		dpHealthStep()
+	}
+	if st := loadDPState(); st.ISPBack || !strings.HasPrefix(strings.Join(*cmds, "|"), "interface GigabitEthernet1 no ip name-servers|") || len(st.NoISP) != 1 {
+		t.Fatal("ISP DNS not disabled again", st, *cmds)
+	}
+}
+
 func TestDNSWire(t *testing.T) {
 	q, id := dnsQuery("ya.ru")
 	if len(q) != 12+1+2+1+2+1+4 {
@@ -312,5 +352,35 @@ func TestSubHeaders(t *testing.T) {
 	}
 	if subHeaders(nil)["X-Hwid"] != h["X-Hwid"] {
 		t.Fatal("hwid not stable")
+	}
+}
+
+func TestAuditFixes(t *testing.T) {
+	// L2: ключ с отступом и [таблица] в конце — защищённые значения всё равно наверху
+	txt := fixLocal(" LISTEN_IP = \"0.0.0.0\"\nDOMAINS = [\"t.example.com\"]\n[extra]\nfoo = 1\n")
+	if strings.Contains(txt, "0.0.0.0") || strings.Index(txt, `LISTEN_IP = "127.0.0.1"`) > strings.Index(txt, "[extra]") ||
+		strings.Index(txt, "LISTEN_PORT") > strings.Index(txt, "[extra]") {
+		t.Fatal(txt)
+	}
+	// H3: workers — только число
+	if _, err := parseQWDTTLink("qwdtt://x?workers=%3Cimg%20src%3Dx%3E"); err == nil {
+		t.Fatal("html workers accepted")
+	}
+	// L3: локальные адреса
+	if !localIP(net.ParseIP("127.0.0.1")) || !localIP(net.ParseIP("192.168.1.1")) || localIP(net.ParseIP("8.8.8.8")) {
+		t.Fatal("localIP")
+	}
+	if subCheckRedirect(httptest.NewRequest("GET", "http://192.168.1.1/x", nil), nil) == nil {
+		t.Fatal("redirect to LAN allowed")
+	}
+	// L1: /api/test — только POST, метод PUT отклоняется
+	for _, m := range []string{"GET", "PUT"} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(m, "/api/test", nil)
+		r.Header.Set("X-Requested-With", "mdui")
+		handleAPI(w, r)
+		if w.Code != 405 {
+			t.Fatal(m, w.Code)
+		}
 	}
 }

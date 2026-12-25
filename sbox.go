@@ -844,8 +844,43 @@ func mhReplaceCore(core string) (string, error) {
 
 // sbGet — скачать подписку: напрямую, а если не вышло — через локальные SOCKS5: MasterDNS (18000)
 // и входы других туннелей/подписок вкладки (SingBox/Mihomo уже запущен). Возвращает, через что прошло.
+// subBlockLocal — подписка напрямую не ходит в локальную сеть и на сам роутер: имя может
+// резолвиться в 127.0.0.1 / 192.168.x.x, а сервер подписки — перенаправить туда (mhPublicURL
+// проверяет только адрес, записанный цифрами). var: тесты отключают.
+var subBlockLocal = true
+
+func localIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast()
+}
+
+var subTransport = &http.Transport{
+	ForceAttemptHTTP2:   true,
+	TLSHandshakeTimeout: 20 * time.Second,
+	IdleConnTimeout:     60 * time.Second,
+	DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+		d := &net.Dialer{Timeout: 30 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+			host, _, _ := net.SplitHostPort(address)
+			if ip := net.ParseIP(host); subBlockLocal && ip != nil && localIP(ip) {
+				return errors.New("адрес подписки указывает на локальную сеть")
+			}
+			return nil
+		}}
+		return d.DialContext(ctx, "tcp4", addr)
+	},
+}
+
+func subCheckRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("слишком много перенаправлений")
+	}
+	if subBlockLocal {
+		return mhPublicURL(req.URL.String())
+	}
+	return nil
+}
+
 func sbGet(req *http.Request, selfPort int) (*http.Response, string, error) {
-	c := &http.Client{Timeout: 20 * time.Second, Transport: transport4}
+	c := &http.Client{Timeout: 20 * time.Second, Transport: subTransport, CheckRedirect: subCheckRedirect}
 	r, err := c.Do(req)
 	if err == nil {
 		return r, "", nil
@@ -870,7 +905,7 @@ func sbGet(req *http.Request, selfPort int) (*http.Response, string, error) {
 		}
 		tried++
 		u, _ := url.Parse("socks5h://127.0.0.1:" + p)
-		pc := &http.Client{Timeout: 25 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u), TLSHandshakeTimeout: 20 * time.Second}}
+		pc := &http.Client{Timeout: 25 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u), TLSHandshakeTimeout: 20 * time.Second}, CheckRedirect: subCheckRedirect}
 		r2 := req.Clone(req.Context())
 		if resp, err := pc.Do(r2); err == nil {
 			name := "127.0.0.1:" + p

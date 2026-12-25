@@ -973,7 +973,7 @@ async function refresh(){
       tile(wg.rx!=null?fmtB(wg.rx):'—','Получено','',wg.tx!=null?'отправлено '+fmtB(wg.tx):'');
     let g='';
     if(r.name||r.peer)g+=row('Нода',esc(r.name||'')+(r.peer?' · '+esc(r.peer):''));
-    g+=row('Потоков',(r.workers||r.linkWorkers||'—')+(r.workers?' (задано в настройках)':' (из ссылки)'));
+    g+=row('Потоков',esc(r.workers||r.linkWorkers||'—')+(r.workers?' (задано в настройках)':' (из ссылки)'));
     g+=row('ID устройства',esc(r.deviceId||''));
     if(r.err)g+=row('Ошибка','<span style="color:var(--bad)">'+esc(r.err)+'</span>');
     if(r.crash)g+=row('Сбой','<span style="color:var(--bad)">'+esc(r.crash)+'</span>');
@@ -1270,7 +1270,7 @@ $('b-qwtest').onclick=async()=>{
 $('b-qwset').onclick=()=>{const st=(qwLast.settings)||{};
   $('qs-peer').value=st.peer||'';$('qs-peerh').textContent='Пусто — из ссылки'+(qwLast.linkPeer?': '+qwLast.linkPeer:'')+'. Смена сервера пересоздаст WireGuard.';
   $('qs-pass').value='';$('qs-passh').textContent=st.passSet?'Задан свой пароль. Пусто — не менять; «-» — вернуть пароль из ссылки.':'Пусто — пароль из ссылки (не показывается).';
-  $('qs-w').value=st.workers||'';$('qs-w').placeholder=qwLast.linkWorkers?'из ссылки: '+qwLast.linkWorkers:'из ссылки';$('qs-wh').textContent='Больше потоков — выше скорость, но больше нагрузка на роутер и VK.';
+  $('qs-w').value=st.workers||'';$('qs-w').placeholder=qwLast.linkWorkers?'из ссылки: '+String(qwLast.linkWorkers):'из ссылки';$('qs-wh').textContent='Больше потоков — выше скорость, но больше нагрузка на роутер и VK.';
   $('qs-cap').value=st.captcha||'auto';$('qs-ar').checked=!!st.autoRestart;$('qs-rh').value=String(st.restartH||0);
   $('qs-obfs').value=st.obfs||'audio';$('qs-auth').value=st.auth||'';$('qs-tt').value=st.turnTr||'';$('qs-dns').value=st.goDns&&st.goDns!=='yandex'?st.goDns:'';
   $('qs-dev').value=st.deviceId||'';$('qs-dev').placeholder=st.defDeviceId||'';$('qs-devh').textContent='На ноде разрешено ограниченное число устройств — меняйте, только если знаете зачем.';

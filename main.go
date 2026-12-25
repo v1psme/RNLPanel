@@ -236,11 +236,22 @@ func cfgGet(txt, k string) string {
 	return ""
 }
 
+var tomlTableRe = regexp.MustCompile(`(?m)^[ \t]*\[`)
+
+// cfgSet — задать ключ верхнего уровня. Ключ с отступом или в кавычках тоже заменяется (TOML это
+// допускает), а новый ставится до первой [таблицы]: дописанный в конец попал бы в неё.
 func cfgSet(txt, k, v string) string {
-	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(k) + `\s*=.*$`)
+	re := regexp.MustCompile(`(?m)^[ \t]*["']?` + regexp.QuoteMeta(k) + `["']?[ \t]*=.*$`)
 	line := k + " = " + v
 	if re.MatchString(txt) {
-		return re.ReplaceAllLiteralString(txt, line)
+		txt = re.ReplaceAllLiteralString(txt, line)
+		if loc := tomlTableRe.FindStringIndex(txt); loc == nil || strings.Index(txt, line) < loc[0] {
+			return txt
+		}
+		txt = re.ReplaceAllLiteralString(txt, "") // значение было внутри таблицы — переносим наверх
+	}
+	if loc := tomlTableRe.FindStringIndex(txt); loc != nil {
+		return txt[:loc[0]] + line + "\n" + txt[loc[0]:]
 	}
 	if txt != "" && !strings.HasSuffix(txt, "\n") {
 		txt += "\n"
@@ -588,8 +599,14 @@ func status() resp {
 	return st
 }
 
+var apiTestMu sync.Mutex // /api/test — не больше одной проверки за раз
+
 func handleAPI(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodPost && r.Header.Get("X-Requested-With") != "mdui" {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost && r.Method != http.MethodHead {
+		jsonOut(w, 405, resp{"error": "method not allowed"})
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-Requested-With") != "mdui" {
 		jsonOut(w, 403, resp{"error": "bad request"})
 		return
 	}
@@ -820,6 +837,15 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case "/api/test":
+		if r.Method != http.MethodPost {
+			jsonOut(w, 405, resp{"error": "только POST"})
+			return
+		}
+		if !apiTestMu.TryLock() {
+			jsonOut(w, 429, resp{"error": "проверка уже идёт"})
+			return
+		}
+		defer apiTestMu.Unlock()
 		px, _ := url.Parse("socks5://127.0.0.1:" + socksPrt)
 		c := &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(px)}}
 		t0 := time.Now()
@@ -834,7 +860,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		t1 := time.Now()
 		var n int64
 		if r2, err := c.Get("https://speed.cloudflare.com/__down?bytes=300000"); err == nil {
-			n, _ = io.Copy(io.Discard, r2.Body)
+			n, _ = io.Copy(io.Discard, io.LimitReader(r2.Body, 1<<20))
 			r2.Body.Close()
 		}
 		sp := float64(n) / time.Since(t1).Seconds() / 1024
