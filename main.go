@@ -695,6 +695,10 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 400, resp{"error": "неверный запрос"})
 			return
 		}
+		if sgBlocked(r.URL.Path, in.Action) {
+			jsonOut(w, 403, resp{"error": errNeedSub.Error()})
+			return
+		}
 		out, err := handleQWRun(in)
 		if err != nil {
 			jsonOut(w, 400, resp{"error": err.Error()})
@@ -713,6 +717,10 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 400, resp{"error": "неверный запрос"})
 			return
 		}
+		if sgBlocked(r.URL.Path, in.Action) {
+			jsonOut(w, 403, resp{"error": errNeedSub.Error()})
+			return
+		}
 		out, err := handleAmnezia(in)
 		if err != nil {
 			jsonOut(w, 400, resp{"error": err.Error()})
@@ -729,6 +737,10 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		var in ftInput
 		if r.Method != http.MethodPost || readJSON(r, &in) != nil {
 			jsonOut(w, 400, resp{"error": "неверный запрос"})
+			return
+		}
+		if sgBlocked(r.URL.Path, in.Action) {
+			jsonOut(w, 403, resp{"error": errNeedSub.Error()})
 			return
 		}
 		out, err := handleFTRun(in)
@@ -873,6 +885,10 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "/api/action":
 		var in struct{ Action string }
 		readJSON(r, &in)
+		if sgBlocked(r.URL.Path, in.Action) {
+			jsonOut(w, 403, resp{"error": errNeedSub.Error()})
+			return
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		switch in.Action {
@@ -1124,6 +1140,10 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 400, resp{"error": "неверный запрос"})
 			return
 		}
+		if sgBlocked(r.URL.Path, in.Action) {
+			jsonOut(w, 403, resp{"error": errNeedSub.Error()})
+			return
+		}
 		if err := startXKeenJob(in.Action, in.Version); err != nil {
 			jsonOut(w, 409, resp{"error": err.Error()})
 			return
@@ -1348,6 +1368,7 @@ func main() {
 	go resLoop()
 	go qwLoop()
 	go amLoop()
+	go subGateLoop()
 	go mdWatchLoop()
 	go sbRefreshLoop()
 	go ftLoop()

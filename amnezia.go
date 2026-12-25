@@ -526,10 +526,16 @@ func amStep() {
 	st := am
 	amMu.Unlock()
 	src, paired := amSource()
-	if !paired && !st.Off {
-		// токен отозван (401) или роутер отвязан: работаем на последних настройках, подключение не трогаем
-		if st.Iface != "" {
-			amHealth(st.Iface)
+	if !paired {
+		// роутер не привязан (отвязан или токен отозван): без подписки канал не работает — подключение
+		// выключается, но не удаляется; после привязки конфиг применяется заново и оно поднимается
+		if st.Iface != "" && st.ConfSum != "" {
+			setWGUp(st.Iface, false)
+			amMu.Lock()
+			am.ConfSum, am.Check, am.Down = "", "выключен: роутер не привязан к подписке", false
+			amSave()
+			amMu.Unlock()
+			log.Printf("amnezia: %s down — router is not paired to a subscription", st.Iface)
 		}
 		return
 	}

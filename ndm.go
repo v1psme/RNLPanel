@@ -357,7 +357,7 @@ func watchdogLoop() {
 		case <-time.After(time.Duration(getSettings().WatchInterval) * time.Second):
 		case <-wdWake:
 		}
-		if !getSettings().Watchdog {
+		if !getSettings().Watchdog || subLocked() { // без подписки MasterDNS остановлен — не о чем сообщать
 			continue
 		}
 		p := findProxy()
