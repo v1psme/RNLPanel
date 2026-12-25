@@ -54,11 +54,13 @@ type amState struct {
 	Since   int64  `json:"since,omitempty"` // когда применён текущий конфиг (unix)
 	Need    string `json:"need,omitempty"`
 	// подключение с тем же сервером и адресом, созданное до панели: не дублируем, предлагаем передать панели
-	Found     string `json:"found,omitempty"`
-	FoundDesc string `json:"foundDesc,omitempty"`
-	Adopt     string `json:"adopt,omitempty"`  // пользователь согласился передать его панели
-	Old       string `json:"old,omitempty"`    // другие ручные подключения к тому же серверу (старые версии)   // какую версию AmneziaWG выбрать в личном кабинете
-	Policy    string `json:"policy,omitempty"` // политика, где канал стоит первым (выбирает пользователь)
+	Found     string   `json:"found,omitempty"`
+	FoundDesc string   `json:"foundDesc,omitempty"`
+	Adopt     string   `json:"adopt,omitempty"`    // пользователь согласился передать его панели
+	Old       string   `json:"old,omitempty"`      // другие ручные подключения к тому же серверу (старые версии)   // какую версию AmneziaWG выбрать в личном кабинете
+	Policy    string   `json:"policy,omitempty"`   // устарело (одна политика) — переносится в Policies
+	Policies  []string `json:"policies,omitempty"` // политики, где канал держится первым
+	PolSet    bool     `json:"polSet,omitempty"`   // пользователь выбирал сам (иначе берутся политики, где канал уже стоит)
 	// проверка связи: канал считается сломанным, только если сайт открывается через основное подключение
 	NotifyOff bool   `json:"notifyOff,omitempty"` // не сообщать о поломке в Telegram
 	Down      bool   `json:"down,omitempty"`      // о поломке уже сообщено
@@ -437,12 +439,10 @@ func amHasBackup(s *amSite) bool {
 	return false
 }
 
-// amPinFirst — канал первым в выбранной пользователем политике (если она есть и не служебная).
+// amPinFirst — канал первым в своих политиках. Пока пользователь сам не выбирал, своими считаются
+// политики, где канал уже стоит (например, подключение, созданное до панели).
 func amPinFirst(iface string) {
-	amMu.Lock()
-	p := am.Policy
-	amMu.Unlock()
-	if p == "" || iface == "" {
+	if iface == "" {
 		return
 	}
 	rc, err := ndm("show running-config")
@@ -450,17 +450,36 @@ func amPinFirst(iface string) {
 		return
 	}
 	pols, _ := parsePolicies(rc)
+	amMu.Lock()
+	if am.Policy != "" && len(am.Policies) == 0 { // старое состояние
+		am.Policies, am.Policy, am.PolSet = []string{am.Policy}, "", true
+		amSave()
+	}
+	if !am.PolSet && len(am.Policies) == 0 {
+		for _, x := range pols {
+			if !x.Protected && slices.Contains(x.Permits, iface) {
+				am.Policies = append(am.Policies, x.Name)
+			}
+		}
+		if len(am.Policies) > 0 {
+			log.Printf("amnezia: %s already in policies %v — keeping it first there", iface, am.Policies)
+			amSave()
+		}
+	}
+	want := append([]string(nil), am.Policies...)
+	amMu.Unlock()
+	changed := false
 	for _, x := range pols {
-		if x.Name != p || x.Protected {
+		if x.Protected || !slices.Contains(want, x.Name) || (len(x.Permits) > 0 && x.Permits[0] == iface) {
 			continue
 		}
-		if len(x.Permits) > 0 && x.Permits[0] == iface {
-			return
+		if _, err := ndm("ip policy " + x.Name + " permit global " + iface + " order 0"); err == nil {
+			changed = true
+			log.Printf("amnezia: %s first in policy %s", iface, x.Name)
 		}
-		if _, err := ndm("ip policy " + p + " permit global " + iface + " order 0"); err == nil {
-			ndm("system configuration save")
-			log.Printf("amnezia: %s first in policy %s", iface, p)
-		}
+	}
+	if changed {
+		ndm("system configuration save")
 	}
 }
 
@@ -726,13 +745,17 @@ func amStatus() resp {
 	src, paired := amSource()
 	fw, lvl := amFirmware()
 	r := resp{"firmware": fw, "awgMax": awgLevelName[lvl], "paired": paired, "off": st.Off, "iface": st.Iface, "backup": st.Backup, "err": st.Err, "warn": st.Warn,
-		"need": st.Need, "found": st.Found, "foundDesc": st.FoundDesc, "old": st.Old, "policy": st.Policy, "notify": !st.NotifyOff, "down": st.Down, "check": st.Check, "checkAt": st.CheckAt}
+		"need": st.Need, "found": st.Found, "foundDesc": st.FoundDesc, "old": st.Old, "pinned": st.Policies, "notify": !st.NotifyOff, "down": st.Down, "check": st.Check, "checkAt": st.CheckAt}
 	if rc, err := ndm("show running-config"); err == nil {
 		pols, _ := parsePolicies(rc)
 		var list []resp
 		for _, p := range pols {
 			if !p.Protected {
-				list = append(list, resp{"name": p.Name, "desc": p.Desc})
+				pos := slices.Index(p.Permits, st.Iface) // место канала в политике (0 — первый), -1 — нет
+				if st.Iface == "" {
+					pos = -1
+				}
+				list = append(list, resp{"name": p.Name, "desc": p.Desc, "pos": pos, "pinned": slices.Contains(st.Policies, p.Name)})
 			}
 		}
 		r["policies"] = list
@@ -753,10 +776,11 @@ func amStatus() resp {
 }
 
 type amInput struct {
-	Action string `json:"action"`
-	Size   int    `json:"size"`
-	Policy string `json:"policy"`
-	On     bool   `json:"on"`
+	Action   string   `json:"action"`
+	Size     int      `json:"size"`
+	Policy   string   `json:"policy"`
+	Policies []string `json:"policies"`
+	On       bool     `json:"on"`
 }
 
 func handleAmnezia(in amInput) (any, error) {
@@ -776,13 +800,17 @@ func handleAmnezia(in amInput) (any, error) {
 		}
 		return "Amnezia VPN включён: подключение создаётся по конфигу из подписки.", nil
 	case "policy", "createPolicy":
-		name := in.Policy
 		rc, err := ndm("show running-config")
 		if err != nil {
 			return nil, errors.New("не удалось прочитать конфигурацию Keenetic")
 		}
 		pols, _ := parsePolicies(rc)
+		amMu.Lock()
+		amLoad()
+		want := append([]string(nil), am.Policies...)
+		amMu.Unlock()
 		if in.Action == "createPolicy" {
+			name := ""
 			for _, p := range pols {
 				if strings.EqualFold(p.Desc, "amnezia") && !p.Protected {
 					name = p.Name // уже есть — взять её
@@ -803,26 +831,37 @@ func handleAmnezia(in amInput) (any, error) {
 					return nil, errors.New("политика создана, но Keenetic её не показал — обновите страницу")
 				}
 			}
-		} else if name != "" {
-			ok := false
-			for _, p := range pols {
-				ok = ok || (p.Name == name && !p.Protected)
+			if !slices.Contains(want, name) {
+				want = append(want, name)
 			}
-			if !ok {
-				return nil, errors.New("политика не найдена")
+		} else {
+			want = nil
+			for _, n := range in.Policies {
+				ok := false
+				for _, p := range pols {
+					ok = ok || (p.Name == n && !p.Protected)
+				}
+				if !ok {
+					return nil, fmt.Errorf("политика %s не найдена", n)
+				}
+				if !slices.Contains(want, n) {
+					want = append(want, n)
+				}
 			}
 		}
 		amMu.Lock()
-		amLoad()
-		am.Policy = name
+		am.Policies, am.Policy, am.PolSet = want, "", true
 		amSave()
 		iface := am.Iface
 		amMu.Unlock()
-		if name == "" {
-			return "Политика для Amnezia не выбрана: канал работает, но ни в одну политику не ставится.", nil
+		if len(want) == 0 {
+			return "Amnezia VPN не закреплён ни в одной политике: панель не меняет порядок каналов.", nil
 		}
 		amPinFirst(iface)
-		return "Amnezia VPN стоит первым в политике " + name + ". Устройства для неё выберите на вкладке «Политики».", nil
+		if in.Action == "createPolicy" {
+			return "Политика «amnezia» готова, Amnezia VPN в ней первым. Устройства для неё выберите на вкладке «Политики».", nil
+		}
+		return fmt.Sprintf("Amnezia VPN держится первым в политиках: %d.", len(want)), nil
 	case "notify":
 		amMu.Lock()
 		amLoad()

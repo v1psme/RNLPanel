@@ -93,7 +93,7 @@ func TestAmneziaStep(t *testing.T) {
 	defer func() { ndm, rnDir, amProbe = oldNdm, oldDir, oldProbe }()
 	amProbe = func(string) error { return nil }
 	rnDir = t.TempDir()
-	amLd, am = true, amState{Policy: "Policy0"}
+	amLd, am = true, amState{Policies: []string{"Policy0"}, PolSet: true}
 	live := map[string]string{"Wireguard0": "central"}
 	permits := []string{"Wireguard0"}
 	var cmds []string
@@ -395,7 +395,10 @@ func TestAmneziaAdoptExisting(t *testing.T) {
 		switch {
 		case cmd == "show running-config":
 			return "interface Wireguard4\n    description \"" + desc["Wireguard4"] + "\"\n    ip address 10.113.0.22 255.255.255.255\n    wireguard peer d29ybGQgaGVsbG8gd29ybGQgaGVsbG8gd29ybGQgaGU=\n    !\n!\n" +
-				"interface Wireguard2\n    description old-awg\n    ip address 10.113.0.99 255.255.255.255\n    wireguard peer d29ybGQgaGVsbG8gd29ybGQgaGVsbG8gd29ybGQgaGU=\n    !\n!\n", nil
+				"interface Wireguard2\n    description old-awg\n    ip address 10.113.0.99 255.255.255.255\n    wireguard peer d29ybGQgaGVsbG8gd29ybGQgaGVsbG8gd29ybGQgaGU=\n    !\n!\n" +
+				"ip policy Policy0\n    description wg0\n    permit global Wireguard4\n    permit global Proxy1\n!\n" +
+				"ip policy Policy3\n    description wg_asics\n    permit global Proxy1\n    permit global Wireguard4\n!\n" +
+				"ip policy Policy5\n    description other\n    permit global Proxy1\n!\n", nil
 		case strings.HasPrefix(cmd, "show interface "):
 			n := strings.TrimPrefix(cmd, "show interface ")
 			if d, ok := desc[n]; ok {
@@ -439,5 +442,10 @@ func TestAmneziaAdoptExisting(t *testing.T) {
 	if am.Iface != "Wireguard4" || am.Found != "" || strings.Contains(j, "Wireguard0") || strings.Contains(j, "ip global auto") ||
 		!strings.Contains(j, "Wireguard4 wireguard asc") || !strings.HasPrefix(desc["Wireguard4"], "RN Amnezia") {
 		t.Fatalf("%+v\n%s", am, j)
+	}
+	// уже стоял в wg0 (первым) и wg_asics (вторым): обе политики — его, в wg_asics поднят первым, в чужую не добавлен
+	if strings.Join(am.Policies, ",") != "Policy0,Policy3" || !strings.Contains(j, "ip policy Policy3 permit global Wireguard4 order 0") ||
+		strings.Contains(j, "ip policy Policy0 permit") || strings.Contains(j, "Policy5") {
+		t.Fatalf("%v\n%s", am.Policies, j)
 	}
 }
