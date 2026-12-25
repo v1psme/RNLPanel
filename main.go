@@ -640,6 +640,7 @@ func status() resp {
 		"clients":    clientsStatus(),
 		"qwrun":      qwRunStatus(),
 		"amnezia":    amStatus(),
+		"keys":       keysStatus(),
 		"ftrun":      ftRunStatus(),
 	}
 	if pid != "" {
@@ -706,6 +707,20 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		} else {
 			jsonOut(w, 200, out)
 		}
+
+	case "/api/keys":
+		var in keysInput
+		if r.Method != http.MethodPost || readJSON(r, &in) != nil {
+			jsonOut(w, 400, resp{"error": "неверный запрос"})
+			return
+		}
+		log.Printf("keys %s %s from %s", in.Action, in.Ch, clientIP(r))
+		msg, err := handleKeys(in)
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		jsonOut(w, 200, resp{"ok": true, "message": msg})
 
 	case "/api/amnezia":
 		var in amInput

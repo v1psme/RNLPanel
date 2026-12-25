@@ -257,9 +257,8 @@ func loadDevice() {
 		}
 	}
 	if b, err := os.ReadFile(siteCfgPath); err == nil {
-		var c SiteConfig
-		if json.Unmarshal(b, &c) == nil {
-			devState.cfg = &c
+		if c, err := effectiveConfig(b); err == nil {
+			devState.cfg, liveRaw = c, b
 		}
 	}
 }
@@ -486,6 +485,7 @@ func unpairDevice() string {
 	dev.SubscriptionName = ""
 	saveDevice()
 	devState.cfg, devState.lastErr, devState.subNote, devState.mdnsNote = nil, "", "", ""
+	liveRaw = nil
 	devMu.Unlock()
 	os.Remove(siteCfgPath)
 	evMu.Lock()
@@ -497,7 +497,12 @@ func unpairDevice() string {
 // ---------- конфигурация ----------
 
 // pollConfig запрашивает конфиг и применяет его. Возвращает короткий итог для пользователя.
-func pollConfig() (string, error) {
+func pollConfig() (string, error) { return pollConfigX(true) }
+
+// pollConfigNoAuto — то же без перезапуска FreeTurn/qwdtt на новых ключах (кнопка загрузки делает это сама).
+func pollConfigNoAuto() (string, error) { return pollConfigX(false) }
+
+func pollConfigX(restart bool) (string, error) {
 	pollMu.Lock()
 	defer pollMu.Unlock()
 	devMu.Lock()
@@ -552,8 +557,13 @@ func pollConfig() (string, error) {
 	if err := writeSecret(siteCfgPath, b); err != nil {
 		return "", err
 	}
+	eff, err := effectiveConfig(b) // каналы без автопроверки — на закреплённых ключах
+	if err != nil {
+		return "", err
+	}
 	devMu.Lock()
-	devState.cfg = &c
+	old := liveRaw
+	devState.cfg, liveRaw = eff, b
 	amKick()
 	if e := h.Get("ETag"); e != "" {
 		dev.ETag = e
@@ -565,7 +575,11 @@ func pollConfig() (string, error) {
 	}
 	saveDevice()
 	devMu.Unlock()
-	return applySiteConfig(&c), nil
+	msg := applySiteConfig(eff)
+	if restart {
+		keysAfterPoll(keysChanged(old, b))
+	}
+	return msg, nil
 }
 
 // applySiteConfig применяет блоки конфига. FreeTurn и qwdtt пока только показываются:

@@ -1,0 +1,336 @@
+// Ключи каналов из подписки RedNetLine.
+//
+// В каждом канале (MasterDNS, FreeTurn, qwdtt, Amnezia VPN) — кнопка «Загрузить ключи из подписки» и
+// галочка «Проверять ключи автоматически» (по умолчанию включена). С галочкой канал следит за
+// подпиской: новые ключи с сайта применяются сами. Без неё канал работает на последних загруженных
+// ключах: блок канала из конфига сайта запоминается (rnDir/keys.json, 0600) и подставляется вместо
+// свежего, пока пользователь не нажмёт кнопку. Над каналами — «Синхронизировать подписки
+// установленных модулей»: то же, что кнопка, для всех установленных.
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+	"sync"
+)
+
+var keyChannels = []string{"masterdns", "freeturn", "qwdtt", "amnezia"}
+
+var keyNames = map[string]string{"masterdns": "MasterDNS", "freeturn": "FreeTurn", "qwdtt": "qwdtt", "amnezia": "Amnezia VPN"}
+
+type keysState struct {
+	Off    map[string]bool            `json:"off,omitempty"`    // автопроверка выключена
+	Pinned map[string]json.RawMessage `json:"pinned,omitempty"` // блок канала, на котором он держится
+}
+
+var (
+	keysMu   sync.Mutex
+	keysPath = func() string { return rnDir + "/keys.json" }
+	liveRaw  []byte // конфиг сайта как пришёл (devState.cfg — с подставленными закреплёнными блоками)
+)
+
+func keysLoad() keysState {
+	var k keysState
+	if b, err := os.ReadFile(keysPath()); err == nil {
+		json.Unmarshal(b, &k)
+	}
+	if k.Off == nil {
+		k.Off = map[string]bool{}
+	}
+	if k.Pinned == nil {
+		k.Pinned = map[string]json.RawMessage{}
+	}
+	return k
+}
+
+func keysSave(k keysState) error {
+	b, _ := json.MarshalIndent(k, "", "  ")
+	return writeSecret(keysPath(), b) // в блоках — ключи и ссылки
+}
+
+func keysAuto(ch string) bool {
+	keysMu.Lock()
+	defer keysMu.Unlock()
+	return !keysLoad().Off[ch]
+}
+
+func rawBlocks(raw []byte) map[string]json.RawMessage {
+	m := map[string]json.RawMessage{}
+	json.Unmarshal(raw, &m)
+	return m
+}
+
+// effectiveConfig — конфиг сайта, где у каналов без автопроверки стоит закреплённый блок.
+// Блока ещё нет (галочку сняли до первого конфига) — закрепляется пришедший.
+func effectiveConfig(raw []byte) (*SiteConfig, error) {
+	keysMu.Lock()
+	defer keysMu.Unlock()
+	k := keysLoad()
+	m := rawBlocks(raw)
+	changed := false
+	for _, ch := range keyChannels {
+		if !k.Off[ch] {
+			continue
+		}
+		if p, ok := k.Pinned[ch]; ok {
+			m[ch] = p
+		} else if b, ok := m[ch]; ok {
+			k.Pinned[ch], changed = b, true
+		}
+	}
+	if changed {
+		keysSave(k)
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	var c SiteConfig
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// keysRefresh — пересобрать devState.cfg из последнего конфига сайта (после смены галочки или закрепления).
+func keysRefresh() {
+	devMu.Lock()
+	raw := liveRaw
+	devMu.Unlock()
+	if raw == nil {
+		return
+	}
+	if c, err := effectiveConfig(raw); err == nil {
+		devMu.Lock()
+		devState.cfg = c
+		devMu.Unlock()
+		amKick()
+	}
+}
+
+// keysChanged — у каких каналов с автопроверкой блок на сайте изменился.
+func keysChanged(oldRaw, newRaw []byte) []string {
+	if oldRaw == nil {
+		return nil
+	}
+	o, n := rawBlocks(oldRaw), rawBlocks(newRaw)
+	var out []string
+	for _, ch := range keyChannels {
+		if keysAuto(ch) && !bytes.Equal(o[ch], n[ch]) {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
+func keyInstalled(ch string) bool {
+	switch ch {
+	case "masterdns":
+		return componentInstalled(binPath)
+	case "freeturn":
+		return ftSpec.installed() != ""
+	case "qwdtt":
+		return qwSpec.installed() != ""
+	case "amnezia":
+		_, lvl := amFirmware()
+		return lvl != 0 // AmneziaWG — штатный Keenetic, нужна прошивка 4.2+
+	}
+	return false
+}
+
+// keysRestart — применить новые ключи к уже запущенному клиенту (FreeTurn, qwdtt берут их при запуске).
+var keysRestart = func(ch string) (string, error) {
+	switch ch {
+	case "freeturn":
+		ftMu.Lock()
+		ftLoad()
+		on := ft.Enabled
+		ftMu.Unlock()
+		if on && !isManual("freeturn") {
+			return ftStart("")
+		}
+	case "qwdtt":
+		qwMu.Lock()
+		qwLoad()
+		on, node := qw.Enabled, qw.Node
+		qwMu.Unlock()
+		if on && !isManual("qwdtt") {
+			return qwStart(node, -1)
+		}
+	case "amnezia":
+		amMu.Lock()
+		amLoad()
+		am.ConfSum = ""
+		amSave()
+		amMu.Unlock()
+		amKick()
+	case "masterdns":
+		devMu.Lock()
+		c := devState.cfg
+		devMu.Unlock()
+		if c != nil {
+			return applySiteConfig(c), nil
+		}
+	}
+	return "", nil
+}
+
+// keysAfterPoll — сайт прислал новый конфиг: перезапустить FreeTurn/qwdtt, если их ключи сменились
+// (MasterDNS применяет applySiteConfig, Amnezia — amStep).
+func keysAfterPoll(changed []string) {
+	for _, ch := range changed {
+		if ch != "freeturn" && ch != "qwdtt" {
+			continue
+		}
+		if msg, err := keysRestart(ch); err != nil {
+			log.Printf("%s: new keys from subscription: %v", ch, err)
+		} else if msg != "" {
+			log.Printf("%s: new keys from subscription applied", ch)
+		}
+	}
+}
+
+// keysLoadFromSub — «Загрузить ключи из подписки» для каналов chs: свежий конфиг с сайта, ручные
+// ключи канала убираются, закреплённый блок (если автопроверка выключена) заменяется новым, клиент
+// перезапускается на новых ключах.
+func keysLoadFromSub(chs []string) (string, error) {
+	if !isPaired() {
+		return "", errors.New("сначала привяжите роутер к подписке RedNetLine: «Настройки» → «Подписка»")
+	}
+	for _, ch := range chs {
+		switch ch {
+		case "freeturn", "qwdtt":
+			if isManual(ch) {
+				clearManual(ch)
+			}
+		case "masterdns":
+			devMu.Lock()
+			delete(dev.Manual, "masterdns")
+			saveDevice()
+			devMu.Unlock()
+		}
+	}
+	devMu.Lock()
+	dev.ETag = "" // конфиг целиком, а не 304
+	devMu.Unlock()
+	if _, err := pollConfigNoAuto(); err != nil {
+		return "", err
+	}
+	devMu.Lock()
+	m := rawBlocks(liveRaw)
+	devMu.Unlock()
+	keysMu.Lock()
+	k := keysLoad()
+	for _, ch := range chs {
+		if k.Off[ch] {
+			if b, ok := m[ch]; ok {
+				k.Pinned[ch] = b
+			} else {
+				delete(k.Pinned, ch)
+			}
+		}
+	}
+	keysSave(k)
+	keysMu.Unlock()
+	keysRefresh()
+	var out []string
+	for _, ch := range chs {
+		name := keyNames[ch]
+		if b, ok := m[ch]; !ok || string(b) == "null" {
+			out = append(out, name+": в подписке нет")
+			continue
+		}
+		msg, err := keysRestart(ch)
+		switch {
+		case err != nil:
+			out = append(out, name+": ключи загружены, но запуск не удался — "+err.Error())
+		case ch == "masterdns" && msg != "":
+			out = append(out, strings.TrimSpace(strings.TrimRight(strings.TrimSpace(msg), ".")))
+		default:
+			out = append(out, name+": ключи загружены")
+		}
+		log.Printf("keys: %s loaded from subscription", ch)
+	}
+	return strings.Join(out, ". ") + ".", nil
+}
+
+type keysInput struct {
+	Action string `json:"action"`
+	Ch     string `json:"ch"`
+	On     bool   `json:"on"`
+}
+
+func handleKeys(in keysInput) (string, error) {
+	known := false
+	for _, c := range keyChannels {
+		known = known || c == in.Ch
+	}
+	switch in.Action {
+	case "sync":
+		var chs []string
+		for _, ch := range keyChannels {
+			if keyInstalled(ch) {
+				chs = append(chs, ch)
+			}
+		}
+		if len(chs) == 0 {
+			return "", errors.New("нет установленных модулей")
+		}
+		return keysLoadFromSub(chs)
+	case "load":
+		if !known {
+			return "", errors.New("неизвестный канал")
+		}
+		if !keyInstalled(in.Ch) {
+			return "", fmt.Errorf("сначала установите %s", keyNames[in.Ch])
+		}
+		return keysLoadFromSub([]string{in.Ch})
+	case "auto":
+		if !known {
+			return "", errors.New("неизвестный канал")
+		}
+		devMu.Lock()
+		live := rawBlocks(liveRaw)[in.Ch]
+		devMu.Unlock()
+		keysMu.Lock()
+		k := keysLoad()
+		stale := in.On && k.Off[in.Ch] && !bytes.Equal(k.Pinned[in.Ch], live)
+		if in.On {
+			delete(k.Off, in.Ch)
+			delete(k.Pinned, in.Ch)
+		} else {
+			k.Off[in.Ch] = true
+			delete(k.Pinned, in.Ch) // закрепится текущий блок с сайта
+		}
+		err := keysSave(k)
+		keysMu.Unlock()
+		if err != nil {
+			return "", err
+		}
+		keysRefresh()
+		if in.On {
+			if stale {
+				keysRestart(in.Ch) // ключи на сайте сменились, пока автопроверка была выключена
+			}
+			return keyNames[in.Ch] + ": ключи проверяются автоматически — новые из подписки применяются сами.", nil
+		}
+		return keyNames[in.Ch] + ": автопроверка выключена — канал работает на текущих ключах, новые загружаются кнопкой.", nil
+	}
+	return "", errors.New("неизвестное действие")
+}
+
+func keysStatus() resp {
+	keysMu.Lock()
+	k := keysLoad()
+	keysMu.Unlock()
+	r := resp{}
+	for _, ch := range keyChannels {
+		r[ch] = resp{"auto": !k.Off[ch], "installed": keyInstalled(ch)}
+	}
+	return r
+}

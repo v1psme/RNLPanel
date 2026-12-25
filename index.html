@@ -120,6 +120,8 @@ button:disabled{cursor:not-allowed}
 .spin{display:inline-block;width:13px;height:13px;margin-right:8px;vertical-align:-2px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:spin .8s linear infinite}
 .hint{color:var(--mut);font-size:12.5px;margin:6px 0 0}
 .warn{color:var(--warn)}
+.keys[hidden]{display:none}
+.keys{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--line,rgba(127,127,127,.25))}
 details>summary{cursor:pointer;list-style:none}
 details>summary::-webkit-details-marker{display:none}
 .sec{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
@@ -301,6 +303,8 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
   <!-- ================= Каналы ================= -->
   <div data-view="ch">
     <h1>Каналы</h1>
+    <div class="acts" style="margin:0 0 10px"><button class="o" id="b-ksync">Синхронизировать подписки установленных модулей</button> <span class="hint" id="ksync-h"></span></div>
+    <div id="ksm" class="msg"></div>
     <div class="sub">Резервные выходы роутера: MasterDNS через DNS (работает при белых списках, медленно), FreeTurn и qwdtt через звонки VK, XKeen</div>
     <div class="split">
       <div>
@@ -947,6 +951,7 @@ async function refresh(){
   offlineAt=0;lastOkAt=Date.now();$('offl').hidden=true;
   last=s;
   const up=s.up,u=s.updates||{},cl=s.clients||{},d=s.device||{},xk=s.xkeen||{};
+  rKeys(s);
   /* список каналов */
   const mdState=!s.binary?'r':s.running?(up?'g':'y'):'r';
   const mdSub=!s.binary?'не установлен':s.running?(up?'работает'+(s.valid?' · '+s.valid:''):'подключается'):'остановлен';
@@ -1344,6 +1349,23 @@ let amLast={};
 $('b-amon').onclick=()=>act($('amm'),()=>api('/api/amnezia',{action:'on'}),'Включаю…');
 $('b-amoff').onclick=()=>askThen('Выключить Amnezia VPN? Его подключение WireGuard будет удалено из Keenetic, политика перейдёт на следующий канал.',()=>act($('amm'),()=>api('/api/amnezia',{action:'off'}),'Выключаю…'),'Выключить',true);
 $('b-amcp').onclick=()=>act($('amm'),()=>api('/api/amnezia',{action:'createPolicy'}),'Создаю политику…');
+/* ключи из подписки: кнопка и автопроверка в каждом канале */
+['masterdns','freeturn','qwdtt','amnezia'].forEach(k=>{const c=document.querySelector(`[data-ch="${k}"]`);if(!c)return;
+  const d=document.createElement('div');d.className='keys';d.dataset.keys=k;
+  d.innerHTML=`<button class="o" data-kload="${k}">Загрузить ключи из подписки</button><label class="chk"><input type="checkbox" data-kauto="${k}"> Проверять ключи автоматически</label><span class="hint" data-knote="${k}"></span><div class="msg" data-kmsg="${k}" style="flex-basis:100%"></div>`;
+  c.appendChild(d);
+  d.querySelector('[data-kload]').onclick=()=>act(d.querySelector('[data-kmsg]'),()=>api('/api/keys',{action:'load',ch:k}),'Загружаю ключи из подписки…');
+  d.querySelector('[data-kauto]').onchange=e=>act(d.querySelector('[data-kmsg]'),()=>api('/api/keys',{action:'auto',ch:k,on:e.target.checked}));
+});
+$('b-ksync').onclick=()=>act($('ksm'),()=>api('/api/keys',{action:'sync'}),'Синхронизирую подписки…');
+function rKeys(s){const ks=s.keys||{},paired=!!(s.device||{}).paired;let any=false;
+  for(const k in ks){const d=document.querySelector(`.keys[data-keys="${k}"]`);if(!d)continue;const x=ks[k];
+    d.hidden=!x.installed;any=any||x.installed;
+    const b=d.querySelector('[data-kload]'),a=d.querySelector('[data-kauto]');
+    b.disabled=!paired;a.disabled=!paired;if(document.activeElement!==a)a.checked=x.auto!==false;
+    d.querySelector('[data-knote]').textContent=!paired?'Сначала привяжите подписку: «Настройки» → «Подписка»':x.auto===false?'новые ключи — только кнопкой':'';}
+  $('b-ksync').disabled=!paired||!any;
+  $('ksync-h').textContent=!paired?'Сначала привяжите подписку: «Настройки» → «Подписка»':!any?'нет установленных модулей':'';}
 $('am-notify').onchange=()=>act($('amm'),()=>api('/api/amnezia',{action:'notify',on:$('am-notify').checked}));
 $('b-amapply').onclick=()=>act($('amm'),()=>api('/api/amnezia',{action:'apply'}),'Применяю…');
 $('b-amtest').onclick=async()=>{
