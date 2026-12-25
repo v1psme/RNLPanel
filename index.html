@@ -1116,7 +1116,8 @@ async function refresh(){
     // обновление — та версия, которую поставит кнопка (для ядра — только из зеркала подписки)
     const upd=(cur,tgt,btn,checked)=>tgt&&nv(tgt)!==nv(cur)?'<span class="warn">доступно обновление '+esc(nv(tgt))+'</span> <button class="mini" data-x="'+btn+'">Обновить</button>':'<span class="hint" style="margin:0">'+(checked?'обновлений нет':'версии ещё не проверены')+'</span>';
     let v='';
-    v+=row('XKeen',esc(xk.version||'—')+' · '+upd(xk.version,xk.pinned||xk.latest,'b-xku',xk.pinned||xk.latest));
+    v+=row('XKeen',esc(xk.version||'—')+' · '+upd(xk.version,xk.pinned||xk.latest,'b-xku',xk.pinned||xk.latest)+
+      (xk.pinned&&xk.latest&&nv(xk.latest)!==nv(xk.pinned)?' <span class="hint" style="margin:0">· вышла '+esc(nv(xk.latest))+', для роутеров RedNetLine пока закреплена '+esc(nv(xk.pinned))+'</span>':''));
     const coreNew=(xk.coreVersions||[])[0]||xk.coreLatest;
     v+=row('Ядро xray',esc(xk.coreVersion||'—')+' · '+(coreNew&&nv(coreNew)!==nv(xk.coreVersion)?'<span class="warn">доступно обновление '+esc(nv(coreNew))+'</span> <button class="mini" data-x="b-xkc">Обновить</button>':'<span class="hint" style="margin:0">'+(coreNew?'обновлений нет':'версии ещё не проверены')+'</span>'+((xk.coreVersions||[]).length>1?' <button class="mini" data-x="b-xkc">Другая версия</button>':'')));
     if(o){v+=row('Исходящий',esc(o.tag)+(o.protocol?' · '+esc(o.protocol):''));v+=row('Адрес CDN',esc(o.address||'—'));v+=row('Транспорт',esc(o.network||'—'));v+=row('Домен',esc(o.sni||o.host||'—'));}
