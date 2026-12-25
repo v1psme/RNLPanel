@@ -1,8 +1,9 @@
 #!/bin/sh
-# rn-watchdog-version: 3
+# rn-watchdog-version: 4
 # XKeen Policy Watchdog — проверяет целостность политики xkeen
 # Запуск: */10 * * * * /opt/sbin/xkeen-watchdog.sh
 # v3: адрес VLESS и в плоском формате (Xray 26.12+ убрал settings.vnext), и в прежнем.
+# v4: xray -test с XRAY_LOCATION_ASSET (как S05xkeen) — иначе правила geosite: не проверяются.
 #
 # Политика ищется по ОПИСАНИЮ, а не по имени: Keenetic может вернуть ей
 # авто-имя PolicyN (бывает после перезагрузки), а сам XKeen
@@ -103,7 +104,7 @@ if [ -s "$EDGES" ] && [ -s "$OUTB" ] && [ -n "$CDN_HOST" ]; then
                 if jq --arg a "$ACTIVE" --arg n "$NEW" \
                      '(.outbounds[] | select(.protocol=="vless" and ((.settings.address // .settings.vnext[0].address) == $a)) | .settings) |= (if has("address") then .address = $n else .vnext[0].address = $n end)' \
                      "$OUTB.prev" > "$OUTB.tmp" && mv "$OUTB.tmp" "$OUTB" \
-                   && /opt/sbin/xray -test -confdir /opt/etc/xray/configs >/dev/null 2>&1; then
+                   && XRAY_LOCATION_ASSET=/opt/etc/xray/dat /opt/sbin/xray -test -confdir /opt/etc/xray/configs >/dev/null 2>&1; then
                     if [ -n "$XRAY_UP" ]; then
                         log "CDN: адрес $ACTIVE не отвечает — переключаю на $NEW, перезапуск XKeen"
                         xkeen -restart >/dev/null 2>&1

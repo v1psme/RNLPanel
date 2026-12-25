@@ -243,7 +243,7 @@ var testXrayConfigDir = func(bin, dir string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "run", "-test", "-confdir", dir)
-	cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET=/opt/etc/xray/dat")
+	cmd.Env = xrayEnv()
 	out, err := cmd.CombinedOutput()
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lines) > 6 {

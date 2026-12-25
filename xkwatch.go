@@ -23,6 +23,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -355,7 +356,9 @@ func xkwSetEdge(outb []byte, old, nw string) error {
 var xkwXrayTest = func() error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "/opt/sbin/xray", "-test", "-confdir", xrayConfs).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "/opt/sbin/xray", "-test", "-confdir", xrayConfs)
+	cmd.Env = xrayEnv() // без него правила geosite:/geoip: не проверяются («failed to open geosite»)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if ctx.Err() != nil {
 			return errors.New("xray -test не завершился за минуту")
@@ -365,6 +368,12 @@ var xkwXrayTest = func() error {
 		}
 	}
 	return err
+}
+
+// xrayEnv — окружение для xray как у XKeen: XRAY_LOCATION_ASSET — папка dat рядом с каталогом
+// конфигов (S05xkeen: directory_xray_asset="$directory_configs_app/dat").
+func xrayEnv() []string {
+	return append(os.Environ(), "XRAY_LOCATION_ASSET="+filepath.Join(filepath.Dir(xrayConfs), "dat"))
 }
 
 var uuidRe = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
