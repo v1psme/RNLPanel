@@ -64,15 +64,36 @@ func TestXKeenKeys(t *testing.T) {
 	if after, _ := os.ReadFile(p); string(after) != string(before) {
 		t.Fatal("not restored")
 	}
-	// своего исходящего нет — ключ не ставится (иначе сменился бы исходящий по умолчанию)
+	// своего исходящего нет — ключ встаёт вместо первого VLESS, маршрутизация переводится на его тег
 	testErr = nil
-	os.WriteFile(p, []byte(`{"outbounds":[{"tag":"WHITELIST #1","protocol":"vless","settings":{"address":"1.2.3.4"}}]}`), 0644)
+	os.WriteFile(p, []byte(`{"outbounds":[{"tag":"direct","protocol":"freedom"},{"tag":"WHITELIST #1","protocol":"vless","settings":{"address":"1.2.3.4","id":"OLDW"}}]}`), 0644)
+	rp := filepath.Join(d, "05_routing.json")
+	os.WriteFile(rp, []byte(`{"routing":{"rules":[{"inboundTag":["dns-direct"],"outboundTag":"direct"},{"network":"tcp,udp","outboundTag":"WHITELIST #1"}]}}`), 0644)
 	set(key)
-	if _, err := xkApplyKeys(); err == nil || !strings.Contains(err.Error(), "WHITELIST #1") {
-		t.Fatal(err)
+	if msg, err := xkApplyKeys(); err != nil || !strings.Contains(msg, "WHITELIST #1") {
+		t.Fatal(err, msg)
 	}
-	if b, _ := os.ReadFile(p); strings.Contains(string(b), "NEW") {
-		t.Fatal("inserted")
+	b, _ = os.ReadFile(p)
+	rb, _ := os.ReadFile(rp)
+	if strings.Contains(string(b), "WHITELIST") || !strings.Contains(string(b), "VLESS #1 CDN") || strings.Contains(string(b), "OLDW") ||
+		!strings.Contains(string(b), `"1.2.3.4"`) || strings.Contains(string(rb), "WHITELIST") || !strings.Contains(string(rb), `"outboundTag": "VLESS #1 CDN"`) ||
+		!strings.Contains(string(rb), `"outboundTag": "direct"`) {
+		t.Fatalf("%s\n%s", b, rb)
+	}
+	// xray не принял — оба файла как были
+	os.WriteFile(p, []byte(`{"outbounds":[{"tag":"W2","protocol":"vless","settings":{"address":"5.5.5.5"}}]}`), 0644)
+	os.WriteFile(rp, []byte(`{"routing":{"rules":[{"outboundTag":"W2"}]}}`), 0644)
+	testErr = errors.New("bad")
+	if _, err := xkApplyKeys(); err == nil {
+		t.Fatal("accepted")
+	}
+	if b, _ := os.ReadFile(rp); !strings.Contains(string(b), "W2") {
+		t.Fatal("routing not restored")
+	}
+	testErr = nil
+	os.WriteFile(p, []byte(`{"outbounds":[{"tag":"direct","protocol":"freedom"}]}`), 0644)
+	if _, err := xkApplyKeys(); err == nil {
+		t.Fatal("no vless outbound accepted")
 	}
 	// нет в тарифе / квота — файл не трогается
 	testErr = nil

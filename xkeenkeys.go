@@ -1,8 +1,9 @@
 // Ключ «Обход CDN» из подписки RedNetLine для XKeen (блок "xkeen" конфига сайта, только тарифы LTE).
 //
 // Сайт отдаёт готовый vless-outbound (тег «VLESS #1 CDN»). Панель ставит его в 04_outbounds.json вместо
-// исходящего с тем же тегом (нет такого — не ставит: сменился бы исходящий по умолчанию), проверяет
-// конфиг xray и перезапускает XKeen. Ключ приводится к плоскому формату VLESS (Xray 26.12+).
+// исходящего с тем же тегом, а если такого нет — вместо первого VLESS (активного), оставляя его тег
+// (на него ссылается маршрутизация). Проверяет конфиг xray и перезапускает XKeen. Ключ приводится к
+// плоскому формату VLESS (Xray 26.12+).
 // Адрес края CDN, выбранный сторожем XKeen (IP вместо имени cdn.…), сохраняется.
 package main
 
@@ -13,6 +14,9 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
 type xkSite struct {
@@ -100,26 +104,33 @@ func xkApplyKeys() (string, error) {
 		return "", errors.New("04_outbounds.json повреждён: " + err.Error())
 	}
 	obs, _ := doc["outbounds"].([]any)
-	at := -1
+	// место ключа: исходящий с тем же тегом, иначе первый VLESS (активный) — прежний ключ убирается,
+	// ссылки маршрутизации (05_routing.json) на его тег переводятся на тег ключа из подписки
+	at, firstVless := -1, -1
 	for i, o := range obs {
-		if m, ok := o.(map[string]any); ok && m["tag"] == tag {
+		m, ok := o.(map[string]any)
+		if !ok {
+			continue
+		}
+		if m["tag"] == tag && at < 0 {
 			at = i
-			if old, ok := obAddress(m); ok && net.ParseIP(old) != nil {
-				if na, _ := obAddress(nob); net.ParseIP(na) == nil {
-					obSetAddress(nob, old) // край CDN, выбранный сторожем
-				}
-			}
+		}
+		if m["protocol"] == "vless" && firstVless < 0 {
+			firstVless = i
 		}
 	}
 	if at < 0 {
-		// своего места для ключа в конфиге нет: вставка первым сменила бы исходящий по умолчанию
-		first := ""
-		if len(obs) > 0 {
-			if m, ok := obs[0].(map[string]any); ok {
-				first, _ = m["tag"].(string)
-			}
+		at = firstVless
+	}
+	if at < 0 {
+		return "", errors.New("в 04_outbounds.json нет исходящего VLESS — ключ обхода CDN ставить некуда, переустановите XKeen")
+	}
+	om := obs[at].(map[string]any)
+	oldTag, _ := om["tag"].(string)
+	if old, ok := obAddress(om); ok && net.ParseIP(old) != nil {
+		if na, _ := obAddress(nob); net.ParseIP(na) == nil {
+			obSetAddress(nob, old) // край CDN, выбранный сторожем
 		}
-		return "", errors.New("в 04_outbounds.json нет исходящего «" + tag + "» (сейчас первым «" + first + "») — ключ обхода CDN не поставлен, нужна правка маршрутизации XKeen")
 	}
 	obs[at] = nob
 	doc["outbounds"] = obs
@@ -136,17 +147,90 @@ func xkApplyKeys() (string, error) {
 	if bytes.Equal(ja, jb) {
 		return "XKeen: ключ обхода CDN совпадает с подпиской", nil
 	}
+	rp := filepath.Join(xrayConfs, "05_routing.json")
+	rcur, rerr := os.ReadFile(rp)
+	var rnew []byte
+	if oldTag != "" && oldTag != tag {
+		if rerr != nil {
+			return "", errors.New("нет 05_routing.json — переустановите XKeen")
+		}
+		rnew, err = renameOutboundTag(rcur, oldTag, tag)
+		if err != nil {
+			return "", err
+		}
+	}
 	os.WriteFile(p+".prev", cur, 0600)
 	if err := writeSecret(p, nb); err != nil {
 		return "", err
 	}
+	if rnew != nil {
+		os.WriteFile(rp+".prev", rcur, 0600)
+		if err := writeSecret(rp, rnew); err != nil {
+			os.WriteFile(p, cur, 0600)
+			return "", err
+		}
+	}
 	if err := xkwXrayTest(); err != nil {
 		os.WriteFile(p, cur, 0600) // xray такой конфиг не принял — вернуть прежний
+		if rnew != nil {
+			os.WriteFile(rp, rcur, 0600)
+		}
 		return "", errors.New("xray не принял ключ из подписки — оставлен прежний")
+	}
+	note := ""
+	if oldTag != "" && oldTag != tag {
+		note = " вместо «" + oldTag + "» (маршрутизация переведена на «" + tag + "»)"
+		log.Printf("xkeen: outbound %q replaced by subscription key %q", oldTag, tag)
 	}
 	log.Printf("xkeen: CDN bypass key from subscription applied (%s)", tag)
 	if err := xkRestart(); err != nil {
-		return "XKeen: ключ обхода CDN записан, перезапуск не удался — " + err.Error(), nil
+		go xkRestartLater()
+		return "XKeen: ключ обхода CDN из подписки записан" + note + ". Перезапуск XKeen — через пару минут (" + strings.TrimRight(err.Error(), ".") + ")", nil
 	}
-	return "XKeen: ключ обхода CDN из подписки поставлен", nil
+	return "XKeen: ключ обхода CDN из подписки поставлен" + note, nil
+}
+
+// xkRestartLater — перезапуск не совпал по времени со сторожем: повторить несколько раз.
+func xkRestartLater() {
+	for i := 0; i < 5; i++ {
+		time.Sleep(time.Minute)
+		if err := xkRestart(); err == nil {
+			log.Printf("xkeen: restarted with the subscription key")
+			return
+		}
+	}
+	log.Printf("xkeen: restart with the subscription key did not happen — restart XKeen manually")
+}
+
+// renameOutboundTag — ссылки маршрутизации на исходящий old → nw (outboundTag правил, selector балансировщиков).
+func renameOutboundTag(b []byte, old, nw string) ([]byte, error) {
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return nil, errors.New("05_routing.json повреждён: " + err.Error())
+	}
+	r, _ := doc["routing"].(map[string]any)
+	if r == nil {
+		r = doc
+	}
+	rules, _ := r["rules"].([]any)
+	for _, x := range rules {
+		if m, ok := x.(map[string]any); ok && m["outboundTag"] == old {
+			m["outboundTag"] = nw
+		}
+	}
+	bals, _ := r["balancers"].([]any)
+	for _, x := range bals {
+		m, _ := x.(map[string]any)
+		sel, _ := m["selector"].([]any)
+		for i, s := range sel {
+			if s == old {
+				sel[i] = nw
+			}
+		}
+	}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
 }
