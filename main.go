@@ -639,6 +639,7 @@ func status() resp {
 		"overrides":  overridesStatus(),
 		"clients":    clientsStatus(),
 		"qwrun":      qwRunStatus(),
+		"amnezia":    amStatus(),
 		"ftrun":      ftRunStatus(),
 	}
 	if pid != "" {
@@ -700,6 +701,24 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("qwdtt %s from %s", in.Action, clientIP(r))
+		if m, ok := out.(string); ok {
+			jsonOut(w, 200, resp{"ok": true, "message": m})
+		} else {
+			jsonOut(w, 200, out)
+		}
+
+	case "/api/amnezia":
+		var in amInput
+		if r.Method != http.MethodPost || readJSON(r, &in) != nil {
+			jsonOut(w, 400, resp{"error": "неверный запрос"})
+			return
+		}
+		out, err := handleAmnezia(in)
+		if err != nil {
+			jsonOut(w, 400, resp{"error": err.Error()})
+			return
+		}
+		log.Printf("amnezia %s from %s", in.Action, clientIP(r))
 		if m, ok := out.(string); ok {
 			jsonOut(w, 200, resp{"ok": true, "message": m})
 		} else {
@@ -1328,6 +1347,7 @@ func main() {
 	go logTrimLoop()
 	go resLoop()
 	go qwLoop()
+	go amLoop()
 	go mdWatchLoop()
 	go sbRefreshLoop()
 	go ftLoop()

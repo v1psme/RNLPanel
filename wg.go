@@ -135,6 +135,16 @@ const wgDescPfx = "RN "
 // ensureWG — создать или обновить WireGuard-интерфейс канала. name — уже известный интерфейс ("" — новый).
 // Возвращает имя интерфейса.
 func ensureWG(name, desc string, c WGConf, port int) (string, error) {
+	return ensureWGx(name, desc, c, wgOpt{Endpoint: "127.0.0.1:" + strconv.Itoa(port)})
+}
+
+// wgOpt — точка входа и параметры AmneziaWG (asc: строка аргументов команды «wireguard asc», "" — обычный WG).
+type wgOpt struct {
+	Endpoint string
+	ASC      string
+}
+
+func ensureWGx(name, desc string, c WGConf, o wgOpt) (string, error) {
 	ndmCreateMu.Lock()
 	defer ndmCreateMu.Unlock()
 	rc, err := ndm("show running-config")
@@ -161,7 +171,7 @@ func ensureWG(name, desc string, c WGConf, port int) (string, error) {
 		// защита: писать можно только в интерфейс панели
 		return "", fmt.Errorf("%s сейчас не интерфейс панели (описание «%s») — не трогаю", name, d)
 	}
-	ep := "127.0.0.1:" + strconv.Itoa(port)
+	ep := o.Endpoint
 	steps := []struct {
 		cmd    string
 		opt    bool
@@ -183,6 +193,9 @@ func ensureWG(name, desc string, c WGConf, port int) (string, error) {
 	add("interface "+name+" ip address "+c.Address+" 255.255.255.255", false, false)
 	add("interface "+name+" ip mtu "+strconv.Itoa(c.MTU), true, false)
 	add("interface "+name+" wireguard private-key "+c.PrivateKey, false, true)
+	if o.ASC != "" {
+		add("interface "+name+" wireguard asc "+o.ASC, false, true)
+	}
 	if cur != nil {
 		for _, p := range cur.Peers {
 			if p != c.PublicKey {
@@ -207,7 +220,8 @@ func ensureWG(name, desc string, c WGConf, port int) (string, error) {
 		if out, err := ndm(s.cmd); err != nil && !s.opt {
 			shown := s.cmd
 			if s.secret {
-				shown = strings.Join(strings.Fields(s.cmd)[:4], " ") + " ***"
+				f := strings.Fields(s.cmd)
+				shown = strings.Join(f[:min(4, len(f))], " ") + " ***"
 			}
 			if isNew {
 				ndm("no interface " + name)

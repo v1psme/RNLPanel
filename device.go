@@ -119,6 +119,7 @@ type SiteConfig struct {
 			Link    string `json:"link"` // qwdtt://… с паролем — секрет
 		} `json:"nodes"`
 	} `json:"qwdtt"`
+	Amnezia *amSite `json:"amnezia"` // AmneziaWG для Keenetic (null — в тарифе нет)
 }
 
 type siteEvent struct {
@@ -319,6 +320,12 @@ func siteCall(method, path, token, etag string, body any) (int, []byte, http.Hea
 	}
 	req.Header.Set("User-Agent", "RNKeenPanel/"+version)
 	req.Header.Set("X-Device-Id", id)
+	if fw, lvl := amFirmware(); fw != "" {
+		req.Header.Set("X-Keenetic-Release", amFwRelease)
+		if n := awgLevelName[lvl]; n != "" {
+			req.Header.Set("X-Awg-Max", n) // старшая версия AmneziaWG, которую понимает прошивка
+		}
+	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -544,6 +551,7 @@ func pollConfig() (string, error) {
 	}
 	devMu.Lock()
 	devState.cfg = &c
+	amKick()
 	if e := h.Get("ETag"); e != "" {
 		dev.ETag = e
 	} else if c.Rev != "" {

@@ -437,6 +437,26 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
           <details class="log" data-src="freeturn"><summary><span class="h">Журнал</span><span class="m"></span><button type="button" class="cp">Копировать</button></summary><pre></pre></details>
         </div>
 
+        <div class="card" data-ch="amnezia" hidden>
+          <div class="ph"><h2>Amnezia VPN <span class="tag">AWG</span></h2>
+            <div class="acts"><button class="p" id="b-amon" hidden>Включить</button><button class="o" id="b-amoff" hidden>Выключить</button></div>
+          </div>
+          <div class="tiles" id="am-t"></div>
+          <div class="grid" id="am-g" style="margin-top:12px"></div>
+          <div class="mtool" style="margin-top:10px">
+            <button id="b-amtest" hidden>Тест соединения</button><select id="am-tsize" title="Размер пробного файла" hidden><option value="1048576">1 МБ</option><option value="4194304">4 МБ</option><option value="131072">128 КБ</option></select>
+            <button id="b-amapply" hidden>Применить заново</button>
+          </div>
+          <div class="mtool" style="margin-top:10px" id="am-pol" hidden>
+            <select id="am-psel" title="Политика, где Amnezia VPN стоит первым"></select>
+            <button class="p" id="b-amcp" hidden>Создать политику amnezia</button>
+            <label class="chk"><input type="checkbox" id="am-notify"> Сообщать о поломке в Telegram</label>
+          </div>
+          <div class="grid" id="am-tr" style="margin-top:10px" hidden></div>
+          <p class="hint">Конфиг AmneziaWG берётся из подписки RedNetLine (активная локация и версия из личного кабинета). Панель сама создаёт подключение WireGuard в Keenetic, обновляет его при смене локации и держит первым в выбранной вами политике. Если настроен резервный адрес — при потере рукопожатия на 3 минуты переключается на него. Каждые 2 минуты панель проверяет, открывается ли сайт RedNetLine через канал; о поломке сообщает (журнал, Telegram), только если через основное подключение сайт открывается. Версии AmneziaWG: 1.5 — KeeneticOS 4.2 и новее, 2.0 — 5.1 и новее, 3.1 — 5.2.</p>
+          <div class="msg" id="amm"></div>
+        </div>
+
         <div class="card" data-ch="qwdtt" hidden>
           <div class="ph"><h2>qwdtt <span class="tag v">VK · WG</span></h2>
             <div class="acts"><button class="p" id="b-qw">Установить qwdtt</button><button class="d" id="b-qwr" hidden>Удалить</button></div>
@@ -935,6 +955,9 @@ async function refresh(){
   let l=item('masterdns','MasterDNS','<span class="tag">DNS</span>',mdState,mdSub)+
     item('freeturn','FreeTurn','<span class="tag v">VK · TURN</span>',fs,fsub)+
     item('qwdtt','qwdtt','<span class="tag v">VK · WG</span>',qs,qsub);
+  { const a=s.amnezia||{},w=a.wg||{};
+    l+=item('amnezia','Amnezia VPN','<span class="tag">AWG</span>',!a.site||!a.enabled||a.off?'':a.err?'r':a.iface?(w.connected?'g':'y'):'y',
+      !a.paired?'нужна подписка':!a.site?'нет в подписке':!a.enabled?'выключен на сайте':a.off?'выключен':a.need?'смените версию на '+a.need:a.err?'ошибка':a.iface?(w.connected?'подключён':'ждёт рукопожатия'):'создаётся'); }
   const xj=s.xkeenJob||{};
   l+=item('xkeen','XKeen','<span class="tag x">XRAY</span>',xj.running?'y':!xk.installed?'':xk.running?'g':'r',xj.running?'выполняется: '+({install:'установка',update:'обновление',start:'запуск',stop:'остановка',restart:'перезапуск'})[xj.action]:!xk.installed?'не установлен':(xk.running?'работает':'ядро не запущено')+(xk.outbound?' · '+xk.outbound.tag:''));
   $('chl').innerHTML=l;
@@ -988,6 +1011,31 @@ async function refresh(){
     $('b-ftstop').hidden=!r.enabled;$('b-ftdel').hidden=!r.iface;$('b-fttest').hidden=!r.iface;$('ft-tsize').hidden=!r.iface;
     ftLast=r;
   }
+  { const a=s.amnezia||{},wg=a.wg||{},hs=wg.handshake,hsOK=hs!=null&&hs>0&&hs<180;
+    $('am-t').innerHTML=tile(!a.paired?'Нет подписки':!a.site?'Нет в подписке':!a.enabled?'Выключен на сайте':a.off?'Выключен':a.need?'Нужна версия '+esc(a.need):a.err&&!a.iface?'Ошибка':a.iface?(wg.connected?'Подключён':'Подключается'):'Создаётся','Состояние',a.err||a.down?'bad':a.iface?(wg.connected?'ok':'warn'):'')+
+      tile(a.iface||'—','WireGuard',a.iface?(wg.connected?'ok':'warn'):'',a.backup?'резервный адрес':'')+
+      tile(hs!=null&&hs>0?(hs<60?hs+' с назад':Math.round(hs/60)+' мин назад'):'—','Рукопожатие',hs>0?(hsOK?'ok':'bad'):'')+
+      tile(wg.rx!=null?fmtB(wg.rx):'—','Получено','',wg.tx!=null?'отправлено '+fmtB(wg.tx):'');
+    let g='';
+    if(!a.paired)g+=row('Подписка','роутер не привязан — «Настройки» → «Подписка»');
+    if(a.location||a.version)g+=row('Локация',esc(a.location||'—')+(a.version?' · AmneziaWG '+esc(a.version):'')+(a.hasBackup?' · есть резервный адрес':''));
+    const pols=a.policies||[],pn=n=>{const p=pols.find(x=>x.name===n);return p?(p.desc||p.name):n};
+    if(a.site)g+=row('Политика',a.policy?'первым в «'+esc(pn(a.policy))+'»':'<span class="warn">не выбрана — '+(a.iface?'подключение создано, но ни в одну политику не поставлено. ':'')+'выберите политику ниже или создайте «amnezia»</span>');
+    if(a.check)g+=row('Проверка',(a.down?'<span style="color:var(--bad)">':'')+esc(a.check)+(a.down?'</span>':'')+(a.checkAt?' · '+new Date(a.checkAt*1000).toLocaleTimeString('ru-RU'):''));
+    if(a.firmware)g+=row('Прошивка',esc(a.firmware)+(a.awgMax?' · AmneziaWG до '+esc(a.awgMax):''));
+    if(a.need)g+=row('Нужно','<b style="color:var(--bad)">выберите в личном кабинете подписки AmneziaWG '+esc(a.need)+'</b>'+(d.site?' — <a href="'+esc(d.site)+'" target="_blank" rel="noopener">открыть кабинет</a>':'')+'. После смены панель сама создаст подключение (в течение пары минут).');
+    if(a.err)g+=row('Ошибка','<span style="color:var(--bad)">'+esc(a.err)+'</span>');
+    if(a.warn)g+=row('Внимание','<span class="warn">'+esc(a.warn)+'</span>');
+    $('am-g').innerHTML=g;
+    const can=a.site&&a.enabled;
+    $('b-amon').hidden=!(can&&a.off); $('b-amoff').hidden=!(can&&!a.off);
+    $('b-amtest').hidden=!a.iface; $('am-tsize').hidden=!a.iface; $('b-amapply').hidden=!(can&&!a.off);
+    $('am-pol').hidden=!can;
+    const opts='<option value="">политика: не выбрана</option>'+pols.map(p=>'<option value="'+esc(p.name)+'">'+esc(p.desc||p.name)+(p.desc?' ('+esc(p.name)+')':'')+'</option>').join('');
+    const sel=$('am-psel'); if(sel.dataset.o!==opts){sel.innerHTML=opts;sel.dataset.o=opts}
+    if(document.activeElement!==sel)sel.value=a.policy||'';
+    $('b-amcp').hidden=!!a.policy; $('am-notify').checked=a.notify!==false;
+    amLast=a; }
   $('qw-t').innerHTML=clientTiles(cl.qwdtt,q);
   { const r=s.qwrun||{},wg=r.wg||{},inst=!!(cl.qwdtt||{}).installed;
     const hs=wg.handshake,hsOK=hs!=null&&hs>0&&hs<180;
@@ -1284,6 +1332,22 @@ $('fs-save').onclick=async e=>{e.preventDefault();
   try{const j=await api('/api/freeturn-run',b);$('ft-dlg').close();msg($('ftm'),'ok',j.message);refresh()}catch(err){msg($('fs-m'),'err',err.message)}};
 $('fs-clr').onclick=async e=>{e.preventDefault();if(!await ask('Удалить сохранённую сессию VK с роутера?','Удалить',true))return;try{const j=await api('/api/freeturn-run',{action:'save',clearCookies:true});$('ft-dlg').close();msg($('ftm'),'ok',j.message);refresh()}catch(err){msg($('fs-m'),'err',err.message)}};
 $('ft-dlg').addEventListener('close',()=>{$('fs-cookies').value='';$('fs-links').value=''});
+let amLast={};
+$('b-amon').onclick=()=>act($('amm'),()=>api('/api/amnezia',{action:'on'}),'Включаю…');
+$('b-amoff').onclick=()=>askThen('Выключить Amnezia VPN? Его подключение WireGuard будет удалено из Keenetic, политика перейдёт на следующий канал.',()=>act($('amm'),()=>api('/api/amnezia',{action:'off'}),'Выключаю…'),'Выключить',true);
+$('am-psel').onchange=()=>act($('amm'),()=>api('/api/amnezia',{action:'policy',policy:$('am-psel').value}),'Сохраняю…');
+$('b-amcp').onclick=()=>act($('amm'),()=>api('/api/amnezia',{action:'createPolicy'}),'Создаю политику…');
+$('am-notify').onchange=()=>act($('amm'),()=>api('/api/amnezia',{action:'notify',on:$('am-notify').checked}));
+$('b-amapply').onclick=()=>act($('amm'),()=>api('/api/amnezia',{action:'apply'}),'Применяю…');
+$('b-amtest').onclick=async()=>{
+  const el=$('am-tr');el.hidden=false;el.innerHTML=row('Тест','<span class="spin"></span>проверяю задержку, адрес выхода и скорость через '+esc(amLast.iface||'WireGuard')+'… (до 40 с)');
+  try{const r=await api('/api/amnezia',{action:'test',size:+$('am-tsize').value});
+    el.innerHTML=row('Задержка',r.pingMs!=null?r.pingMs+' мс (средняя '+r.pingAvg+' мс, '+r.pings+' из 3)':'<span style="color:var(--bad)">'+esc(r.pingErr||'нет ответа')+'</span>')+
+      row('Адрес выхода',esc(r.exit||'—'))+
+      row('Скорость',r.kbps!=null?'<b>'+fmtRate(r.kbps)+'</b> · '+fmtB(r.bytes)+', до первого байта '+r.ttfbMs+' мс':'<span style="color:var(--bad)">'+esc(r.speedErr||'—')+'</span>')+
+      row('Через',esc(r.iface)+' · '+new Date().toLocaleTimeString('ru-RU'));
+  }catch(e){el.innerHTML=row('Тест','<span style="color:var(--bad)">'+esc(e.message)+'</span>')}
+};
 $('b-qwtest').onclick=async()=>{
   const el=$('qw-tr');el.hidden=false;el.innerHTML=row('Тест','<span class="spin"></span>проверяю задержку, адрес выхода и скорость через '+esc(qwLast.iface||'WireGuard')+'… (до 40 с)');
   try{const r=await api('/api/qwdtt-run',{action:'test',size:+$('qw-tsize').value});

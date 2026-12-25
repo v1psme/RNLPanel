@@ -1,0 +1,791 @@
+// Amnezia VPN: AmneziaWG-подключение Keenetic из подписки RedNetLine.
+//
+// Сайт отдаёт в /api/device/config блок "amnezia": конфиг активной версии (и, если настроен, резервный —
+// те же ключи, другая точка входа) в виде wg-quick текста с параметрами обфускации (Jc, Jmin, Jmax,
+// S1–S4, H1–H4, I1–I5 …). Панель сама создаёт и обновляет WireguardN «RN Amnezia …» штатными
+// командами Keenetic (как WireGuard для qwdtt), держит его первым в выбранной политике и при потере
+// рукопожатия переключается на резервный конфиг. Ключи в журнал не попадают.
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type amSite struct {
+	Enabled       bool   `json:"enabled"`
+	ActiveVersion string `json:"activeVersion"`
+	VersionLabel  string `json:"versionLabel"`
+	Location      *struct {
+		Code   string `json:"code"`
+		NameRu string `json:"nameRu"`
+		NameEn string `json:"nameEn"`
+	} `json:"location"`
+	Configs []struct {
+		Version string `json:"version"`
+		Label   string `json:"label"`
+		Backup  bool   `json:"backup"`
+		Conf    string `json:"conf"`
+	} `json:"configs"`
+}
+
+// amState — rnDir/amnezia.json (0600).
+type amState struct {
+	Off     bool   `json:"off,omitempty"` // пользователь выключил канал
+	Iface   string `json:"iface,omitempty"`
+	ConfSum string `json:"confSum,omitempty"`
+	Backup  bool   `json:"backup,omitempty"` // сейчас стоит резервный конфиг
+	Err     string `json:"err,omitempty"`
+	Warn    string `json:"warn,omitempty"`
+	Since   int64  `json:"since,omitempty"`  // когда применён текущий конфиг (unix)
+	Need    string `json:"need,omitempty"`   // какую версию AmneziaWG выбрать в личном кабинете
+	Policy  string `json:"policy,omitempty"` // политика, где канал стоит первым (выбирает пользователь)
+	// проверка связи: канал считается сломанным, только если сайт открывается через основное подключение
+	NotifyOff bool   `json:"notifyOff,omitempty"` // не сообщать о поломке в Telegram
+	Down      bool   `json:"down,omitempty"`      // о поломке уже сообщено
+	Check     string `json:"check,omitempty"`     // итог последней проверки
+	CheckAt   int64  `json:"checkAt,omitempty"`
+}
+
+var (
+	amMu   sync.Mutex
+	am     amState
+	amLd   bool
+	amWake = make(chan struct{}, 1)
+)
+
+func amPath() string { return rnDir + "/amnezia.json" }
+
+func amLoad() {
+	if amLd {
+		return
+	}
+	amLd = true
+	if b, err := os.ReadFile(amPath()); err == nil {
+		json.Unmarshal(b, &am)
+	}
+}
+
+func amSave() {
+	b, _ := json.MarshalIndent(am, "", " ")
+	writeSecret(amPath(), b)
+}
+
+// ---------- разбор конфига ----------
+
+type awgConf struct {
+	WGConf
+	Endpoint              string
+	ASC                   string // аргументы «wireguard asc …» для новейшей прошивки, "" — без обфускации
+	Level                 int    // какая версия AmneziaWG нужна: 0 — обычный WireGuard, 1 — 1.x, 2 — 2.0, 3 — 3.x
+	ascBase, ascV2, ascV3 []string
+	Unknown               []string // параметры [Interface], которые панель не знает
+}
+
+var (
+	awgNumRe   = regexp.MustCompile(`^\d{1,10}$`)
+	awgRangeRe = regexp.MustCompile(`^\d{1,10}(-\d{1,10})?$`)
+	awgHostRe  = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$`)
+)
+
+// awgExtras — параметры AmneziaWG 3.x в порядке, в котором их принимает Keenetic после i5.
+// pair — у параметра начало и конец диапазона (в конфиге «a-b» или ключи …Start/…End).
+var awgExtras = []struct {
+	key  string
+	pair bool
+}{
+	{"contentpaddingaddition", true},
+	{"rekeyaftertime", true},
+	{"rekeytimeout", true},
+	{"rejectaftertime", true},
+	{"keepalivetimeout", true},
+	{"maxhandshakeattempts", true},
+	{"randomtrailers", false},
+	{"disablecookies", false},
+}
+
+func awgNorm(k string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(k) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func awgQuote(v string) (string, error) {
+	if strings.ContainsAny(v, "\"\\\n\r") || len(v) > 8192 {
+		return "", errors.New("недопустимый символ")
+	}
+	return `"` + v + `"`, nil
+}
+
+func parseAWGConf(text string) (awgConf, error) {
+	var a awgConf
+	wc, err := parseWGConf(text)
+	if err != nil {
+		return a, err
+	}
+	a.WGConf = wc
+	iface := map[string]string{}
+	sec := ""
+	for _, l := range strings.Split(text, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		if strings.HasPrefix(l, "[") {
+			sec = strings.ToLower(strings.Trim(l, "[]"))
+			continue
+		}
+		k, v, ok := strings.Cut(l, "=")
+		if !ok {
+			continue
+		}
+		k, v = awgNorm(k), strings.TrimSpace(v)
+		switch sec {
+		case "interface":
+			iface[k] = v
+		case "peer":
+			if k == "endpoint" && a.Endpoint == "" {
+				a.Endpoint = v
+			}
+			if k == "persistentkeepalive" { // в AmneziaWG 3.1 — диапазон «15-25»: Keenetic принимает одно число
+				lo, _, _ := strings.Cut(v, "-")
+				if n, err := strconv.Atoi(strings.TrimSpace(lo)); err == nil && n > 0 && n <= 120 {
+					a.Keepalive = n
+				}
+			}
+		}
+	}
+	host, port, err := net.SplitHostPort(a.Endpoint)
+	if p, e := strconv.Atoi(port); err != nil || e != nil || p < 1 || p > 65535 || (net.ParseIP(host) == nil && !awgHostRe.MatchString(host)) {
+		return a, errors.New("в конфиге нет точки входа (Endpoint host:port)")
+	}
+	if net.ParseIP(host) != nil && net.ParseIP(host).To4() == nil {
+		return a, errors.New("точка входа IPv6 не поддерживается")
+	}
+	known := map[string]bool{"privatekey": true, "address": true, "mtu": true, "dns": true, "listenport": true}
+	if _, ok := iface["jc"]; !ok {
+		a.Unknown = awgUnknown(iface, known)
+		return a, nil // обычный WireGuard
+	}
+	// уровень конфига: 1 — AmneziaWG 1.x (Jc…H4 числами), 2 — 2.0 (S3/S4, H диапазонами, I1–I5), 3 — 3.x
+	a.Level = 1
+	var base, v2, v3 []string
+	num := func(dst *[]string, k string, re *regexp.Regexp, def string) error {
+		known[k] = true
+		v, ok := iface[k]
+		if !ok {
+			v = def
+		}
+		if !re.MatchString(v) {
+			return fmt.Errorf("параметр %s: «%s»", strings.ToUpper(k[:1])+k[1:], v)
+		}
+		*dst = append(*dst, v)
+		return nil
+	}
+	for _, k := range []string{"jc", "jmin", "jmax", "s1", "s2"} {
+		if err := num(&base, k, awgNumRe, "0"); err != nil {
+			return a, err
+		}
+	}
+	for _, k := range []string{"h1", "h2", "h3", "h4"} {
+		if err := num(&base, k, awgRangeRe, map[string]string{"h1": "1", "h2": "2", "h3": "3", "h4": "4"}[k]); err != nil {
+			return a, err
+		}
+		if strings.Contains(iface[k], "-") {
+			a.Level = 2
+		}
+	}
+	for _, k := range []string{"s3", "s4"} {
+		if _, ok := iface[k]; ok {
+			a.Level = 2
+		}
+		if err := num(&v2, k, awgNumRe, "0"); err != nil {
+			return a, err
+		}
+	}
+	for _, k := range []string{"i1", "i2", "i3", "i4", "i5"} {
+		known[k] = true
+		if iface[k] != "" {
+			a.Level = 2
+		}
+		q, err := awgQuote(iface[k])
+		if err != nil {
+			return a, fmt.Errorf("параметр %s: %v", strings.ToUpper(k), err)
+		}
+		v2 = append(v2, q)
+	}
+	// AmneziaWG 3.x (Keenetic 5.2): ключ защиты заголовков и диапазоны таймеров
+	hk := ""
+	for _, k := range []string{"headerprotectionkey", "hpk"} {
+		known[k] = true
+		if v := iface[k]; v != "" {
+			hk = v
+		}
+	}
+	extra := hk != ""
+	for _, e := range awgExtras {
+		for _, s := range []string{"", "start", "end"} {
+			if _, ok := iface[e.key+s]; ok {
+				extra = true
+			}
+		}
+	}
+	if extra {
+		a.Level = 3
+		if !wgKeyRe.MatchString(hk) {
+			return a, errors.New("в конфиге AmneziaWG 3 нет ключа защиты заголовков (HeaderProtectionKey)")
+		}
+		v3 = append(v3, hk)
+		for _, e := range awgExtras {
+			known[e.key], known[e.key+"start"], known[e.key+"end"] = true, true, true
+			st, en := iface[e.key+"start"], iface[e.key+"end"]
+			_, has := iface[e.key]
+			if v := iface[e.key]; has {
+				st, en, _ = strings.Cut(v, "-")
+				if en == "" {
+					en = st
+				}
+			}
+			if !e.pair {
+				switch strings.ToLower(st) {
+				case "on", "true", "yes":
+					st = "1"
+				case "off", "false", "no":
+					st = "0"
+				case "":
+					if !has && e.key == "disablecookies" {
+						st = "0" // в конфигах панели RedNetLine этого ключа нет — по умолчанию выключено
+					}
+				}
+			}
+			vals := []string{st}
+			if e.pair {
+				vals = append(vals, en)
+			}
+			for _, v := range vals {
+				if !awgNumRe.MatchString(v) {
+					return a, fmt.Errorf("в конфиге AmneziaWG 3 нет параметра %s", e.key)
+				}
+				v3 = append(v3, v)
+			}
+		}
+	}
+	a.ascBase, a.ascV2, a.ascV3 = base, v2, v3
+	a.ASC = a.ascFor(3)
+	a.Unknown = awgUnknown(iface, known)
+	return a, nil
+}
+
+// ascFor — аргументы «wireguard asc» для прошивки уровня lvl (см. awgFirmwareLevel). Пусто — прошивка
+// этот конфиг не потянет.
+func (a awgConf) ascFor(lvl int) string {
+	if a.Level == 0 || lvl < a.Level {
+		return ""
+	}
+	args := append([]string{}, a.ascBase...)
+	if lvl >= 2 {
+		args = append(args, a.ascV2...) // прошивка 5.1+ ждёт все 16 значений; для 1.x — нули и пустые I
+	}
+	if a.Level >= 3 {
+		args = append(args, a.ascV3...)
+	}
+	return strings.Join(args, " ")
+}
+
+func awgUnknown(iface map[string]string, known map[string]bool) []string {
+	var u []string
+	for k := range iface {
+		if !known[k] {
+			u = append(u, k)
+		}
+	}
+	return u
+}
+
+// ---------- прошивка ----------
+
+// awgFirmwareLevel — какую версию AmneziaWG понимает KeeneticOS (release вида 5.02.B.2.0-2):
+// 0 — нет команды asc (до 4.2), 1 — AmneziaWG 1.x (4.2 – 5.0.x), 2 — 2.0 (5.1 Alpha 3+), 3 — 3.1 (5.2 Alpha 11+).
+// -1 — версию разобрать не удалось (панель пробует, ответ Keenetic покажет ошибку).
+func awgFirmwareLevel(release string) int {
+	p := strings.Split(strings.TrimSpace(release), ".")
+	if len(p) < 4 {
+		return -1
+	}
+	maj, e1 := strconv.Atoi(p[0])
+	mnr, e2 := strconv.Atoi(p[1])
+	ch := map[string]int{"A": 0, "B": 1, "C": 2}[strings.ToUpper(p[2])]
+	n, e3 := strconv.Atoi(p[3])
+	if e1 != nil || e2 != nil || e3 != nil || (p[2] != "A" && p[2] != "B" && p[2] != "C") {
+		return -1
+	}
+	v := [4]int{maj, mnr, ch, n}
+	less := func(o [4]int) bool {
+		for i := range v {
+			if v[i] != o[i] {
+				return v[i] < o[i]
+			}
+		}
+		return false
+	}
+	switch {
+	case less([4]int{4, 2, 0, 0}):
+		return 0
+	case less([4]int{5, 1, 0, 3}):
+		return 1
+	case less([4]int{5, 2, 0, 11}):
+		return 2
+	}
+	return 3
+}
+
+var (
+	amFwOnce    sync.Once
+	amFw        string
+	amFwLvl     = -1
+	amFwRelease string
+)
+
+func amFirmware() (string, int) {
+	amFwOnce.Do(func() {
+		amFw = ndmField("show version", "title")
+		r := ndmField("show version", "release")
+		amFwLvl, amFwRelease = awgFirmwareLevel(r), r
+		if amFw == "" {
+			amFw = r
+		}
+	})
+	return amFw, amFwLvl
+}
+
+var awgLevelName = map[int]string{1: "1.5", 2: "2.0", 3: "3.1"}
+var awgLevelFw = map[int]string{1: "4.2", 2: "5.1", 3: "5.2 (канал разработчика)"}
+
+// ---------- работа канала ----------
+
+func amSource() (*amSite, bool) {
+	devMu.Lock()
+	defer devMu.Unlock()
+	if dev.Token == "" || devState.cfg == nil {
+		return nil, false
+	}
+	return devState.cfg.Amnezia, true
+}
+
+func amDesc(s *amSite, backup bool) string {
+	d := "Amnezia"
+	if s.Location != nil {
+		d += " " + firstNonEmpty(s.Location.NameRu, s.Location.NameEn, s.Location.Code)
+	}
+	if s.VersionLabel != "" {
+		d += " " + s.VersionLabel
+	}
+	if backup {
+		d += " резерв"
+	}
+	return wgDescPfx + mhDescSafe(d)
+}
+
+// amPick — текст конфига: основной или резервный (если резервного нет — основной).
+func amPick(s *amSite, backup bool) (string, bool) {
+	var main, bk string
+	for _, c := range s.Configs {
+		if c.Backup && bk == "" {
+			bk = c.Conf
+		} else if !c.Backup && main == "" {
+			main = c.Conf
+		}
+	}
+	if backup && bk != "" {
+		return bk, true
+	}
+	if main == "" {
+		return bk, bk != ""
+	}
+	return main, false
+}
+
+func amHasBackup(s *amSite) bool {
+	for _, c := range s.Configs {
+		if c.Backup {
+			return true
+		}
+	}
+	return false
+}
+
+// amPinFirst — канал первым в выбранной пользователем политике (если она есть и не служебная).
+func amPinFirst(iface string) {
+	amMu.Lock()
+	p := am.Policy
+	amMu.Unlock()
+	if p == "" || iface == "" {
+		return
+	}
+	rc, err := ndm("show running-config")
+	if err != nil {
+		return
+	}
+	pols, _ := parsePolicies(rc)
+	for _, x := range pols {
+		if x.Name != p || x.Protected {
+			continue
+		}
+		if len(x.Permits) > 0 && x.Permits[0] == iface {
+			return
+		}
+		if _, err := ndm("ip policy " + p + " permit global " + iface + " order 0"); err == nil {
+			ndm("system configuration save")
+			log.Printf("amnezia: %s first in policy %s", iface, p)
+		}
+	}
+}
+
+var amHandshakeLimit = 180 // секунд без рукопожатия до перехода на другой конфиг
+
+// amStep — привести канал к тому, что задано сайтом. Вызывается раз в 30 с и по amWake.
+func amStep() {
+	amMu.Lock()
+	amLoad()
+	st := am
+	amMu.Unlock()
+	src, paired := amSource()
+	want := paired && src != nil && src.Enabled && !st.Off && len(src.Configs) > 0
+	if !want {
+		if st.Iface != "" {
+			dropWG(st.Iface)
+			amMu.Lock()
+			am.Iface, am.ConfSum, am.Backup, am.Err, am.Warn, am.Since = "", "", false, "", "", 0
+			amSave()
+			amMu.Unlock()
+			log.Printf("amnezia: channel removed")
+		}
+		return
+	}
+	if st.Iface != "" && !strings.HasPrefix(ifaceDesc(st.Iface), wgDescPfx) {
+		st.Iface, st.ConfSum = "", "" // интерфейс удалили вручную — создать заново
+	}
+	// нет рукопожатия дольше лимита — переключиться между основным и резервным
+	if st.Iface != "" && amHasBackup(src) && st.Since > 0 && time.Now().Unix()-st.Since > int64(amHandshakeLimit) {
+		if r := wgStats(st.Iface); r != nil {
+			hs, ok := r["handshake"].(int)
+			if !ok || hs <= 0 || hs > amHandshakeLimit {
+				st.Backup = !st.Backup
+				st.ConfSum = ""
+				log.Printf("amnezia: no handshake, switching to %s config", map[bool]string{true: "backup", false: "main"}[st.Backup])
+			}
+		}
+	}
+	text, isBk := amPick(src, st.Backup)
+	desc := amDesc(src, isBk)
+	sum := sha256.Sum256([]byte(text + "\n" + desc))
+	h := hex.EncodeToString(sum[:])
+	if h == st.ConfSum && st.Iface != "" {
+		amPinFirst(st.Iface)
+		amHealth(st.Iface)
+		return
+	}
+	c, err := parseAWGConf(text)
+	if err != nil {
+		amMu.Lock()
+		am.Err = "конфиг Amnezia с сайта: " + err.Error()
+		amSave()
+		amMu.Unlock()
+		return
+	}
+	fw, lvl := amFirmware()
+	asc := c.ASC
+	if c.Level > 0 && lvl >= 0 {
+		if lvl != c.Level {
+			// ставится только версия, которая совпадает с прошивкой: новее она не поймёт,
+			// а старую на роутере, который умеет больше, держать нельзя
+			e := ""
+			switch {
+			case lvl == 0:
+				e = fmt.Sprintf("на роутере KeeneticOS %s — AmneziaWG не поддерживается, обновите прошивку до 4.2 или новее", fw)
+			case lvl < c.Level:
+				e = fmt.Sprintf("в подписке AmneziaWG %s, а KeeneticOS %s понимает только %s — смените версию в личном кабинете подписки на %s (или обновите прошивку до %s)",
+					awgLevelName[c.Level], fw, awgLevelName[lvl], awgLevelName[lvl], awgLevelFw[c.Level])
+			default:
+				e = fmt.Sprintf("в подписке AmneziaWG %s, а роутер (KeeneticOS %s) поддерживает %s — смените версию в личном кабинете подписки на %s",
+					awgLevelName[c.Level], fw, awgLevelName[lvl], awgLevelName[lvl])
+			}
+			amMu.Lock()
+			if am.Err != e {
+				log.Printf("amnezia: %s", e)
+				queueEvent("config_error", "amnezia", e)
+			}
+			am.Err, am.Need = e, awgLevelName[lvl]
+			amSave()
+			amMu.Unlock()
+			return
+		}
+		asc = c.ascFor(lvl)
+	}
+	got, err := ensureWGx(st.Iface, desc, c.WGConf, wgOpt{Endpoint: c.Endpoint, ASC: asc})
+	amMu.Lock()
+	if err != nil {
+		am.Err = err.Error()
+	} else {
+		am.Iface, am.ConfSum, am.Backup, am.Err, am.Since, am.Need = got, h, isBk, "", time.Now().Unix(), ""
+		am.Warn = ""
+		if len(c.Unknown) > 0 {
+			am.Warn = "панель не знает параметры конфига: " + strings.Join(c.Unknown, ", ") + " — обновите панель"
+		}
+	}
+	amSave()
+	amMu.Unlock()
+	if err == nil {
+		if got != st.Iface {
+			mhClearWdMark(got)
+			log.Printf("amnezia: WireGuard %s ready", got)
+		}
+		amPinFirst(got)
+	}
+}
+
+// ---------- проверка связи ----------
+
+var (
+	amProbeEvery = 2 * time.Minute
+	amLastProbe  time.Time
+	amFails      int
+	// amProbe — открывается ли сайт RedNetLine: через интерфейс dev ("" — через основное подключение).
+	amProbe = func(dev string) error {
+		c := &http.Client{Timeout: 15 * time.Second, Transport: transport4}
+		if dev != "" {
+			c = ifaceClient(dev, 15*time.Second)
+		}
+		r, err := c.Get(siteBase() + "/")
+		if err != nil {
+			return err
+		}
+		io.Copy(io.Discard, io.LimitReader(r.Body, 64<<10))
+		r.Body.Close()
+		return nil
+	}
+)
+
+// amHealth — раз в 2 минуты: есть ли рукопожатие и открывается ли сайт через сам канал. Две неудачи подряд
+// при рабочем основном подключении — поломка: запись в журнал и событие для Telegram (один раз до починки).
+func amHealth(iface string) {
+	if time.Since(amLastProbe) < amProbeEvery {
+		return
+	}
+	amLastProbe = time.Now()
+	why := ""
+	if r := wgStats(iface); r == nil {
+		why = "интерфейс " + iface + " не отвечает"
+	} else if hs, _ := r["handshake"].(int); hs <= 0 || hs > amHandshakeLimit {
+		why = "нет рукопожатия с сервером"
+	} else if err := amProbe("nwg" + strings.TrimPrefix(iface, "Wireguard")); err != nil {
+		why = "сайт RedNetLine не открывается через канал"
+	}
+	amMu.Lock()
+	defer amMu.Unlock()
+	am.CheckAt = time.Now().Unix()
+	if why == "" {
+		amFails = 0
+		am.Check = "работает: сайт открывается через канал"
+		if am.Down {
+			am.Down = false
+			log.Printf("amnezia: %s works again", iface)
+			if !am.NotifyOff {
+				queueEvent("client_up", "amnezia", iface+" up")
+			}
+		}
+		amSave()
+		return
+	}
+	amFails++
+	if amFails < 2 {
+		am.Check = why + " (проверю ещё раз)"
+		amSave()
+		return
+	}
+	amMu.Unlock()
+	mainErr := amProbe("")
+	amMu.Lock()
+	if mainErr != nil {
+		// нет интернета и на основном подключении — это не поломка канала
+		am.Check = why + "; сайт не открывается и через основное подключение — не считаю поломкой канала"
+		amSave()
+		return
+	}
+	am.Check = "не работает: " + why + ", а через основное подключение сайт открывается"
+	if !am.Down {
+		am.Down = true
+		log.Printf("amnezia: %s broken: %s (site reachable via main connection)", iface, why)
+		if !am.NotifyOff {
+			queueEvent("client_down", "amnezia", why)
+		}
+	}
+	amSave()
+}
+
+func amLoop() {
+	time.Sleep(20 * time.Second)
+	for {
+		amStep()
+		select {
+		case <-amWake:
+		case <-time.After(30 * time.Second):
+		}
+	}
+}
+
+func amKick() {
+	select {
+	case amWake <- struct{}{}:
+	default:
+	}
+}
+
+func amStatus() resp {
+	amMu.Lock()
+	amLoad()
+	st := am
+	amMu.Unlock()
+	src, paired := amSource()
+	fw, lvl := amFirmware()
+	r := resp{"firmware": fw, "awgMax": awgLevelName[lvl], "paired": paired, "off": st.Off, "iface": st.Iface, "backup": st.Backup, "err": st.Err, "warn": st.Warn,
+		"need": st.Need, "policy": st.Policy, "notify": !st.NotifyOff, "down": st.Down, "check": st.Check, "checkAt": st.CheckAt}
+	if rc, err := ndm("show running-config"); err == nil {
+		pols, _ := parsePolicies(rc)
+		var list []resp
+		for _, p := range pols {
+			if !p.Protected {
+				list = append(list, resp{"name": p.Name, "desc": p.Desc})
+			}
+		}
+		r["policies"] = list
+	}
+	if src != nil {
+		r["site"] = true
+		r["enabled"] = src.Enabled
+		r["version"] = src.VersionLabel
+		r["hasBackup"] = amHasBackup(src)
+		if src.Location != nil {
+			r["location"] = firstNonEmpty(src.Location.NameRu, src.Location.NameEn, src.Location.Code)
+		}
+	}
+	if st.Iface != "" {
+		r["wg"] = wgStats(st.Iface)
+	}
+	return r
+}
+
+type amInput struct {
+	Action string `json:"action"`
+	Size   int    `json:"size"`
+	Policy string `json:"policy"`
+	On     bool   `json:"on"`
+}
+
+func handleAmnezia(in amInput) (any, error) {
+	switch in.Action {
+	case "on", "off":
+		amMu.Lock()
+		amLoad()
+		am.Off = in.Action == "off"
+		if !am.Off {
+			am.Err = ""
+		}
+		amSave()
+		amMu.Unlock()
+		amKick()
+		if in.Action == "off" {
+			return "Amnezia VPN выключен: его WireGuard удаляется из Keenetic.", nil
+		}
+		return "Amnezia VPN включён: подключение создаётся по конфигу из подписки.", nil
+	case "policy", "createPolicy":
+		name := in.Policy
+		rc, err := ndm("show running-config")
+		if err != nil {
+			return nil, errors.New("не удалось прочитать конфигурацию Keenetic")
+		}
+		pols, _ := parsePolicies(rc)
+		if in.Action == "createPolicy" {
+			for _, p := range pols {
+				if strings.EqualFold(p.Desc, "amnezia") && !p.Protected {
+					name = p.Name // уже есть — взять её
+				}
+			}
+			if name == "" {
+				if _, err := policyAction(polInput{Action: "create", Desc: "amnezia"}); err != nil {
+					return nil, err
+				}
+				rc, _ = ndm("show running-config")
+				pols, _ = parsePolicies(rc)
+				for _, p := range pols {
+					if p.Desc == "amnezia" {
+						name = p.Name
+					}
+				}
+				if name == "" {
+					return nil, errors.New("политика создана, но Keenetic её не показал — обновите страницу")
+				}
+			}
+		} else if name != "" {
+			ok := false
+			for _, p := range pols {
+				ok = ok || (p.Name == name && !p.Protected)
+			}
+			if !ok {
+				return nil, errors.New("политика не найдена")
+			}
+		}
+		amMu.Lock()
+		amLoad()
+		am.Policy = name
+		amSave()
+		iface := am.Iface
+		amMu.Unlock()
+		if name == "" {
+			return "Политика для Amnezia не выбрана: канал работает, но ни в одну политику не ставится.", nil
+		}
+		amPinFirst(iface)
+		return "Amnezia VPN стоит первым в политике " + name + ". Устройства для неё выберите на вкладке «Политики».", nil
+	case "notify":
+		amMu.Lock()
+		amLoad()
+		am.NotifyOff = !in.On
+		amSave()
+		amMu.Unlock()
+		return map[bool]string{true: "О поломке Amnezia VPN панель сообщит в Telegram.", false: "О поломке Amnezia VPN — только в журнал."}[in.On], nil
+	case "apply":
+		amMu.Lock()
+		amLoad()
+		am.ConfSum = ""
+		amSave()
+		amMu.Unlock()
+		amKick()
+		return "Конфиг Amnezia применяется заново.", nil
+	case "test":
+		amMu.Lock()
+		iface := am.Iface
+		amMu.Unlock()
+		if iface == "" {
+			return nil, errors.New("подключение Amnezia ещё не создано")
+		}
+		return wgTest("nwg"+strings.TrimPrefix(iface, "Wireguard"), in.Size), nil
+	}
+	return nil, errors.New("неизвестное действие")
+}
