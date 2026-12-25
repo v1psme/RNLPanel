@@ -120,6 +120,9 @@ type SiteConfig struct {
 		} `json:"nodes"`
 	} `json:"qwdtt"`
 	Amnezia *amSite `json:"amnezia"` // AmneziaWG для Keenetic (null — в тарифе нет)
+	// EventClients — какие client сайт принимает в событиях (нет поля — старый список без amnezia):
+	// незнакомый client отклоняет всю пачку, поэтому новые события шлются только после явного согласия сайта.
+	EventClients []string `json:"eventClients"`
 }
 
 type siteEvent struct {

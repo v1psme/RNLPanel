@@ -278,6 +278,10 @@ func TestAmneziaHealth(t *testing.T) {
 	evMu.Lock()
 	evQueue = nil
 	evMu.Unlock()
+	devMu.Lock()
+	devState.cfg = &SiteConfig{EventClients: []string{"masterdns", "amnezia"}}
+	devMu.Unlock()
+	defer func() { devMu.Lock(); devState.cfg = nil; devMu.Unlock() }()
 	step := func() { amLastProbe = time.Time{}; amHealth("Wireguard1") }
 	// нет интернета и на основном — не поломка
 	step()
@@ -357,5 +361,83 @@ func TestAmneziaVersionMustMatch(t *testing.T) {
 		if am.Need != c.need || am.Iface != "" || len(wrote) != 0 || !strings.Contains(am.Err, "личном кабинете") {
 			t.Fatalf("%s: %+v %v", c.fwName, am, wrote)
 		}
+	}
+}
+
+// Сайт не заявил client "amnezia" — событие не ставится в очередь (иначе сайт отклонил бы всю пачку).
+func TestAmneziaEventGated(t *testing.T) {
+	evMu.Lock()
+	evQueue = nil
+	evMu.Unlock()
+	devMu.Lock()
+	devState.cfg = &SiteConfig{}
+	devMu.Unlock()
+	defer func() { devMu.Lock(); devState.cfg = nil; devMu.Unlock() }()
+	amEvent("client_down", "x")
+	evMu.Lock()
+	n := len(evQueue)
+	evMu.Unlock()
+	if n != 0 {
+		t.Fatal("event queued without site consent")
+	}
+}
+
+// Подключение, созданное до панели (тот же сервер и адрес), не дублируется; после согласия — берётся под управление.
+func TestAmneziaAdoptExisting(t *testing.T) {
+	oldNdm, oldDir, oldProbe := ndm, rnDir, amProbe
+	defer func() { ndm, rnDir, amProbe = oldNdm, oldDir, oldProbe }()
+	amProbe = func(string) error { return nil }
+	rnDir = t.TempDir()
+	amLd, am = true, amState{}
+	desc := map[string]string{"Wireguard4": "rednet-awg3.1-SPb-Admin", "Wireguard2": "old-awg"}
+	var wrote []string
+	ndm = func(cmd string) (string, error) {
+		switch {
+		case cmd == "show running-config":
+			return "interface Wireguard4\n    description \"" + desc["Wireguard4"] + "\"\n    ip address 10.113.0.22 255.255.255.255\n    wireguard peer d29ybGQgaGVsbG8gd29ybGQgaGVsbG8gd29ybGQgaGU=\n    !\n!\n" +
+				"interface Wireguard2\n    description old-awg\n    ip address 10.113.0.99 255.255.255.255\n    wireguard peer d29ybGQgaGVsbG8gd29ybGQgaGVsbG8gd29ybGQgaGU=\n    !\n!\n", nil
+		case strings.HasPrefix(cmd, "show interface "):
+			n := strings.TrimPrefix(cmd, "show interface ")
+			if d, ok := desc[n]; ok {
+				return "               id: " + n + "\n      description: " + d + "\n", nil
+			}
+			return "Command::Base error[7405602]: argument parse error.", errors.New("exit status 123")
+		case strings.HasPrefix(cmd, "show "):
+			return "", nil
+		}
+		wrote = append(wrote, cmd)
+		f := strings.Fields(cmd)
+		if len(f) >= 3 && f[0] == "interface" && f[2] == "description" {
+			desc[f[1]] = strings.Trim(strings.Join(f[3:], " "), `"`)
+		}
+		return "", nil
+	}
+	devMu.Lock()
+	dev.Token = "tok"
+	devState.cfg = &SiteConfig{Amnezia: &amSite{Enabled: true, VersionLabel: "2.0"}}
+	devState.cfg.Amnezia.Configs = append(devState.cfg.Amnezia.Configs, struct {
+		Version string `json:"version"`
+		Label   string `json:"label"`
+		Backup  bool   `json:"backup"`
+		Conf    string `json:"conf"`
+	}{Conf: testAWG2})
+	devMu.Unlock()
+	defer func() { devMu.Lock(); dev.Token, devState.cfg = "", nil; devMu.Unlock() }()
+	amFwOnce = sync.Once{}
+	amFwOnce.Do(func() { amFw, amFwLvl = "5.1.10", 2 })
+	defer func() { amFwOnce = sync.Once{} }()
+
+	amStep()
+	if am.Found != "Wireguard4" || am.Old != "Wireguard2" || am.Iface != "" || len(wrote) != 0 {
+		t.Fatalf("%+v %v", am, wrote)
+	}
+	if _, err := handleAmnezia(amInput{Action: "adopt"}); err != nil {
+		t.Fatal(err)
+	}
+	amStep()
+	j := strings.Join(wrote, "\n")
+	if am.Iface != "Wireguard4" || am.Found != "" || strings.Contains(j, "Wireguard0") || strings.Contains(j, "ip global auto") ||
+		!strings.Contains(j, "Wireguard4 wireguard asc") || !strings.HasPrefix(desc["Wireguard4"], "RN Amnezia") {
+		t.Fatalf("%+v\n%s", am, j)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,9 +51,14 @@ type amState struct {
 	Backup  bool   `json:"backup,omitempty"` // сейчас стоит резервный конфиг
 	Err     string `json:"err,omitempty"`
 	Warn    string `json:"warn,omitempty"`
-	Since   int64  `json:"since,omitempty"`  // когда применён текущий конфиг (unix)
-	Need    string `json:"need,omitempty"`   // какую версию AmneziaWG выбрать в личном кабинете
-	Policy  string `json:"policy,omitempty"` // политика, где канал стоит первым (выбирает пользователь)
+	Since   int64  `json:"since,omitempty"` // когда применён текущий конфиг (unix)
+	Need    string `json:"need,omitempty"`
+	// подключение с тем же сервером и адресом, созданное до панели: не дублируем, предлагаем передать панели
+	Found     string `json:"found,omitempty"`
+	FoundDesc string `json:"foundDesc,omitempty"`
+	Adopt     string `json:"adopt,omitempty"`  // пользователь согласился передать его панели
+	Old       string `json:"old,omitempty"`    // другие ручные подключения к тому же серверу (старые версии)   // какую версию AmneziaWG выбрать в личном кабинете
+	Policy    string `json:"policy,omitempty"` // политика, где канал стоит первым (выбирает пользователь)
 	// проверка связи: канал считается сломанным, только если сайт открывается через основное подключение
 	NotifyOff bool   `json:"notifyOff,omitempty"` // не сообщать о поломке в Telegram
 	Down      bool   `json:"down,omitempty"`      // о поломке уже сообщено
@@ -530,7 +536,7 @@ func amStep() {
 			amMu.Lock()
 			if am.Err != e {
 				log.Printf("amnezia: %s", e)
-				queueEvent("config_error", "amnezia", e)
+				amEvent("config_error", e)
 			}
 			am.Err, am.Need = e, awgLevelName[lvl]
 			amSave()
@@ -539,12 +545,51 @@ func amStep() {
 		}
 		asc = c.ascFor(lvl)
 	}
+	if st.Iface == "" {
+		if rc, err := ndm("show running-config"); err == nil {
+			found, fdesc, old := "", "", []string{}
+			for _, w := range parseWGs(rc) {
+				if strings.HasPrefix(w.Desc, wgDescPfx) || !slices.Contains(w.Peers, c.PublicKey) {
+					continue
+				}
+				if w.Address == c.Address && found == "" {
+					found, fdesc = w.Name, w.Desc
+				} else {
+					old = append(old, w.Name)
+				}
+			}
+			amMu.Lock()
+			am.Found, am.FoundDesc, am.Old = found, fdesc, strings.Join(old, ", ")
+			adopt := found != "" && am.Adopt == found
+			amSave()
+			amMu.Unlock()
+			if found != "" && !adopt {
+				return // ждём решения пользователя: второе подключение с теми же ключами помешало бы первому
+			}
+			if adopt {
+				if _, err := ndm("interface " + found + ` description "` + desc + `"`); err != nil {
+					amMu.Lock()
+					am.Err = "не удалось передать " + found + " панели"
+					amSave()
+					amMu.Unlock()
+					return
+				}
+				log.Printf("amnezia: adopted %s (%s)", found, fdesc)
+				st.Iface = found
+				amMu.Lock()
+				am.Iface = found // уже наш (описание «RN …»): даже если обновление ниже не пройдёт, второе не создаётся
+				amSave()
+				amMu.Unlock()
+			}
+		}
+	}
 	got, err := ensureWGx(st.Iface, desc, c.WGConf, wgOpt{Endpoint: c.Endpoint, ASC: asc})
 	amMu.Lock()
 	if err != nil {
 		am.Err = err.Error()
 	} else {
 		am.Iface, am.ConfSum, am.Backup, am.Err, am.Since, am.Need = got, h, isBk, "", time.Now().Unix(), ""
+		am.Found, am.FoundDesc, am.Adopt = "", "", ""
 		am.Warn = ""
 		if len(c.Unknown) > 0 {
 			am.Warn = "панель не знает параметры конфига: " + strings.Join(c.Unknown, ", ") + " — обновите панель"
@@ -608,7 +653,7 @@ func amHealth(iface string) {
 			am.Down = false
 			log.Printf("amnezia: %s works again", iface)
 			if !am.NotifyOff {
-				queueEvent("client_up", "amnezia", iface+" up")
+				amEvent("client_up", iface+" up")
 			}
 		}
 		amSave()
@@ -634,10 +679,25 @@ func amHealth(iface string) {
 		am.Down = true
 		log.Printf("amnezia: %s broken: %s (site reachable via main connection)", iface, why)
 		if !am.NotifyOff {
-			queueEvent("client_down", "amnezia", why)
+			amEvent("client_down", why)
 		}
 	}
 	amSave()
+}
+
+// amEvent — событие канала для сайта (и Telegram), только если сайт заявил, что принимает client "amnezia".
+func amEvent(typ, detail string) {
+	devMu.Lock()
+	ok := false
+	if devState.cfg != nil {
+		for _, c := range devState.cfg.EventClients {
+			ok = ok || c == "amnezia"
+		}
+	}
+	devMu.Unlock()
+	if ok {
+		queueEvent(typ, "amnezia", detail)
+	}
 }
 
 func amLoop() {
@@ -666,7 +726,7 @@ func amStatus() resp {
 	src, paired := amSource()
 	fw, lvl := amFirmware()
 	r := resp{"firmware": fw, "awgMax": awgLevelName[lvl], "paired": paired, "off": st.Off, "iface": st.Iface, "backup": st.Backup, "err": st.Err, "warn": st.Warn,
-		"need": st.Need, "policy": st.Policy, "notify": !st.NotifyOff, "down": st.Down, "check": st.Check, "checkAt": st.CheckAt}
+		"need": st.Need, "found": st.Found, "foundDesc": st.FoundDesc, "old": st.Old, "policy": st.Policy, "notify": !st.NotifyOff, "down": st.Down, "check": st.Check, "checkAt": st.CheckAt}
 	if rc, err := ndm("show running-config"); err == nil {
 		pols, _ := parsePolicies(rc)
 		var list []resp
@@ -770,6 +830,18 @@ func handleAmnezia(in amInput) (any, error) {
 		amSave()
 		amMu.Unlock()
 		return map[bool]string{true: "О поломке Amnezia VPN панель сообщит в Telegram.", false: "О поломке Amnezia VPN — только в журнал."}[in.On], nil
+	case "adopt":
+		amMu.Lock()
+		amLoad()
+		f := am.Found
+		am.Adopt = f
+		amSave()
+		amMu.Unlock()
+		if f == "" {
+			return nil, errors.New("подключение, созданное до панели, не найдено")
+		}
+		amKick()
+		return "Подключение " + f + " передано панели: она обновит его по конфигу из подписки и будет им управлять.", nil
 	case "apply":
 		amMu.Lock()
 		amLoad()

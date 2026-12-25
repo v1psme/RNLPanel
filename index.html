@@ -1012,7 +1012,7 @@ async function refresh(){
     ftLast=r;
   }
   { const a=s.amnezia||{},wg=a.wg||{},hs=wg.handshake,hsOK=hs!=null&&hs>0&&hs<180;
-    $('am-t').innerHTML=tile(!a.paired?'Нет подписки':!a.site?'Нет в подписке':!a.enabled?'Выключен на сайте':a.off?'Выключен':a.need?'Нужна версия '+esc(a.need):a.err&&!a.iface?'Ошибка':a.iface?(wg.connected?'Подключён':'Подключается'):'Создаётся','Состояние',a.err||a.down?'bad':a.iface?(wg.connected?'ok':'warn'):'')+
+    $('am-t').innerHTML=tile(!a.paired?'Нет подписки':!a.site?'Нет в подписке':!a.enabled?'Выключен на сайте':a.off?'Выключен':a.need?'Нужна версия '+esc(a.need):a.found&&!a.iface?'Найдено '+esc(a.found):a.err&&!a.iface?'Ошибка':a.iface?(wg.connected?'Подключён':'Подключается'):'Создаётся','Состояние',a.err||a.down?'bad':a.iface?(wg.connected?'ok':'warn'):'')+
       tile(a.iface||'—','WireGuard',a.iface?(wg.connected?'ok':'warn'):'',a.backup?'резервный адрес':'')+
       tile(hs!=null&&hs>0?(hs<60?hs+' с назад':Math.round(hs/60)+' мин назад'):'—','Рукопожатие',hs>0?(hsOK?'ok':'bad'):'')+
       tile(wg.rx!=null?fmtB(wg.rx):'—','Получено','',wg.tx!=null?'отправлено '+fmtB(wg.tx):'');
@@ -1023,6 +1023,8 @@ async function refresh(){
     if(a.site)g+=row('Политика',a.policy?'первым в «'+esc(pn(a.policy))+'»':'<span class="warn">не выбрана — '+(a.iface?'подключение создано, но ни в одну политику не поставлено. ':'')+'выберите политику ниже или создайте «amnezia»</span>');
     if(a.check)g+=row('Проверка',(a.down?'<span style="color:var(--bad)">':'')+esc(a.check)+(a.down?'</span>':'')+(a.checkAt?' · '+new Date(a.checkAt*1000).toLocaleTimeString('ru-RU'):''));
     if(a.firmware)g+=row('Прошивка',esc(a.firmware)+(a.awgMax?' · AmneziaWG до '+esc(a.awgMax):''));
+    if(a.found&&!a.iface)g+=row('Найдено','<b>'+esc(a.found)+(a.foundDesc?' «'+esc(a.foundDesc)+'»':'')+'</b> — это подключение к Amnezia из вашей подписки создано до панели. Второе панель не создаёт (они мешали бы друг другу). <button id="b-amadopt" class="p">Передать панели</button>');
+    if(a.old)g+=row('Старые','<span class="warn">к тому же серверу есть другие подключения ('+esc(a.old)+') — вероятно, от прежней версии; их можно удалить в Keenetic</span>');
     if(a.need)g+=row('Нужно','<b style="color:var(--bad)">выберите в личном кабинете подписки AmneziaWG '+esc(a.need)+'</b>'+(d.site?' — <a href="'+esc(d.site)+'" target="_blank" rel="noopener">открыть кабинет</a>':'')+'. После смены панель сама создаст подключение (в течение пары минут).');
     if(a.err)g+=row('Ошибка','<span style="color:var(--bad)">'+esc(a.err)+'</span>');
     if(a.warn)g+=row('Внимание','<span class="warn">'+esc(a.warn)+'</span>');
@@ -1035,6 +1037,7 @@ async function refresh(){
     const sel=$('am-psel'); if(sel.dataset.o!==opts){sel.innerHTML=opts;sel.dataset.o=opts}
     if(document.activeElement!==sel)sel.value=a.policy||'';
     $('b-amcp').hidden=!!a.policy; $('am-notify').checked=a.notify!==false;
+    if($('b-amadopt'))$('b-amadopt').onclick=()=>askThen('Передать '+a.found+' панели? Она перепишет его настройки по конфигу из подписки, сменит описание на «RN Amnezia …» и будет обновлять сама. Имя и место в политиках сохранятся.',()=>act($('amm'),()=>api('/api/amnezia',{action:'adopt'}),'Передаю…'),'Передать');
     amLast=a; }
   $('qw-t').innerHTML=clientTiles(cl.qwdtt,q);
   { const r=s.qwrun||{},wg=r.wg||{},inst=!!(cl.qwdtt||{}).installed;
