@@ -38,7 +38,7 @@ func TestXKeenKeys(t *testing.T) {
 	}
 	key := `{"enabled":true,"keys":[{"code":"cdn","link":"vless://x","outbound":{"tag":"VLESS #1 CDN","protocol":"vless","settings":{"vnext":[{"address":"cdn.vkname.com","port":443,"users":[{"id":"NEW","encryption":"none"}]}]},"streamSettings":{"network":"xhttp"}}}]}`
 	set(key)
-	msg, err := xkApplyKeys()
+	msg, err := xkApplyKeys(true)
 	b, _ := os.ReadFile(p)
 	if err != nil || restarts != 1 || !strings.Contains(string(b), `"NEW"`) || strings.Contains(string(b), `"OLD"`) ||
 		!strings.Contains(string(b), `"188.72.112.1"`) || !strings.Contains(string(b), `"direct"`) {
@@ -51,14 +51,14 @@ func TestXKeenKeys(t *testing.T) {
 		t.Fatalf("edge not read from flat format: %+v", tg)
 	}
 	// повтор — совпадает, без перезапуска
-	if msg, _ := xkApplyKeys(); restarts != 1 || !strings.Contains(msg, "совпадает") {
+	if msg, _ := xkApplyKeys(true); restarts != 1 || !strings.Contains(msg, "совпадает") {
 		t.Fatal(msg, restarts)
 	}
 	// xray не принял — прежний конфиг
 	set(strings.Replace(key, "NEW", "NEW2", 1))
 	testErr = errors.New("bad")
 	before, _ := os.ReadFile(p)
-	if _, err := xkApplyKeys(); err == nil {
+	if _, err := xkApplyKeys(true); err == nil {
 		t.Fatal("bad config accepted")
 	}
 	if after, _ := os.ReadFile(p); string(after) != string(before) {
@@ -70,8 +70,22 @@ func TestXKeenKeys(t *testing.T) {
 	rp := filepath.Join(d, "05_routing.json")
 	os.WriteFile(rp, []byte(`{"routing":{"rules":[{"inboundTag":["dns-direct"],"outboundTag":"direct"},{"network":"tcp,udp","outboundTag":"WHITELIST #1"}]}}`), 0644)
 	set(key)
-	if msg, err := xkApplyKeys(); err != nil || !strings.Contains(msg, "WHITELIST #1") {
+	// без согласия — другой ключ не трогается, панель говорит, какой стоит
+	if f := xkForeign(); f != "WHITELIST #1" {
+		t.Fatal("foreign:", f)
+	}
+	var fe errXKForeign
+	if _, err := xkApplyKeys(false); !errors.As(err, &fe) || fe.Old != "WHITELIST #1" {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); !strings.Contains(string(b), "OLDW") {
+		t.Fatal("replaced without consent")
+	}
+	if msg, err := xkApplyKeys(true); err != nil || !strings.Contains(msg, "WHITELIST #1") {
 		t.Fatal(err, msg)
+	}
+	if f := xkForeign(); f != "" {
+		t.Fatal("still foreign after replace:", f)
 	}
 	b, _ = os.ReadFile(p)
 	rb, _ := os.ReadFile(rp)
@@ -84,7 +98,7 @@ func TestXKeenKeys(t *testing.T) {
 	os.WriteFile(p, []byte(`{"outbounds":[{"tag":"W2","protocol":"vless","settings":{"address":"5.5.5.5"}}]}`), 0644)
 	os.WriteFile(rp, []byte(`{"routing":{"rules":[{"outboundTag":"W2"}]}}`), 0644)
 	testErr = errors.New("bad")
-	if _, err := xkApplyKeys(); err == nil {
+	if _, err := xkApplyKeys(true); err == nil {
 		t.Fatal("accepted")
 	}
 	if b, _ := os.ReadFile(rp); !strings.Contains(string(b), "W2") {
@@ -92,21 +106,21 @@ func TestXKeenKeys(t *testing.T) {
 	}
 	testErr = nil
 	os.WriteFile(p, []byte(`{"outbounds":[{"tag":"direct","protocol":"freedom"}]}`), 0644)
-	if _, err := xkApplyKeys(); err == nil {
+	if _, err := xkApplyKeys(true); err == nil {
 		t.Fatal("no vless outbound accepted")
 	}
 	// нет в тарифе / квота — файл не трогается
 	testErr = nil
 	set(`null`)
-	if msg, err := xkApplyKeys(); err != nil || !strings.Contains(msg, "нет в подписке") {
+	if msg, err := xkApplyKeys(true); err != nil || !strings.Contains(msg, "нет в подписке") {
 		t.Fatal(msg, err)
 	}
 	set(`{"enabled":true,"quotaBlocked":true,"keys":[]}`)
-	if msg, _ := xkApplyKeys(); !strings.Contains(msg, "квота") {
+	if msg, _ := xkApplyKeys(true); !strings.Contains(msg, "квота") {
 		t.Fatal(msg)
 	}
 	set(`{"enabled":true,"keys":[{"outbound":{"tag":"x","protocol":"trojan"}}]}`)
-	if _, err := xkApplyKeys(); err == nil {
+	if _, err := xkApplyKeys(true); err == nil {
 		t.Fatal("non-vless accepted")
 	}
 }

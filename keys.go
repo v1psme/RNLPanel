@@ -173,7 +173,7 @@ var keysRestart = func(ch string) (string, error) {
 		amMu.Unlock()
 		amKick()
 	case "xkeen":
-		return xkApplyKeys()
+		return xkApplyKeys(false) // другой ключ сам не заменяется — только по кнопке с подтверждением
 	case "masterdns":
 		devMu.Lock()
 		c := devState.cfg
@@ -193,7 +193,7 @@ func keysAfterPoll(changed []string) {
 			continue
 		}
 		if msg, err := keysRestart(ch); err != nil {
-			log.Printf("%s: new keys from subscription: %v", ch, err)
+			log.Printf("%s: new keys from subscription not applied: %v", ch, err)
 		} else if msg != "" {
 			log.Printf("%s: new keys from subscription applied", ch)
 		}
@@ -203,7 +203,7 @@ func keysAfterPoll(changed []string) {
 // keysLoadFromSub — «Загрузить ключи из подписки» для каналов chs: свежий конфиг с сайта, ручные
 // ключи канала убираются, закреплённый блок (если автопроверка выключена) заменяется новым, клиент
 // перезапускается на новых ключах.
-func keysLoadFromSub(chs []string) (string, error) {
+func keysLoadFromSub(chs []string, replaceXK bool) (string, error) {
 	if !isPaired() {
 		return "", errors.New("сначала привяжите роутер к подписке RedNetLine: «Настройки» → «Подписка»")
 	}
@@ -250,8 +250,18 @@ func keysLoadFromSub(chs []string) (string, error) {
 			out = append(out, name+": в подписке нет")
 			continue
 		}
-		msg, err := keysRestart(ch)
+		var msg string
+		var err error
+		if ch == "xkeen" {
+			msg, err = xkApplyKeys(replaceXK)
+		} else {
+			msg, err = keysRestart(ch)
+		}
+		var fe errXKForeign
 		switch {
+		case errors.As(err, &fe):
+			out = append(out, "XKeen: установлен другой ключ «"+fe.Old+"» — оставлен, ключ из подписки не поставлен")
+			continue
 		case err != nil:
 			out = append(out, name+": ключи загружены, но не применены — "+strings.TrimRight(err.Error(), "."))
 		case (ch == "masterdns" || ch == "xkeen") && msg != "":
@@ -268,6 +278,8 @@ type keysInput struct {
 	Action string `json:"action"`
 	Ch     string `json:"ch"`
 	On     bool   `json:"on"`
+	// Confirm — пользователь согласился заменить другой ключ XKeen ключом из подписки
+	Confirm bool `json:"confirm"`
 }
 
 func handleKeys(in keysInput) (string, error) {
@@ -286,7 +298,7 @@ func handleKeys(in keysInput) (string, error) {
 		if len(chs) == 0 {
 			return "", errors.New("нет установленных модулей")
 		}
-		return keysLoadFromSub(chs)
+		return keysLoadFromSub(chs, in.Confirm)
 	case "load":
 		if !known {
 			return "", errors.New("неизвестный канал")
@@ -294,7 +306,7 @@ func handleKeys(in keysInput) (string, error) {
 		if !keyInstalled(in.Ch) {
 			return "", fmt.Errorf("сначала установите %s", keyNames[in.Ch])
 		}
-		return keysLoadFromSub([]string{in.Ch})
+		return keysLoadFromSub([]string{in.Ch}, in.Confirm)
 	case "auto":
 		if !known {
 			return "", errors.New("неизвестный канал")
@@ -335,7 +347,11 @@ func keysStatus() resp {
 	keysMu.Unlock()
 	r := resp{}
 	for _, ch := range keyChannels {
-		r[ch] = resp{"auto": !k.Off[ch], "installed": keyInstalled(ch)}
+		x := resp{"auto": !k.Off[ch], "installed": keyInstalled(ch)}
+		if ch == "xkeen" {
+			x["foreign"] = xkForeign()
+		}
+		r[ch] = x
 	}
 	return r
 }

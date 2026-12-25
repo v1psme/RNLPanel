@@ -1355,16 +1355,21 @@ $('b-amcp').onclick=()=>act($('amm'),()=>api('/api/amnezia',{action:'createPolic
   const d=document.createElement('div');d.className='keys';d.dataset.keys=k;
   d.innerHTML=`<button class="o" data-kload="${k}">Загрузить ключи из подписки</button><label class="chk"><input type="checkbox" data-kauto="${k}"> Проверять ключи автоматически</label><span class="hint" data-knote="${k}"></span><div class="msg" data-kmsg="${k}" style="flex-basis:100%"></div>`;
   c.appendChild(d);
-  d.querySelector('[data-kload]').onclick=()=>act(d.querySelector('[data-kmsg]'),()=>api('/api/keys',{action:'load',ch:k}),'Загружаю ключи из подписки…');
+  d.querySelector('[data-kload]').onclick=async()=>{let confirm=false;const f=k==='xkeen'&&((last.keys||{}).xkeen||{}).foreign;
+    if(f){if(!await ask(xkReplaceQ(f),'Заменить',true))return;confirm=true}
+    act(d.querySelector('[data-kmsg]'),()=>api('/api/keys',{action:'load',ch:k,confirm}),'Загружаю ключи из подписки…')};
   d.querySelector('[data-kauto]').onchange=e=>act(d.querySelector('[data-kmsg]'),()=>api('/api/keys',{action:'auto',ch:k,on:e.target.checked}));
 });
-$('b-ksync').onclick=()=>act($('ksm'),()=>api('/api/keys',{action:'sync'}),'Синхронизирую подписки…');
+function xkReplaceQ(f){return 'В панели установлен другой ключ XKeen («'+f+'»), синхронизация заменит существующий. Вы уверены, что хотите заменить ключ? Старый ключ будет удалён навсегда.'}
+$('b-ksync').onclick=async()=>{const x=(last.keys||{}).xkeen||{};let confirm=false;
+  if(x.installed&&x.foreign)confirm=await ask(xkReplaceQ(x.foreign),'Заменить',true);
+  act($('ksm'),()=>api('/api/keys',{action:'sync',confirm}),'Синхронизирую подписки…')};
 function rKeys(s){const ks=s.keys||{},paired=!!(s.device||{}).paired;let any=false;
   for(const k in ks){const d=document.querySelector(`.keys[data-keys="${k}"]`);if(!d)continue;const x=ks[k];
     d.hidden=!x.installed;any=any||x.installed;
     const b=d.querySelector('[data-kload]'),a=d.querySelector('[data-kauto]');
     b.disabled=!paired;a.disabled=!paired;if(document.activeElement!==a)a.checked=x.auto!==false;
-    d.querySelector('[data-knote]').textContent=!paired?'Сначала привяжите подписку: «Настройки» → «Подписка»':x.auto===false?'новые ключи — только кнопкой':'';}
+    d.querySelector('[data-knote]').textContent=!paired?'Сначала привяжите подписку: «Настройки» → «Подписка»':x.foreign?'установлен другой ключ «'+x.foreign+'» — ключ из подписки ставится только кнопкой, с подтверждением':x.auto===false?'новые ключи — только кнопкой':'';}
   $('b-ksync').disabled=!paired||!any;
   $('ksync-h').textContent=!paired?'Сначала привяжите подписку: «Настройки» → «Подписка»':!any?'нет установленных модулей':'';}
 $('am-notify').onchange=()=>act($('amm'),()=>api('/api/amnezia',{action:'notify',on:$('am-notify').checked}));

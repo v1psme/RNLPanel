@@ -66,7 +66,7 @@ func TestKeysPinning(t *testing.T) {
 	devMu.Lock()
 	dev.Token = ""
 	devMu.Unlock()
-	if _, err := keysLoadFromSub([]string{"qwdtt"}); err == nil || !strings.Contains(err.Error(), "привяжите") {
+	if _, err := keysLoadFromSub([]string{"qwdtt"}, false); err == nil || !strings.Contains(err.Error(), "привяжите") {
 		t.Fatal(err)
 	}
 	if _, err := handleKeys(keysInput{Action: "auto", Ch: "xx"}); err == nil {

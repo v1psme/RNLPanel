@@ -66,8 +66,58 @@ func obSetAddress(o map[string]any, a string) {
 	}
 }
 
-// xkApplyKeys — поставить ключ из подписки в XKeen. "" без ошибки — нечего ставить.
-func xkApplyKeys() (string, error) {
+// errXKForeign — в XKeen стоит другой ключ (не из подписки): заменить его можно только с согласия
+// пользователя («Старый ключ будет удалён навсегда»).
+type errXKForeign struct{ Old string }
+
+func (e errXKForeign) Error() string {
+	return "в XKeen установлен другой ключ «" + e.Old + "» — ключ из подписки не поставлен (заменить — кнопкой «Загрузить ключи из подписки»)"
+}
+
+// xkForeign — тег ключа, который стоит в XKeen вместо ключа из подписки; "" — ставить можно без вопроса.
+func xkForeign() string {
+	devMu.Lock()
+	var x *xkSite
+	if devState.cfg != nil {
+		x = devState.cfg.Xkeen
+	}
+	devMu.Unlock()
+	if x == nil || !x.Enabled || len(x.Keys) == 0 {
+		return ""
+	}
+	var nob map[string]any
+	if json.Unmarshal(x.Keys[0].Outbound, &nob) != nil {
+		return ""
+	}
+	tag, _ := nob["tag"].(string)
+	b, err := os.ReadFile(xkwOutb())
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		Outbounds []map[string]any `json:"outbounds"`
+	}
+	if json.Unmarshal(b, &doc) != nil {
+		return ""
+	}
+	first := ""
+	for _, o := range doc.Outbounds {
+		if o["tag"] == tag {
+			return ""
+		}
+		if o["protocol"] == "vless" && first == "" {
+			first, _ = o["tag"].(string)
+			if first == "" {
+				first = "без имени"
+			}
+		}
+	}
+	return first
+}
+
+// xkApplyKeys — поставить ключ из подписки в XKeen. "" без ошибки — нечего ставить. replace — пользователь
+// согласился заменить другой ключ; без него такой ключ не трогается (errXKForeign).
+func xkApplyKeys(replace bool) (string, error) {
 	devMu.Lock()
 	var x *xkSite
 	if devState.cfg != nil {
@@ -127,6 +177,9 @@ func xkApplyKeys() (string, error) {
 	}
 	om := obs[at].(map[string]any)
 	oldTag, _ := om["tag"].(string)
+	if oldTag != tag && !replace {
+		return "", errXKForeign{Old: firstNonEmpty(oldTag, "без имени")}
+	}
 	if old, ok := obAddress(om); ok && net.ParseIP(old) != nil {
 		if na, _ := obAddress(nob); net.ParseIP(na) == nil {
 			obSetAddress(nob, old) // край CDN, выбранный сторожем
