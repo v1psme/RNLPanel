@@ -77,6 +77,9 @@ func startXKeenJob(action, ver string) error {
 	if err := watchdogWindow(time.Now()); err != nil {
 		return err
 	}
+	if action == "install" || action == "update" || action == "core" {
+		mirrorInvalidate() // одобренная версия — по свежему манифесту зеркала
+	}
 	if xkwBusy() {
 		return errors.New("сейчас идёт проверка XKeen панелью — повторите через минуту")
 	}

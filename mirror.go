@@ -59,6 +59,14 @@ func mirrorAuth() (base, token, id string) {
 	return strings.TrimRight(s, "/") + "/dl/", dev.Token, dev.ID
 }
 
+// mirrorInvalidate — забыть манифест зеркала: следующий запрос возьмёт свежий (проверка по кнопке,
+// установка и обновление компонентов не должны идти по списку версий 10-минутной давности).
+func mirrorInvalidate() {
+	mfMu.Lock()
+	mfAt = time.Time{}
+	mfMu.Unlock()
+}
+
 func mirrorManifest() (string, map[string]mirrorTool, error) {
 	base, tok, _ := mirrorAuth()
 	if tok == "" {

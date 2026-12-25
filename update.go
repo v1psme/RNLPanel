@@ -251,6 +251,9 @@ func checkUpdates(force bool) Updates {
 	if fresh && !force {
 		return cachedUpdates()
 	}
+	if force {
+		mirrorInvalidate()
+	}
 	u := Updates{PanelRepo: repo, checkedAt: time.Now(), Checked: time.Now().Format("02.01 15:04")}
 	var errs []string
 	if r, err := latestRelease(mdnsRepo, mdnsAssetName()); err == nil {
