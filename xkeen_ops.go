@@ -153,7 +153,7 @@ func runXKeenAction(action, ver string) (string, error) {
 			if pidOf("xray") != "" {
 				return "", errors.New("xray всё ещё работает")
 			}
-			return "XKeen остановлен. Сторож xkeen-watchdog версии 3 и новее его не поднимет; старый запустит снова в течение 10 минут.", nil
+			return "XKeen остановлен. Сторож xkeen-watchdog запустит его снова в течение 10 минут, если не отключить сторожа.", nil
 		default:
 			return verifyXKeen("XKeen " + map[string]string{"start": "запущен", "restart": "перезапущен"}[action])
 		}

@@ -482,9 +482,8 @@ func TestAmneziaReviewFixes(t *testing.T) {
 	devMu.Unlock()
 	amLd, am = true, amState{Iface: "Wireguard3", ConfSum: "x"}
 	amStep()
-	if am.Iface != "Wireguard3" || slices.ContainsFunc(cmds, func(c string) bool { return strings.HasPrefix(c, "no interface") }) ||
-		!slices.Contains(cmds, "interface Wireguard3 down") || am.ConfSum != "" {
-		t.Fatalf("unpaired: want channel kept but down: %+v %v", am, cmds)
+	if am.Iface != "Wireguard3" || slices.ContainsFunc(cmds, func(c string) bool { return strings.HasPrefix(c, "no interface") }) {
+		t.Fatalf("unpaired dropped channel: %+v %v", am, cmds)
 	}
 	// Keenetic не ответил на show running-config — ничего не создаётся
 	devMu.Lock()

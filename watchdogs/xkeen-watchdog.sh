@@ -1,5 +1,5 @@
 #!/bin/sh
-# rn-watchdog-version: 3
+# rn-watchdog-version: 2
 # XKeen Policy Watchdog — проверяет целостность политики xkeen
 # Запуск: */10 * * * * /opt/sbin/xkeen-watchdog.sh
 #
@@ -191,11 +191,7 @@ fi
 # Не «$INIT start»: из cron он молча не срабатывает (S05xkeen start выходит, не дойдя до запуска).
 # Запуск — «xkeen -start», ждём до 90 с (softfloat на MIPS стартует
 # медленно), результат — в журнал и в syslog Keenetic. Не чаще раза в 20 мин.
-# Остановлен из панели RedNetLine (кнопкой или потому, что роутер не привязан к подписке) — не поднимать.
-STOPPED_MARK=/opt/etc/rnkeenpanel/xkeen-stopped
-if ! pidof xray >/dev/null 2>&1 && [ -f "$STOPPED_MARK" ]; then
-    [ "$1" = "-v" ] && log "Xray остановлен из панели ($STOPPED_MARK) — не запускаю"
-elif ! pidof xray >/dev/null 2>&1; then
+if ! pidof xray >/dev/null 2>&1; then
     STAMP=/tmp/xkeen-watchdog.restart
     LAST=$(cat "$STAMP" 2>/dev/null); case "$LAST" in ''|*[!0-9]*) LAST=0 ;; esac
     NOW=$(date +%s)

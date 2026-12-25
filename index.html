@@ -120,7 +120,6 @@ button:disabled{cursor:not-allowed}
 .spin{display:inline-block;width:13px;height:13px;margin-right:8px;vertical-align:-2px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:spin .8s linear infinite}
 .hint{color:var(--mut);font-size:12.5px;margin:6px 0 0}
 .warn{color:var(--warn)}
-#app.nosub :is(#b-start,#b-ftstart,#b-qwstart,#b-amon,#b-amapply,#b-amadopt,#b-amcp,#b-xki,#b-xkstart,#b-xkre){opacity:.45;pointer-events:none}
 details>summary{cursor:pointer;list-style:none}
 details>summary::-webkit-details-marker{display:none}
 .sec{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
@@ -302,7 +301,6 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
   <!-- ================= Каналы ================= -->
   <div data-view="ch">
     <h1>Каналы</h1>
-    <div id="ch-nosub" class="msg err" hidden>Роутер не привязан к подписке RedNetLine — каналы не работают. Сначала привяжите подписку: «Настройки» → «Подписка». После привязки каналы, остановленные панелью, запустятся сами.</div>
     <div class="sub">Резервные выходы роутера: MasterDNS через DNS (работает при белых списках, медленно), FreeTurn и qwdtt через звонки VK, XKeen</div>
     <div class="split">
       <div>
@@ -929,8 +927,7 @@ document.querySelectorAll('details.log').forEach(bindLog);
 
 /* ---------- состояние ---------- */
 const sd={ok:'g',warn:'y',bad:'r',off:''};
-let noSub=false;
-function item(k,title,tagHtml,state,sub){if(noSub&&['masterdns','freeturn','qwdtt','amnezia','xkeen'].includes(k)){state='';sub='нужна подписка'}return `<div class="item${k===ch?' on':''}" data-k="${k}"><div class="t">${dot(state)}${esc(title)}${tagHtml}</div><div class="s">${esc(sub)}</div></div>`}
+function item(k,title,tagHtml,state,sub){return `<div class="item${k===ch?' on':''}" data-k="${k}"><div class="t">${dot(state)}${esc(title)}${tagHtml}</div><div class="s">${esc(sub)}</div></div>`}
 function clientTiles(x,site){x=x||{};
   return tile(x.installed?(x.running?'Работает':'Не запущен'):'Не установлен','Состояние',x.installed?(x.running?'ok':'warn'):'bad')+
     tile(x.installed||'—','Версия','',x.installed&&x.latest===x.installed?'последняя':'')+
@@ -950,7 +947,6 @@ async function refresh(){
   offlineAt=0;lastOkAt=Date.now();$('offl').hidden=true;
   last=s;
   const up=s.up,u=s.updates||{},cl=s.clients||{},d=s.device||{},xk=s.xkeen||{};
-  noSub=!d.paired; $('ch-nosub').hidden=!noSub; $('app').classList.toggle('nosub',noSub);
   /* список каналов */
   const mdState=!s.binary?'r':s.running?(up?'g':'y'):'r';
   const mdSub=!s.binary?'не установлен':s.running?(up?'работает'+(s.valid?' · '+s.valid:''):'подключается'):'остановлен';
