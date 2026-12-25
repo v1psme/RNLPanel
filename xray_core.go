@@ -129,7 +129,16 @@ func updateXrayCore(ver string) (string, error) {
 		}
 		stopped = true
 	}
-	if err := testXrayConfig(newBin); err != nil {
+	err = testXrayConfig(newBin)
+	if err != nil && hasVnext(xrayConfs) {
+		// Xray 26.12+: settings.vnext убран — перевести конфиг в плоский формат, если его примут оба ядра
+		if ferr := flattenForCore(newBin); ferr != nil {
+			jobLog("перевод конфига в плоский формат VLESS не вышел: %v", ferr)
+		} else {
+			err = nil
+		}
+	}
+	if err != nil {
 		if stopped {
 			runLogged(8*time.Minute, xkeenBin, "-start")
 		}
@@ -228,10 +237,12 @@ func binVersion(bin string) (string, error) {
 }
 
 // testXrayConfig — `xray run -test` на рабочих конфигах XKeen (последние строки вывода — в журнал).
-func testXrayConfig(bin string) error {
+func testXrayConfig(bin string) error { return testXrayConfigDir(bin, xrayConfs) }
+
+var testXrayConfigDir = func(bin, dir string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "run", "-test", "-confdir", "/opt/etc/xray/configs")
+	cmd := exec.CommandContext(ctx, bin, "run", "-test", "-confdir", dir)
 	cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET=/opt/etc/xray/dat")
 	out, err := cmd.CombinedOutput()
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")

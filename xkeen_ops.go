@@ -160,7 +160,7 @@ func runXKeenAction(action, ver string) (string, error) {
 	case "core":
 		return updateXrayCore(ver)
 	case "install":
-		ver, err := placeXKeenRelease(false)
+		ver, err := placeXKeenRelease(false, "")
 		if err != nil {
 			return "", err
 		}
@@ -197,11 +197,22 @@ func runXKeenAction(action, ver string) (string, error) {
 		}
 		jobLog("копия для отката: %s", bak)
 		initBefore := fileSig(xkeenInitd)
-		ver, err := placeXKeenRelease(true)
+		ver, err := placeXKeenRelease(true, ver)
 		if err != nil {
 			return "", err
 		}
+		// «-uk_post_update auto» ставит GeoIPSET, если нет его папки (на парке он выключен: geoipset=off
+		// при установке — меняет хук netfilter и ест память). Пустая папка на время обновления — пропуск.
+		madeIpset := false
+		if _, err := os.Stat(xkeenIpsetDir); os.IsNotExist(err) {
+			madeIpset = os.Mkdir(xkeenIpsetDir, 0700) == nil
+		}
 		perr := runLogged(8*time.Minute, xkeenBin, "-uk_post_update", "auto")
+		if madeIpset {
+			if os.Remove(xkeenIpsetDir) != nil { // не пусто — значит, XKeen всё-таки что-то туда положил
+				jobLog("в %s появились файлы — оставлены", xkeenIpsetDir)
+			}
+		}
 		restoreWatchdogCron(cronBefore)
 		if a := fileSig(xkeenInitd); a != initBefore {
 			jobLog("S05xkeen изменён: было %s, стало %s", initBefore, a)
@@ -218,11 +229,20 @@ func runXKeenAction(action, ver string) (string, error) {
 
 // placeXKeenRelease — скачать xkeen.tar.gz, проверить sha256 и разложить как install.sh:
 // /opt/sbin/xkeen и /opt/sbin/.xkeen, старые — в *.old до успешной замены.
-func placeXKeenRelease(requirePin bool) (string, error) {
+func placeXKeenRelease(requirePin bool, want string) (string, error) {
 	// одобренная (pinned) версия из зеркала главнее «последней»; GitHub latest — только для установки
-	// на непривязанный роутер, обновление без одобренной версии не делается
+	// на непривязанный роутер, обновление без одобренной версии не делается. want — версия, выбранная
+	// явно (проверка новой версии на одном роутере): из зеркала, иначе релиз GitHub с этим тегом.
 	var rel *release
-	if _, pin := showOnlyVersions(xkeenRepo); pin != "" {
+	if want != "" {
+		if rel = mirrorReleaseTag(xkeenRepo, want, "xkeen.tar.gz"); rel == nil {
+			r, err := ghTagRelease(xkeenRepo, want)
+			if err != nil {
+				return "", err
+			}
+			rel = r
+		}
+	} else if _, pin := showOnlyVersions(xkeenRepo); pin != "" {
 		rel = mirrorReleaseTag(xkeenRepo, pin, "xkeen.tar.gz")
 	}
 	if rel == nil {
@@ -375,7 +395,8 @@ func backupXKeen(cron string) (string, error) {
 			paths = append(paths, p)
 		}
 	}
-	err := runLogged(5*time.Minute, "tar", append([]string{"-czf", out}, paths...)...)
+	// архив собирает сама панель: tar в Entware бывает busybox без создания архивов («invalid option -- 'c'»)
+	err := tarGzPaths(out, paths)
 	if err != nil {
 		os.Remove(out)
 		return "", err

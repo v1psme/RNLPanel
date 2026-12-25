@@ -33,6 +33,8 @@ var (
 	xkeenInfo = "/opt/sbin/.xkeen/01_info"
 	xrayBin   = "/opt/sbin/xray"
 	xrayConfs = "/opt/etc/xray/configs"
+
+	xkeenIpsetDir = "/opt/etc/xkeen/ipset" // папка GeoIPSET (её отсутствие — повод для XKeen его поставить)
 )
 
 // ---------- состояние ----------
@@ -98,7 +100,8 @@ type xrayOutbound struct {
 	Tag      string `json:"tag"`
 	Protocol string `json:"protocol"`
 	Settings struct {
-		Vnext []struct {
+		Address string `json:"address"` // плоский формат VLESS (Xray 26.12+: vnext убран)
+		Vnext   []struct {
 			Address string `json:"address"`
 			Port    any    `json:"port"`
 		} `json:"vnext"`
@@ -227,6 +230,7 @@ func xkeenStatus() XKeenStatus {
 			continue
 		}
 		x := &XOutbound{Tag: o.Tag, Proto: o.Protocol, Network: o.Stream.Network, Host: o.Stream.XHTTP.Host}
+		x.Address = o.Settings.Address
 		if len(o.Settings.Vnext) > 0 {
 			x.Address = o.Settings.Vnext[0].Address
 		}

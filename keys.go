@@ -253,7 +253,7 @@ func keysLoadFromSub(chs []string) (string, error) {
 		msg, err := keysRestart(ch)
 		switch {
 		case err != nil:
-			out = append(out, name+": ключи загружены, но запуск не удался — "+err.Error())
+			out = append(out, name+": ключи загружены, но не применены — "+strings.TrimRight(err.Error(), "."))
 		case (ch == "masterdns" || ch == "xkeen") && msg != "":
 			out = append(out, strings.TrimSpace(strings.TrimRight(strings.TrimSpace(msg), ".")))
 		default:

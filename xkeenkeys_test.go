@@ -44,6 +44,12 @@ func TestXKeenKeys(t *testing.T) {
 		!strings.Contains(string(b), `"188.72.112.1"`) || !strings.Contains(string(b), `"direct"`) {
 		t.Fatalf("%v %s\n%s", err, msg, b)
 	}
+	if strings.Contains(string(b), `"vnext"`) { // ключ с сайта приведён к плоскому формату (Xray 26.12+)
+		t.Fatalf("vnext left: %s", b)
+	}
+	if tg, ok := xkwEdgeTarget(b); !ok && tg.active != "188.72.112.1" {
+		t.Fatalf("edge not read from flat format: %+v", tg)
+	}
 	// повтор — совпадает, без перезапуска
 	if msg, _ := xkApplyKeys(); restarts != 1 || !strings.Contains(msg, "совпадает") {
 		t.Fatal(msg, restarts)
@@ -58,6 +64,16 @@ func TestXKeenKeys(t *testing.T) {
 	if after, _ := os.ReadFile(p); string(after) != string(before) {
 		t.Fatal("not restored")
 	}
+	// своего исходящего нет — ключ не ставится (иначе сменился бы исходящий по умолчанию)
+	testErr = nil
+	os.WriteFile(p, []byte(`{"outbounds":[{"tag":"WHITELIST #1","protocol":"vless","settings":{"address":"1.2.3.4"}}]}`), 0644)
+	set(key)
+	if _, err := xkApplyKeys(); err == nil || !strings.Contains(err.Error(), "WHITELIST #1") {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); strings.Contains(string(b), "NEW") {
+		t.Fatal("inserted")
+	}
 	// нет в тарифе / квота — файл не трогается
 	testErr = nil
 	set(`null`)
@@ -71,5 +87,30 @@ func TestXKeenKeys(t *testing.T) {
 	set(`{"enabled":true,"keys":[{"outbound":{"tag":"x","protocol":"trojan"}}]}`)
 	if _, err := xkApplyKeys(); err == nil {
 		t.Fatal("non-vless accepted")
+	}
+}
+
+func TestFlattenOutbounds(t *testing.T) {
+	in := `{"outbounds":[{"tag":"A","protocol":"vless","settings":{"vnext":[{"address":"cdn.x","port":443,"users":[{"id":"U","encryption":"none","flow":""}]}]},"streamSettings":{"network":"xhttp"}},{"tag":"direct","protocol":"freedom","settings":{}}]}`
+	out, ch, err := flattenOutbounds([]byte(in))
+	if err != nil || !ch {
+		t.Fatal(err, ch)
+	}
+	var d struct {
+		Outbounds []struct {
+			Tag      string         `json:"tag"`
+			Settings map[string]any `json:"settings"`
+		} `json:"outbounds"`
+	}
+	json.Unmarshal(out, &d)
+	s := d.Outbounds[0].Settings
+	if _, ok := s["vnext"]; ok || s["address"] != "cdn.x" || s["port"] != 443.0 || s["id"] != "U" || s["encryption"] != "none" || d.Outbounds[1].Tag != "direct" {
+		t.Fatalf("%s", out)
+	}
+	if _, ch, _ := flattenOutbounds(out); ch {
+		t.Fatal("flat flattened again")
+	}
+	if tg, ok := xkwEdgeTarget([]byte(strings.Replace(string(out), `"network": "xhttp"`, `"network":"xhttp","tlsSettings":{"serverName":"cdn.x"}`, 1))); !ok || tg.active != "cdn.x" {
+		t.Fatalf("%+v", tg)
 	}
 }

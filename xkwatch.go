@@ -138,7 +138,8 @@ func xkwEdgeTarget(b []byte) (xkwTarget, bool) {
 		Outbounds []struct {
 			Protocol string `json:"protocol"`
 			Settings struct {
-				Vnext []struct {
+				Address string `json:"address"` // плоский формат (Xray 26.12+)
+				Vnext   []struct {
 					Address string `json:"address"`
 				} `json:"vnext"`
 			} `json:"settings"`
@@ -165,7 +166,7 @@ func xkwEdgeTarget(b []byte) (xkwTarget, bool) {
 		if o.Protocol != "vless" {
 			continue
 		}
-		t := xkwTarget{path: "/"}
+		t := xkwTarget{path: "/", active: o.Settings.Address}
 		if len(o.Settings.Vnext) > 0 {
 			t.active = o.Settings.Vnext[0].Address
 		}

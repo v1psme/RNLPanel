@@ -1,7 +1,8 @@
 #!/bin/sh
-# rn-watchdog-version: 2
+# rn-watchdog-version: 3
 # XKeen Policy Watchdog — проверяет целостность политики xkeen
 # Запуск: */10 * * * * /opt/sbin/xkeen-watchdog.sh
+# v3: адрес VLESS и в плоском формате (Xray 26.12+ убрал settings.vnext), и в прежнем.
 #
 # Политика ищется по ОПИСАНИЮ, а не по имени: Keenetic может вернуть ей
 # авто-имя PolicyN (бывает после перезагрузки), а сам XKeen
@@ -78,7 +79,7 @@ if [ -s "$EDGES" ] && [ -s "$OUTB" ] && [ -z "$CDN_HOST" ]; then
 fi
 [ -n "$CDN_HOST" ] && rm -f "$CDN_SKIP"
 if [ -s "$EDGES" ] && [ -s "$OUTB" ] && [ -n "$CDN_HOST" ]; then
-    ACTIVE=$(jq -r '[.outbounds[] | select(.protocol=="vless")][0].settings.vnext[0].address // empty' "$OUTB" 2>/dev/null)
+    ACTIVE=$(jq -r '[.outbounds[] | select(.protocol=="vless")][0].settings | (.address // .vnext[0].address) // empty' "$OUTB" 2>/dev/null)
     if [ -n "$ACTIVE" ] && ! edge_ok "$ACTIVE"; then
         sleep 20
         if ! edge_ok "$ACTIVE"; then
@@ -100,7 +101,7 @@ if [ -s "$EDGES" ] && [ -s "$OUTB" ] && [ -n "$CDN_HOST" ]; then
             if [ -n "$NEW" ]; then
                 cp -a "$OUTB" "$OUTB.prev"
                 if jq --arg a "$ACTIVE" --arg n "$NEW" \
-                     '(.outbounds[] | select(.protocol=="vless" and .settings.vnext[0].address==$a) | .settings.vnext[0].address) = $n' \
+                     '(.outbounds[] | select(.protocol=="vless" and ((.settings.address // .settings.vnext[0].address) == $a)) | .settings) |= (if has("address") then .address = $n else .vnext[0].address = $n end)' \
                      "$OUTB.prev" > "$OUTB.tmp" && mv "$OUTB.tmp" "$OUTB" \
                    && /opt/sbin/xray -test -confdir /opt/etc/xray/configs >/dev/null 2>&1; then
                     if [ -n "$XRAY_UP" ]; then

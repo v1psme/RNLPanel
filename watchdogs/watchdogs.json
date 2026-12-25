@@ -1,11 +1,11 @@
 {
- "release": "wd-2026.12.15-2",
+ "release": "wd-2026.12.25-1",
  "scripts": [
   {
    "key": "xkeen-watchdog",
    "file": "xkeen-watchdog.sh",
-   "version": "2",
-   "sha256": "6375a6c4e0ecc55d9d3c247e4d43be595dc67f20581cbd03f54f6b4aa3eee003",
+   "version": "3",
+   "sha256": "c5be162fc21530f23fe3b525a03647f297d47bd222843dcd7a93eb0dce9bd65a",
    "path": "/opt/sbin/xkeen-watchdog.sh",
    "cron": "*/10 * * * *",
    "log": "/opt/var/log/xkeen-watchdog.log",

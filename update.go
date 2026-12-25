@@ -63,8 +63,15 @@ var transport4 = &http.Transport{
 
 var gh = &http.Client{Timeout: 3 * time.Minute, Transport: transport4}
 
-func ghLatestRelease(r string) (*release, error) {
-	req, _ := http.NewRequest("GET", "https://api.github.com/repos/"+r+"/releases/latest", nil)
+func ghLatestRelease(r string) (*release, error) { return ghReleaseAt(r, "latest") }
+
+// ghTagRelease — релиз GitHub с тегом tag.
+func ghTagRelease(r, tag string) (*release, error) {
+	return ghReleaseAt(r, "tags/"+url.PathEscape(tag))
+}
+
+func ghReleaseAt(r, at string) (*release, error) {
+	req, _ := http.NewRequest("GET", "https://api.github.com/repos/"+r+"/releases/"+at, nil)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "RNKeenPanel/"+version)
 	resp, err := gh.Do(req)

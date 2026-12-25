@@ -1,7 +1,8 @@
 // Ключ «Обход CDN» из подписки RedNetLine для XKeen (блок "xkeen" конфига сайта, только тарифы LTE).
 //
 // Сайт отдаёт готовый vless-outbound (тег «VLESS #1 CDN»). Панель ставит его в 04_outbounds.json вместо
-// исходящего с тем же тегом (нет такого — первым), проверяет конфиг xray и перезапускает XKeen.
+// исходящего с тем же тегом (нет такого — не ставит: сменился бы исходящий по умолчанию), проверяет
+// конфиг xray и перезапускает XKeen. Ключ приводится к плоскому формату VLESS (Xray 26.12+).
 // Адрес края CDN, выбранный сторожем XKeen (IP вместо имени cdn.…), сохраняется.
 package main
 
@@ -35,6 +36,9 @@ var xkRestart = func() error {
 
 func obAddress(o map[string]any) (string, bool) {
 	s, _ := o["settings"].(map[string]any)
+	if a, ok := s["address"].(string); ok {
+		return a, true
+	}
 	vn, _ := s["vnext"].([]any)
 	if len(vn) == 0 {
 		return "", false
@@ -46,6 +50,10 @@ func obAddress(o map[string]any) (string, bool) {
 
 func obSetAddress(o map[string]any, a string) {
 	s, _ := o["settings"].(map[string]any)
+	if _, ok := s["address"]; ok {
+		s["address"] = a
+		return
+	}
 	vn, _ := s["vnext"].([]any)
 	if len(vn) > 0 {
 		if v, ok := vn[0].(map[string]any); ok {
@@ -74,6 +82,7 @@ func xkApplyKeys() (string, error) {
 	if json.Unmarshal(x.Keys[0].Outbound, &nob) != nil || nob["protocol"] != "vless" {
 		return "", errors.New("сайт прислал ключ XKeen неизвестного формата — обновите панель")
 	}
+	vlessFlat(nob) // Xray 26.12+ не принимает settings.vnext; плоский понимают и прежние ядра
 	tag, _ := nob["tag"].(string)
 	if tag == "" {
 		return "", errors.New("в ключе XKeen с сайта нет тега")
@@ -102,11 +111,17 @@ func xkApplyKeys() (string, error) {
 			}
 		}
 	}
-	if at >= 0 {
-		obs[at] = nob
-	} else {
-		obs = append([]any{nob}, obs...)
+	if at < 0 {
+		// своего места для ключа в конфиге нет: вставка первым сменила бы исходящий по умолчанию
+		first := ""
+		if len(obs) > 0 {
+			if m, ok := obs[0].(map[string]any); ok {
+				first, _ = m["tag"].(string)
+			}
+		}
+		return "", errors.New("в 04_outbounds.json нет исходящего «" + tag + "» (сейчас первым «" + first + "») — ключ обхода CDN не поставлен, нужна правка маршрутизации XKeen")
 	}
+	obs[at] = nob
 	doc["outbounds"] = obs
 	nb, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
