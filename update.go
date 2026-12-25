@@ -46,6 +46,7 @@ type release struct {
 	Tag    string  `json:"tag_name"`
 	Assets []asset `json:"assets"`
 	Source string  `json:"-"` // "зеркало" или "GitHub" — для сообщений
+	Repo   string  `json:"-"` // owner/name — для своего репозитория сумма только из подписанного SHA256SUMS
 }
 
 // transport4 — только IPv4: IPv6-маршрут роутера может вести в неработающее Proxy-соединение,
@@ -74,7 +75,7 @@ func ghLatestRelease(r string) (*release, error) {
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("GitHub ответил %d для %s", resp.StatusCode, r)
 	}
-	rel := release{Source: "GitHub"}
+	rel := release{Source: "GitHub", Repo: r}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); err != nil {
 		return nil, err
 	}
@@ -92,6 +93,9 @@ func (r *release) find(name string) *asset {
 
 // sha256 ассета: поле digest, иначе файл SHA256SUMS(.txt) в том же релизе
 func (r *release) sum(a *asset) (string, error) {
+	if isOwnRepo(r.Repo) {
+		return r.signedSum(a.Name)
+	}
 	if strings.HasPrefix(a.Digest, "sha256:") {
 		return strings.TrimPrefix(a.Digest, "sha256:"), nil
 	}
@@ -559,7 +563,7 @@ func ghReleaseByTag(r, tag string) (*release, error) {
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("GitHub ответил %d для %s %s", resp.StatusCode, r, tag)
 	}
-	rel := release{Source: "GitHub"}
+	rel := release{Source: "GitHub", Repo: r}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); err != nil {
 		return nil, err
 	}

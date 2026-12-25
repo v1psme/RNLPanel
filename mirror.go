@@ -91,6 +91,9 @@ func mirrorManifest() (string, map[string]mirrorTool, error) {
 
 // mirrorRelease — релиз репозитория r из зеркала; nil, если зеркала нет или в нём нет всех нужных файлов.
 func mirrorRelease(r string, need []string) *release {
+	if isOwnRepo(r) { // без подписи релиз своего репозитория не установить — такое зеркало пропускаем
+		need = append(append([]string{}, need...), "SHA256SUMS", "SHA256SUMS.sig")
+	}
 	base, m, err := mirrorManifest()
 	if err != nil {
 		return nil
@@ -99,7 +102,7 @@ func mirrorRelease(r string, need []string) *release {
 		if !t.toolIs(r) || t.Latest == "" {
 			continue
 		}
-		rel := &release{Tag: t.Latest, Source: "зеркало"}
+		rel := &release{Tag: t.Latest, Source: "зеркало", Repo: r}
 		for _, f := range t.Versions[t.Latest] {
 			if len(f.SHA256) != 64 {
 				continue

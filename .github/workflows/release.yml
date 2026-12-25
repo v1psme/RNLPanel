@@ -80,6 +80,16 @@ jobs:
       - name: Checksums
         run: |
           cd dist && sha256sum masterdns-ui-linux-* rnkeenpanel-linux-* rn-asic-linux-* qwdtt-client-linux-* qwdtt-server-linux-amd64 qwdtt-version.txt install.sh watchdogs.json $(jq -r '.scripts[].file' ../watchdogs/watchdogs.json) > SHA256SUMS
+      - name: Sign checksums
+        # ed25519; открытый ключ зашит в панель (signing.go). Без секрета релиз не выпускается:
+        # панели не поставят неподписанные файлы своего репозитория.
+        env:
+          RNL_SIGNING_KEY: ${{ secrets.RNL_SIGNING_KEY }}
+        run: |
+          test -n "$RNL_SIGNING_KEY" || { echo "secret RNL_SIGNING_KEY is not set"; exit 1; }
+          go run ./cmd/rnsign dist/SHA256SUMS
+          PUB=$(sed -n 's/^const releasePubKey = "\(.*\)"$/\1/p' signing.go)
+          go run ./cmd/rnsign -verify "$PUB" dist/SHA256SUMS
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}

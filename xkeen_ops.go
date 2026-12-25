@@ -302,7 +302,7 @@ func mirrorReleaseTag(r, tag string, need ...string) *release {
 		if !t.toolIs(r) {
 			continue
 		}
-		rel := &release{Tag: tag, Source: "зеркало"}
+		rel := &release{Tag: tag, Source: "зеркало", Repo: r}
 		for _, f := range t.Versions[tag] {
 			if len(f.SHA256) == 64 {
 				rel.Assets = append(rel.Assets, asset{Name: f.Name, Size: f.Size, Digest: "sha256:" + f.SHA256,
