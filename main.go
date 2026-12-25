@@ -14,7 +14,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/md5"
 	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
@@ -143,36 +142,85 @@ func issueSession(w http.ResponseWriter) {
 
 // ---------- вход через Keenetic /auth ----------
 
-func ndmLogin(login, pass string) error {
+// Пароль роутера по сети не передаётся: браузер получает challenge Keenetic (/login/challenge),
+// считает sha256(challenge + md5(login:realm:password)) сам, а панель передаёт Keenetic только хеш.
+
+type ndmChal struct {
+	c   *http.Client
+	exp time.Time
+}
+
+var (
+	chalMu sync.Mutex
+	chals  = map[string]ndmChal{}
+)
+
+// ndmChallenge — новый challenge Keenetic; сессия /auth (cookie) остаётся в клиенте.
+func ndmChallenge() (*http.Client, string, string, error) {
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar, Timeout: 10 * time.Second, Transport: transport4}
 	r, err := c.Get(authURL)
 	if err != nil {
-		return fmt.Errorf("роутер не отвечает: %v", err)
+		return nil, "", "", fmt.Errorf("роутер не отвечает: %v", err)
 	}
-	io.Copy(io.Discard, r.Body)
+	io.Copy(io.Discard, io.LimitReader(r.Body, 64<<10))
 	r.Body.Close()
 	if r.StatusCode == 200 {
-		return errors.New("неожиданный ответ /auth")
+		return nil, "", "", errors.New("неожиданный ответ /auth")
 	}
 	realm, ch := r.Header.Get("X-NDM-Realm"), r.Header.Get("X-NDM-Challenge")
 	if realm == "" || ch == "" {
-		return errors.New("роутер не выдал challenge")
+		return nil, "", "", errors.New("роутер не выдал challenge")
 	}
-	m := md5.Sum([]byte(login + ":" + realm + ":" + pass))
-	s := sha256.Sum256([]byte(ch + hex.EncodeToString(m[:])))
-	body, _ := json.Marshal(map[string]string{"login": login, "password": hex.EncodeToString(s[:])})
+	return c, realm, ch, nil
+}
+
+func ndmAuth(c *http.Client, login, hash string) error {
+	body, _ := json.Marshal(map[string]string{"login": login, "password": hash})
 	r2, err := c.Post(authURL, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	io.Copy(io.Discard, r2.Body)
+	io.Copy(io.Discard, io.LimitReader(r2.Body, 64<<10))
 	r2.Body.Close()
 	if r2.StatusCode != 200 {
 		return errors.New("неверный логин или пароль")
 	}
 	return nil
 }
+
+func handleLoginChallenge(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || r.Header.Get("X-Requested-With") != "mdui" {
+		jsonOut(w, 405, resp{"error": "method"})
+		return
+	}
+	if tooManyFails(clientIP(r)) {
+		jsonOut(w, 429, resp{"error": "Слишком много попыток, подождите 5 минут"})
+		return
+	}
+	c, realm, ch, err := ndmChallenge()
+	if err != nil {
+		jsonOut(w, 502, resp{"error": err.Error()})
+		return
+	}
+	id := newToken()
+	chalMu.Lock()
+	for k, v := range chals {
+		if time.Now().After(v.exp) {
+			delete(chals, k)
+		}
+	}
+	if len(chals) >= 50 {
+		chalMu.Unlock()
+		jsonOut(w, 429, resp{"error": "Слишком много попыток входа, подождите минуту"})
+		return
+	}
+	chals[id] = ndmChal{c: c, exp: time.Now().Add(2 * time.Minute)}
+	chalMu.Unlock()
+	jsonOut(w, 200, resp{"id": id, "realm": realm, "challenge": ch})
+}
+
+var loginHashRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func newToken() string {
 	b := make([]byte, 24)
@@ -1164,12 +1212,20 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 429, resp{"error": "Слишком много попыток, подождите 5 минут"})
 		return
 	}
-	var in struct{ Login, Password string }
-	if readJSON(r, &in) != nil || in.Login == "" {
+	var in struct{ Login, ID, Hash string }
+	if readJSON(r, &in) != nil || in.Login == "" || len(in.Login) > 64 || !loginHashRe.MatchString(in.Hash) {
 		jsonOut(w, 400, resp{"error": "введите логин и пароль"})
 		return
 	}
-	if err := ndmLogin(in.Login, in.Password); err != nil {
+	chalMu.Lock()
+	ch, ok := chals[in.ID]
+	delete(chals, in.ID) // challenge одноразовый
+	chalMu.Unlock()
+	if !ok || time.Now().After(ch.exp) {
+		jsonOut(w, 400, resp{"error": "Попытка входа устарела — нажмите «Войти» ещё раз"})
+		return
+	}
+	if err := ndmAuth(ch.c, in.Login, in.Hash); err != nil {
 		addFail(ip)
 		time.Sleep(time.Second)
 		jsonOut(w, 401, resp{"error": err.Error()})
@@ -1252,6 +1308,7 @@ func main() {
 	mux.HandleFunc("/favicon.svg", fav)
 	mux.HandleFunc("/favicon.ico", fav)
 	mux.HandleFunc("/login", handleLogin)
+	mux.HandleFunc("/login/challenge", handleLoginChallenge)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		if !*noauth && loginRequired() && !authed(r) {
 			jsonOut(w, 401, resp{"error": "нужен вход"})

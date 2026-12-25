@@ -1,9 +1,13 @@
 package main
 
 import (
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -382,5 +386,63 @@ func TestAuditFixes(t *testing.T) {
 		if w.Code != 405 {
 			t.Fatal(m, w.Code)
 		}
+	}
+}
+
+func TestLoginChallenge(t *testing.T) {
+	const realm, ch, pass = "Keenetic Giga", "CHAL123", "s3cr:et"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			http.SetCookie(w, &http.Cookie{Name: "sess", Value: "k1"})
+			w.Header().Set("X-NDM-Realm", realm)
+			w.Header().Set("X-NDM-Challenge", ch)
+			w.WriteHeader(401)
+			return
+		}
+		var in struct{ Login, Password string }
+		json.NewDecoder(r.Body).Decode(&in)
+		m := md5.Sum([]byte(in.Login + ":" + realm + ":" + pass))
+		want := sha256.Sum256([]byte(ch + hex.EncodeToString(m[:])))
+		if c, err := r.Cookie("sess"); err != nil || c.Value != "k1" || in.Password != hex.EncodeToString(want[:]) {
+			w.WriteHeader(401)
+			return
+		}
+	}))
+	defer srv.Close()
+	old := authURL
+	authURL = srv.URL
+	t.Cleanup(func() { authURL = old })
+	post := func(h http.HandlerFunc, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("X-Requested-With", "mdui")
+		r.RemoteAddr = "192.168.1.50:1234"
+		h(w, r)
+		return w
+	}
+	login := func(p string) (*httptest.ResponseRecorder, string) {
+		w := post(handleLoginChallenge, "/login/challenge", "")
+		var c struct{ ID, Realm, Challenge string }
+		json.Unmarshal(w.Body.Bytes(), &c)
+		if c.Realm != realm || c.Challenge != ch || c.ID == "" {
+			t.Fatal("challenge", w.Code, w.Body.String())
+		}
+		m := md5.Sum([]byte("admin:" + c.Realm + ":" + p))
+		hs := sha256.Sum256([]byte(c.Challenge + hex.EncodeToString(m[:])))
+		return post(handleLogin, "/login", `{"login":"admin","id":"`+c.ID+`","hash":"`+hex.EncodeToString(hs[:])+`"}`), c.ID
+	}
+	w, id := login(pass)
+	if w.Code != 200 || !strings.Contains(w.Header().Get("Set-Cookie"), "mdui=") {
+		t.Fatal("login", w.Code, w.Body.String())
+	}
+	// повтор того же challenge и пароль открытым текстом не принимаются
+	if w := post(handleLogin, "/login", `{"login":"admin","id":"`+id+`","hash":"`+strings.Repeat("a", 64)+`"}`); w.Code != 400 {
+		t.Fatal("replay", w.Code)
+	}
+	if w := post(handleLogin, "/login", `{"login":"admin","password":"`+pass+`"}`); w.Code != 400 {
+		t.Fatal("plain password accepted", w.Code)
+	}
+	if w, _ := login("wrong"); w.Code != 401 {
+		t.Fatal("wrong pass", w.Code)
 	}
 }
