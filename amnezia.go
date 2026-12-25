@@ -62,7 +62,8 @@ type amState struct {
 	Policies  []string `json:"policies,omitempty"` // политики, где канал держится первым
 	PolSet    bool     `json:"polSet,omitempty"`   // пользователь выбирал сам (иначе берутся политики, где канал уже стоит)
 	// проверка связи: канал считается сломанным, только если сайт открывается через основное подключение
-	NotifyOff bool   `json:"notifyOff,omitempty"` // не сообщать о поломке в Telegram
+	NotifyOff bool   `json:"notifyOff,omitempty"` // не сообщать о поломке на сайт
+	Flips     int    `json:"flips,omitempty"`     // переходов основной↔резервный подряд без рукопожатия
 	Down      bool   `json:"down,omitempty"`      // о поломке уже сообщено
 	Check     string `json:"check,omitempty"`     // итог последней проверки
 	CheckAt   int64  `json:"checkAt,omitempty"`
@@ -187,6 +188,8 @@ func parseAWGConf(text string) (awgConf, error) {
 	if net.ParseIP(host) != nil && net.ParseIP(host).To4() == nil {
 		return a, errors.New("точка входа IPv6 не поддерживается")
 	}
+	pn, _ := strconv.Atoi(port)
+	a.Endpoint = net.JoinHostPort(host, strconv.Itoa(pn))
 	known := map[string]bool{"privatekey": true, "address": true, "mtu": true, "dns": true, "listenport": true}
 	if _, ok := iface["jc"]; !ok {
 		a.Unknown = awgUnknown(iface, known)
@@ -339,9 +342,10 @@ func awgFirmwareLevel(release string) int {
 	}
 	maj, e1 := strconv.Atoi(p[0])
 	mnr, e2 := strconv.Atoi(p[1])
-	ch := map[string]int{"A": 0, "B": 1, "C": 2}[strings.ToUpper(p[2])]
+	p[2] = strings.ToUpper(p[2])
+	ch, okc := map[string]int{"A": 0, "B": 1, "C": 2}[p[2]]
 	n, e3 := strconv.Atoi(p[3])
-	if e1 != nil || e2 != nil || e3 != nil || (p[2] != "A" && p[2] != "B" && p[2] != "C") {
+	if e1 != nil || e2 != nil || e3 != nil || !okc {
 		return -1
 	}
 	v := [4]int{maj, mnr, ch, n}
@@ -365,21 +369,26 @@ func awgFirmwareLevel(release string) int {
 }
 
 var (
-	amFwOnce    sync.Once
+	amFwMu      sync.Mutex
+	amFwOK      bool // версия прочитана; при неудаче (ndm занят при загрузке) читается снова
 	amFw        string
 	amFwLvl     = -1
 	amFwRelease string
 )
 
 func amFirmware() (string, int) {
-	amFwOnce.Do(func() {
-		amFw = ndmField("show version", "title")
+	amFwMu.Lock()
+	defer amFwMu.Unlock()
+	if !amFwOK {
 		r := ndmField("show version", "release")
-		amFwLvl, amFwRelease = awgFirmwareLevel(r), r
-		if amFw == "" {
-			amFw = r
+		if lvl := awgFirmwareLevel(r); lvl >= 0 {
+			t := ndmField("show version", "title")
+			if t == "" {
+				t = r
+			}
+			amFw, amFwLvl, amFwRelease, amFwOK = t, lvl, r, true
 		}
-	})
+	}
 	return amFw, amFwLvl
 }
 
@@ -413,21 +422,46 @@ func amDesc(s *amSite, backup bool) string {
 
 // amPick — текст конфига: основной или резервный (если резервного нет — основной).
 func amPick(s *amSite, backup bool) (string, bool) {
-	var main, bk string
+	t, b, _ := amPickV(s, backup)
+	return t, b
+}
+
+// amPickV — то же и версия AmneziaWG, которую указал сайт для этого конфига.
+func amPickV(s *amSite, backup bool) (string, bool, string) {
+	var main, bk, mv, bv string
 	for _, c := range s.Configs {
 		if c.Backup && bk == "" {
-			bk = c.Conf
+			bk, bv = c.Conf, c.Version
 		} else if !c.Backup && main == "" {
-			main = c.Conf
+			main, mv = c.Conf, c.Version
 		}
 	}
+	if mv == "" {
+		mv = s.ActiveVersion
+	}
+	if bv == "" {
+		bv = s.ActiveVersion
+	}
 	if backup && bk != "" {
-		return bk, true
+		return bk, true, bv
 	}
 	if main == "" {
-		return bk, bk != ""
+		return bk, bk != "", bv
 	}
-	return main, false
+	return main, false, mv
+}
+
+// awgSiteLevel — уровень по версии с сайта («1.5», «2.0», «3.0»/«3.1»); 0 — не указана.
+func awgSiteLevel(v string) int {
+	switch {
+	case strings.HasPrefix(v, "1."):
+		return 1
+	case strings.HasPrefix(v, "2."):
+		return 2
+	case strings.HasPrefix(v, "3."):
+		return 3
+	}
+	return 0
 }
 
 func amHasBackup(s *amSite) bool {
@@ -492,33 +526,54 @@ func amStep() {
 	st := am
 	amMu.Unlock()
 	src, paired := amSource()
+	if !paired && !st.Off {
+		// токен отозван (401) или роутер отвязан: работаем на последних настройках, подключение не трогаем
+		if st.Iface != "" {
+			amHealth(st.Iface)
+		}
+		return
+	}
 	want := paired && src != nil && src.Enabled && !st.Off && len(src.Configs) > 0
 	if !want {
 		if st.Iface != "" {
-			dropWG(st.Iface)
+			if !dropWG(st.Iface) {
+				return // Keenetic не ответил — попробую в следующий раз, состояние не теряю
+			}
 			amMu.Lock()
-			am.Iface, am.ConfSum, am.Backup, am.Err, am.Warn, am.Since = "", "", false, "", "", 0
+			am.Iface, am.ConfSum, am.Backup, am.Err, am.Warn, am.Since, am.Flips = "", "", false, "", "", 0, 0
 			amSave()
 			amMu.Unlock()
 			log.Printf("amnezia: channel removed")
 		}
 		return
 	}
-	if st.Iface != "" && !strings.HasPrefix(ifaceDesc(st.Iface), wgDescPfx) {
-		st.Iface, st.ConfSum = "", "" // интерфейс удалили вручную — создать заново
+	rc, err := ndm("show running-config")
+	if err != nil {
+		return // Keenetic занят: по пустому ответу нельзя решать, что подключения нет
 	}
-	// нет рукопожатия дольше лимита — переключиться между основным и резервным
-	if st.Iface != "" && amHasBackup(src) && st.Since > 0 && time.Now().Unix()-st.Since > int64(amHandshakeLimit) {
-		if r := wgStats(st.Iface); r != nil {
+	wgs := parseWGs(rc)
+	if st.Iface != "" {
+		i := slices.IndexFunc(wgs, func(w ndmWG) bool { return w.Name == st.Iface })
+		if i < 0 || !strings.HasPrefix(wgs[i].Desc, wgDescPfx) {
+			st.Iface, st.ConfSum = "", "" // интерфейс удалили вручную — создать заново
+		}
+	}
+	// нет рукопожатия дольше лимита — переключиться между основным и резервным; при повторных
+	// неудачах интервал растёт (3, 6, 12, 24, 30 мин), чтобы не переписывать настройки роутера без конца
+	if st.Iface != "" && amHasBackup(src) && st.Since > 0 && time.Now().Unix()-st.Since > amFlipAfter(st.Flips) {
+		other, _ := amPick(src, !st.Backup)
+		cur, _ := amPick(src, st.Backup)
+		if r := wgStats(st.Iface); r != nil && other != cur {
 			hs, ok := r["handshake"].(int)
 			if !ok || hs <= 0 || hs > amHandshakeLimit {
 				st.Backup = !st.Backup
 				st.ConfSum = ""
+				st.Flips++
 				log.Printf("amnezia: no handshake, switching to %s config", map[bool]string{true: "backup", false: "main"}[st.Backup])
 			}
 		}
 	}
-	text, isBk := amPick(src, st.Backup)
+	text, isBk, siteVer := amPickV(src, st.Backup)
 	desc := amDesc(src, isBk)
 	sum := sha256.Sum256([]byte(text + "\n" + desc))
 	h := hex.EncodeToString(sum[:])
@@ -528,6 +583,9 @@ func amStep() {
 		return
 	}
 	c, err := parseAWGConf(text)
+	if sl := awgSiteLevel(siteVer); err == nil && c.Level > 0 && c.Level < 3 && sl > 0 && sl < 3 {
+		c.Level = sl // 2.0 без диапазонов и S3/S4 по тексту не отличить от 1.5 — верим сайту
+	}
 	if err != nil {
 		amMu.Lock()
 		am.Err = "конфиг Amnezia с сайта: " + err.Error()
@@ -565,9 +623,18 @@ func amStep() {
 		asc = c.ascFor(lvl)
 	}
 	if st.Iface == "" {
-		if rc, err := ndm("show running-config"); err == nil {
+		for _, w := range wgs {
+			if strings.HasPrefix(w.Desc, wgDescPfx+"Amnezia") && slices.Contains(w.Peers, c.PublicKey) {
+				st.Iface = w.Name // наше прежнее подключение (состояние потерялось) — обновить его, а не создавать второе
+				log.Printf("amnezia: reusing %s", w.Name)
+				break
+			}
+		}
+	}
+	if st.Iface == "" {
+		{
 			found, fdesc, old := "", "", []string{}
-			for _, w := range parseWGs(rc) {
+			for _, w := range wgs {
 				if strings.HasPrefix(w.Desc, wgDescPfx) || !slices.Contains(w.Peers, c.PublicKey) {
 					continue
 				}
@@ -607,7 +674,7 @@ func amStep() {
 	if err != nil {
 		am.Err = err.Error()
 	} else {
-		am.Iface, am.ConfSum, am.Backup, am.Err, am.Since, am.Need = got, h, isBk, "", time.Now().Unix(), ""
+		am.Iface, am.ConfSum, am.Backup, am.Err, am.Since, am.Need, am.Flips = got, h, isBk, "", time.Now().Unix(), "", st.Flips
 		am.Found, am.FoundDesc, am.Adopt = "", "", ""
 		am.Warn = ""
 		if len(c.Unknown) > 0 {
@@ -638,6 +705,9 @@ var (
 			c = ifaceClient(dev, 15*time.Second)
 		}
 		r, err := c.Get(siteBase() + "/")
+		if dev != "" {
+			defer c.CloseIdleConnections() // свой транспорт на каждую проверку — не оставлять соединения
+		}
 		if err != nil {
 			return err
 		}
@@ -648,7 +718,7 @@ var (
 )
 
 // amHealth — раз в 2 минуты: есть ли рукопожатие и открывается ли сайт через сам канал. Две неудачи подряд
-// при рабочем основном подключении — поломка: запись в журнал и событие для Telegram (один раз до починки).
+// при рабочем основном подключении — поломка: запись в журнал и событие для сайта (один раз до починки).
 func amHealth(iface string) {
 	if time.Since(amLastProbe) < amProbeEvery {
 		return
@@ -664,10 +734,17 @@ func amHealth(iface string) {
 	}
 	amMu.Lock()
 	defer amMu.Unlock()
+	before := am
+	defer func() { // на флеш — только если что-то изменилось (время проверки не в счёт)
+		if am.Check != before.Check || am.Down != before.Down || am.Flips != before.Flips {
+			amSave()
+		}
+	}()
 	am.CheckAt = time.Now().Unix()
 	if why == "" {
 		amFails = 0
 		am.Check = "работает: сайт открывается через канал"
+		am.Flips = 0
 		if am.Down {
 			am.Down = false
 			log.Printf("amnezia: %s works again", iface)
@@ -675,13 +752,11 @@ func amHealth(iface string) {
 				amEvent("client_up", iface+" up")
 			}
 		}
-		amSave()
 		return
 	}
 	amFails++
 	if amFails < 2 {
 		am.Check = why + " (проверю ещё раз)"
-		amSave()
 		return
 	}
 	amMu.Unlock()
@@ -690,7 +765,6 @@ func amHealth(iface string) {
 	if mainErr != nil {
 		// нет интернета и на основном подключении — это не поломка канала
 		am.Check = why + "; сайт не открывается и через основное подключение — не считаю поломкой канала"
-		amSave()
 		return
 	}
 	am.Check = "не работает: " + why + ", а через основное подключение сайт открывается"
@@ -701,10 +775,15 @@ func amHealth(iface string) {
 			amEvent("client_down", why)
 		}
 	}
-	amSave()
 }
 
-// amEvent — событие канала для сайта (и Telegram), только если сайт заявил, что принимает client "amnezia".
+// amFlipAfter — через сколько секунд без рукопожатия переходить на другой конфиг после flips переходов.
+func amFlipAfter(flips int) int64 {
+	d := int64(amHandshakeLimit) << min(flips, 4)
+	return min(d, 1800)
+}
+
+// amEvent — событие канала для сайта, только если сайт заявил, что принимает client "amnezia".
 func amEvent(typ, detail string) {
 	devMu.Lock()
 	ok := false
@@ -868,7 +947,7 @@ func handleAmnezia(in amInput) (any, error) {
 		am.NotifyOff = !in.On
 		amSave()
 		amMu.Unlock()
-		return map[bool]string{true: "О поломке Amnezia VPN панель сообщит в Telegram.", false: "О поломке Amnezia VPN — только в журнал."}[in.On], nil
+		return map[bool]string{true: "О поломке Amnezia VPN панель сообщит на сайт RedNetLine.", false: "О поломке Amnezia VPN — только в журнал."}[in.On], nil
 	case "adopt":
 		amMu.Lock()
 		amLoad()
@@ -891,6 +970,7 @@ func handleAmnezia(in amInput) (any, error) {
 		return "Конфиг Amnezia применяется заново.", nil
 	case "test":
 		amMu.Lock()
+		amLoad()
 		iface := am.Iface
 		amMu.Unlock()
 		if iface == "" {

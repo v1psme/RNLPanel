@@ -3,8 +3,8 @@ package main
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -316,7 +316,7 @@ func TestAmneziaHealth(t *testing.T) {
 
 func TestAmneziaVersionMustMatch(t *testing.T) {
 	oldNdm, oldDir := ndm, rnDir
-	defer func() { ndm, rnDir = oldNdm, oldDir; amFwOnce = sync.Once{} }()
+	defer func() { ndm, rnDir = oldNdm, oldDir; amFwOK = false }()
 	rnDir = t.TempDir()
 	var wrote []string
 	ndm = func(cmd string) (string, error) {
@@ -340,8 +340,8 @@ func TestAmneziaVersionMustMatch(t *testing.T) {
 	}
 	defer func() { devMu.Lock(); dev.Token, devState.cfg = "", nil; devMu.Unlock() }()
 	fw := func(name string, lvl int) {
-		amFwOnce = sync.Once{}
-		amFwOnce.Do(func() { amFw, amFwLvl = name, lvl })
+		amFwOK = false
+		amFw, amFwLvl, amFwOK = name, lvl, true
 	}
 	for _, c := range []struct {
 		fwName string
@@ -426,9 +426,9 @@ func TestAmneziaAdoptExisting(t *testing.T) {
 	}{Conf: testAWG2})
 	devMu.Unlock()
 	defer func() { devMu.Lock(); dev.Token, devState.cfg = "", nil; devMu.Unlock() }()
-	amFwOnce = sync.Once{}
-	amFwOnce.Do(func() { amFw, amFwLvl = "5.1.10", 2 })
-	defer func() { amFwOnce = sync.Once{} }()
+	amFwOK = false
+	amFw, amFwLvl, amFwOK = "5.1.10", 2, true
+	defer func() { amFwOK = false }()
 
 	amStep()
 	if am.Found != "Wireguard4" || am.Old != "Wireguard2" || am.Iface != "" || len(wrote) != 0 {
@@ -447,5 +447,86 @@ func TestAmneziaAdoptExisting(t *testing.T) {
 	if strings.Join(am.Policies, ",") != "Policy0,Policy3" || !strings.Contains(j, "ip policy Policy3 permit global Wireguard4 order 0") ||
 		strings.Contains(j, "ip policy Policy0 permit") || strings.Contains(j, "Policy5") {
 		t.Fatalf("%v\n%s", am.Policies, j)
+	}
+}
+
+// Замечания ревью: отвязка не удаляет канал, сбой Keenetic не ведёт к дублю, версия с сайта, отступ переключений.
+func TestAmneziaReviewFixes(t *testing.T) {
+	oldNdm, oldDir, oldProbe := ndm, rnDir, amProbe
+	defer func() { ndm, rnDir, amProbe = oldNdm, oldDir, oldProbe; amFwOK, amFwLvl = false, -1 }()
+	amProbe = func(string) error { return nil }
+	rnDir = t.TempDir()
+	var cmds []string
+	rcErr := false
+	ndm = func(cmd string) (string, error) {
+		if cmd == "show running-config" {
+			if rcErr {
+				return "", errors.New("busy")
+			}
+			return "interface Wireguard3\n    description \"RN Amnezia old 3.1\"\n!\n", nil
+		}
+		if cmd == "show interface Wireguard3" {
+			return "      description: RN Amnezia old 3.1\n", nil
+		}
+		if strings.HasPrefix(cmd, "show") {
+			return "", nil
+		}
+		cmds = append(cmds, cmd)
+		return "", nil
+	}
+	defer func() { devMu.Lock(); dev.Token, devState.cfg = "", nil; devMu.Unlock() }()
+
+	// 401 / отвязка: подключение остаётся
+	devMu.Lock()
+	dev.Token, devState.cfg = "", nil
+	devMu.Unlock()
+	amLd, am = true, amState{Iface: "Wireguard3", ConfSum: "x"}
+	amStep()
+	if am.Iface != "Wireguard3" || slices.ContainsFunc(cmds, func(c string) bool { return strings.HasPrefix(c, "no interface") }) {
+		t.Fatalf("unpaired dropped channel: %+v %v", am, cmds)
+	}
+	// Keenetic не ответил на show running-config — ничего не создаётся
+	devMu.Lock()
+	dev.Token = "tok"
+	devState.cfg = &SiteConfig{Amnezia: &amSite{Enabled: true}}
+	devState.cfg.Amnezia.Configs = append(devState.cfg.Amnezia.Configs, struct {
+		Version string `json:"version"`
+		Label   string `json:"label"`
+		Backup  bool   `json:"backup"`
+		Conf    string `json:"conf"`
+	}{Version: "2.0", Conf: testAWG15})
+	devMu.Unlock()
+	rcErr, cmds = true, nil
+	amLd, am = true, amState{Iface: "Wireguard3", ConfSum: "x"}
+	amStep()
+	if len(cmds) != 0 || am.Iface != "Wireguard3" {
+		t.Fatalf("acted on ndm error: %v %+v", cmds, am)
+	}
+	// версия с сайта «2.0» при конфиге без диапазонов: на прошивке 2.0 ставится, а не требует смены версии
+	rcErr = false
+	amFw, amFwLvl, amFwOK = "5.1.10", 2, true
+	amStep()
+	if am.Need != "" || !slices.ContainsFunc(cmds, func(c string) bool { return strings.HasPrefix(c, "interface Wireguard3 wireguard asc ") }) {
+		t.Fatalf("site version ignored: %+v %v", am, cmds)
+	}
+	// прежнее «RN Amnezia» с тем же ключом переиспользуется, если состояние потерялось — проверено выше через Iface;
+	// отступ переключений основной↔резервный
+	if amFlipAfter(0) != 180 || amFlipAfter(1) != 360 || amFlipAfter(3) != 1440 || amFlipAfter(9) != 1800 {
+		t.Fatal(amFlipAfter(0), amFlipAfter(1), amFlipAfter(3), amFlipAfter(9))
+	}
+	// версия прошивки не прочиталась — читается снова
+	amFwOK, amFwLvl = false, -1
+	ndm = func(string) (string, error) { return "", errors.New("busy") }
+	if _, l := amFirmware(); l != -1 || amFwOK {
+		t.Fatal("cached failure")
+	}
+	ndm = func(cmd string) (string, error) { return "release: 5.00.C.12.0-0\ntitle: 5.0.12\n", nil }
+	if _, l := amFirmware(); l != 1 || !amFwOK {
+		t.Fatal("no retry", l)
+	}
+	// точка входа собирается заново
+	c, err := parseAWGConf(strings.Replace(testAWG2, "airspb.example.com:3443", "airspb.example.com:+3443", 1))
+	if err != nil || c.Endpoint != "airspb.example.com:3443" {
+		t.Fatal(err, c.Endpoint)
 	}
 }

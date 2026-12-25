@@ -195,6 +195,8 @@ func ensureWGx(name, desc string, c WGConf, o wgOpt) (string, error) {
 	add("interface "+name+" wireguard private-key "+c.PrivateKey, false, true)
 	if o.ASC != "" {
 		add("interface "+name+" wireguard asc "+o.ASC, false, true)
+	} else if cur != nil && o.Endpoint != "" && !strings.HasPrefix(o.Endpoint, "127.") {
+		add("no interface "+name+" wireguard asc", true, false) // конфиг стал обычным WireGuard
 	}
 	if cur != nil {
 		for _, p := range cur.Peers {
@@ -226,7 +228,11 @@ func ensureWGx(name, desc string, c WGConf, o wgOpt) (string, error) {
 			if isNew {
 				ndm("no interface " + name)
 			}
-			return "", fmt.Errorf("Keenetic не принял «%s»: %s", shown, strings.TrimSpace(redactKeys(out)))
+			why := strings.TrimSpace(redactKeys(out))
+			if s.secret {
+				why = "проверьте значения в конфиге" // ответ Keenetic может повторить секретные параметры
+			}
+			return "", fmt.Errorf("Keenetic не принял «%s»: %s", shown, why)
 		}
 	}
 	ndm("system configuration save")
@@ -239,22 +245,26 @@ var b64KeyRe = regexp.MustCompile(`[A-Za-z0-9+/]{42,43}=`)
 func redactKeys(s string) string { return b64KeyRe.ReplaceAllString(s, "***") }
 
 // dropWG — удалить наш WireGuard-интерфейс (только с описанием «RN …»).
-func dropWG(name string) {
+// true — интерфейса больше нет (или он не наш); false — Keenetic не ответил, удалить не вышло.
+func dropWG(name string) bool {
 	if name == "" {
-		return
+		return true
 	}
 	rc, err := ndm("show running-config")
 	if err != nil {
-		return
+		return false
 	}
 	for _, w := range parseWGs(rc) {
 		if w.Name == name && strings.HasPrefix(w.Desc, wgDescPfx) {
 			ndm("interface " + name + " down")
-			ndm("no interface " + name)
+			if _, err := ndm("no interface " + name); err != nil {
+				return false
+			}
 			ndm("system configuration save")
 			log.Printf("wg: %s removed", name)
 		}
 	}
+	return true
 }
 
 func setWGUp(name string, up bool) {

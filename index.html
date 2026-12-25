@@ -450,10 +450,10 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
           <div class="mtool" style="margin-top:10px" id="am-pol" hidden>
             <span id="am-plist"></span>
             <button class="p" id="b-amcp" hidden>Создать политику amnezia</button>
-            <label class="chk"><input type="checkbox" id="am-notify"> Сообщать о поломке в Telegram</label>
+            <label class="chk"><input type="checkbox" id="am-notify"> Сообщать о поломке на сайт RedNetLine</label>
           </div>
           <div class="grid" id="am-tr" style="margin-top:10px" hidden></div>
-          <p class="hint">Конфиг AmneziaWG берётся из подписки RedNetLine (активная локация и версия из личного кабинета). Панель сама создаёт подключение WireGuard в Keenetic, обновляет его при смене локации и держит первым в отмеченных политиках (если подключение уже стоит в политиках — в них). Если настроен резервный адрес — при потере рукопожатия на 3 минуты переключается на него. Каждые 2 минуты панель проверяет, открывается ли сайт RedNetLine через канал; о поломке сообщает (журнал, Telegram), только если через основное подключение сайт открывается. Версии AmneziaWG: 1.5 — KeeneticOS 4.2 и новее, 2.0 — 5.1 и новее, 3.1 — 5.2.</p>
+          <p class="hint">Конфиг AmneziaWG берётся из подписки RedNetLine (активная локация и версия из личного кабинета). Панель сама создаёт подключение WireGuard в Keenetic, обновляет его при смене локации и держит первым в отмеченных политиках (если подключение уже стоит в политиках — в них). Если настроен резервный адрес — при потере рукопожатия на 3 минуты переключается на него. Каждые 2 минуты панель проверяет, открывается ли сайт RedNetLine через канал; о поломке сообщает (журнал панели и сайт RedNetLine), только если через основное подключение сайт открывается. Версии AmneziaWG: 1.5 — KeeneticOS 4.2 и новее, 2.0 — 5.1 и новее, 3.1 — 5.2.</p>
           <div class="msg" id="amm"></div>
         </div>
 
@@ -1042,7 +1042,7 @@ async function refresh(){
     const box=$('am-plist'); if(box.dataset.o!==pl){box.innerHTML=pl;box.dataset.o=pl;
       box.querySelectorAll('input[data-ap]').forEach(i=>i.onchange=()=>act($('amm'),()=>api('/api/amnezia',{action:'policy',policies:[...box.querySelectorAll('input[data-ap]:checked')].map(x=>x.dataset.ap)}),'Сохраняю…'))}
     $('b-amcp').hidden=inP.length>0||pinned.length>0; $('am-notify').checked=a.notify!==false;
-    if($('b-amadopt'))$('b-amadopt').onclick=()=>askThen('Передать '+a.found+' панели? Она перепишет его настройки по конфигу из подписки, сменит описание на «RN Amnezia …» и будет обновлять сама. Имя и место в политиках сохранятся.',()=>act($('amm'),()=>api('/api/amnezia',{action:'adopt'}),'Передаю…'),'Передать');
+    if($('b-amadopt'))$('b-amadopt').onclick=()=>askThen('Передать '+a.found+' панели? Она перепишет его настройки по конфигу из подписки, сменит описание на «RN Amnezia …» и будет обновлять сама. Имя и место в политиках сохранятся. После этого кнопка «Выключить» удалит это подключение, как созданное панелью.',()=>act($('amm'),()=>api('/api/amnezia',{action:'adopt'}),'Передаю…'),'Передать');
     amLast=a; }
   $('qw-t').innerHTML=clientTiles(cl.qwdtt,q);
   { const r=s.qwrun||{},wg=r.wg||{},inst=!!(cl.qwdtt||{}).installed;
