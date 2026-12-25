@@ -286,7 +286,8 @@ func xkApplyKeysAs(replace bool, confirmed string) (string, error) {
 		if rerr := restore(); rerr != nil {
 			return "", errors.New("xray не принял ключ из подписки, и вернуть прежние файлы не вышло: " + rerr.Error() + " — проверьте XKeen")
 		}
-		return "", errors.New("xray не принял ключ из подписки — оставлен прежний")
+		log.Printf("xkeen: subscription key rejected by xray: %v", err)
+		return "", errors.New("xray не принял ключ из подписки (" + err.Error() + ") — оставлен прежний")
 	}
 	note := ""
 	if foreign && oldTag != "" {

@@ -355,7 +355,38 @@ func xkwSetEdge(outb []byte, old, nw string) error {
 var xkwXrayTest = func() error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	return exec.CommandContext(ctx, "/opt/sbin/xray", "-test", "-confdir", xrayConfs).Run()
+	out, err := exec.CommandContext(ctx, "/opt/sbin/xray", "-test", "-confdir", xrayConfs).CombinedOutput()
+	if err != nil {
+		if ctx.Err() != nil {
+			return errors.New("xray -test не завершился за минуту")
+		}
+		if why := xrayWhy(out); why != "" {
+			return errors.New(why)
+		}
+	}
+	return err
+}
+
+var uuidRe = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
+
+// xrayWhy — причина отказа из вывода xray -test (последняя строка с ошибкой, без UUID и путей confdir).
+func xrayWhy(out []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if l == "" || strings.Contains(l, "[Info]") {
+			continue
+		}
+		if j := strings.LastIndex(l, "] > "); j >= 0 { // «failed to load config files: [список файлов] > причина»
+			l = l[j+4:]
+		}
+		l = uuidRe.ReplaceAllString(l, "<uuid>")
+		if len(l) > 400 {
+			l = l[:400] + "…"
+		}
+		return l
+	}
+	return ""
 }
 
 // xkwXkeen — штатная команда xkeen без вопросов (как скрипт: stdin пустой, без вывода).
