@@ -1355,15 +1355,19 @@ $('b-amcp').onclick=()=>act($('amm'),()=>api('/api/amnezia',{action:'createPolic
   const d=document.createElement('div');d.className='keys';d.dataset.keys=k;
   d.innerHTML=`<button class="o" data-kload="${k}">Загрузить ключи из подписки</button><label class="chk"><input type="checkbox" data-kauto="${k}"> Проверять ключи автоматически</label><span class="hint" data-knote="${k}"></span><div class="msg" data-kmsg="${k}" style="flex-basis:100%"></div>`;
   c.appendChild(d);
-  d.querySelector('[data-kload]').onclick=async()=>{let confirm=false;const f=k==='xkeen'&&((last.keys||{}).xkeen||{}).foreign;
-    if(f){if(!await ask(xkReplaceQ(f),'Заменить',true))return;confirm=true}
-    act(d.querySelector('[data-kmsg]'),()=>api('/api/keys',{action:'load',ch:k,confirm}),'Загружаю ключи из подписки…')};
+  d.querySelector('[data-kload]').onclick=async()=>{let confirm=false,confirmTag='';const x=(last.keys||{})[k]||{},f=k==='xkeen'&&x.foreign;
+    if(f){if(!await ask(xkReplaceQ(f),'Заменить',true))return;confirm=true;confirmTag=f}
+    else if(x.manual&&!await ask('У '+keyName[k]+' введены ручные ключи. Ключи из подписки заменят их — ручные будут удалены. Продолжить?','Заменить',true))return;
+    act(d.querySelector('[data-kmsg]'),()=>api('/api/keys',{action:'load',ch:k,confirm,confirmTag}),'Загружаю ключи из подписки…')};
   d.querySelector('[data-kauto]').onchange=e=>act(d.querySelector('[data-kmsg]'),()=>api('/api/keys',{action:'auto',ch:k,on:e.target.checked}));
 });
 function xkReplaceQ(f){return 'В панели установлен другой ключ XKeen («'+f+'»), синхронизация заменит существующий. Вы уверены, что хотите заменить ключ? Старый ключ будет удалён навсегда.'}
-$('b-ksync').onclick=async()=>{const x=(last.keys||{}).xkeen||{};let confirm=false;
-  if(x.installed&&x.foreign)confirm=await ask(xkReplaceQ(x.foreign),'Заменить',true);
-  act($('ksm'),()=>api('/api/keys',{action:'sync',confirm}),'Синхронизирую подписки…')};
+const keyName={masterdns:'MasterDNS',freeturn:'FreeTurn',qwdtt:'qwdtt',amnezia:'Amnezia VPN',xkeen:'XKeen'};
+$('b-ksync').onclick=async()=>{const ks=last.keys||{},x=ks.xkeen||{};let confirm=false,confirmTag='';
+  const man=Object.keys(ks).filter(k=>ks[k].installed&&ks[k].manual).map(k=>keyName[k]);
+  if(man.length&&!await ask('Ручные ключи ('+man.join(', ')+') будут заменены ключами из подписки и удалены. Продолжить?','Продолжить',true))return;
+  if(x.installed&&x.foreign){confirm=await ask(xkReplaceQ(x.foreign),'Заменить',true);if(confirm)confirmTag=x.foreign}
+  act($('ksm'),()=>api('/api/keys',{action:'sync',confirm,confirmTag}),'Синхронизирую подписки…')};
 function rKeys(s){const ks=s.keys||{},paired=!!(s.device||{}).paired;let any=false;
   for(const k in ks){const d=document.querySelector(`.keys[data-keys="${k}"]`);if(!d)continue;const x=ks[k];
     d.hidden=!x.installed;any=any||x.installed;

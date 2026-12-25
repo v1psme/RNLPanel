@@ -17,6 +17,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 var keyChannels = []string{"masterdns", "freeturn", "qwdtt", "amnezia", "xkeen"}
@@ -113,7 +114,39 @@ func keysRefresh() {
 	}
 }
 
-// keysChanged — у каких каналов с автопроверкой блок на сайте изменился.
+// keyVolatile — поля блоков, которые меняются без смены ключей (состояние на сайте): из-за них клиент
+// не перезапускается.
+var keyVolatile = map[string]bool{"online": true, "quotaBlocked": true, "readyAt": true}
+
+// keyDigest — блок канала без изменчивых полей, в каноническом виде.
+func keyDigest(b json.RawMessage) string {
+	var v any
+	if json.Unmarshal(b, &v) != nil {
+		return string(b)
+	}
+	var strip func(any) any
+	strip = func(x any) any {
+		switch t := x.(type) {
+		case map[string]any:
+			for k, y := range t {
+				if keyVolatile[k] {
+					delete(t, k)
+				} else {
+					t[k] = strip(y)
+				}
+			}
+		case []any:
+			for i, y := range t {
+				t[i] = strip(y)
+			}
+		}
+		return x
+	}
+	out, _ := json.Marshal(strip(v))
+	return string(out)
+}
+
+// keysChanged — у каких каналов с автопроверкой ключи на сайте изменились.
 func keysChanged(oldRaw, newRaw []byte) []string {
 	if oldRaw == nil {
 		return nil
@@ -121,7 +154,7 @@ func keysChanged(oldRaw, newRaw []byte) []string {
 	o, n := rawBlocks(oldRaw), rawBlocks(newRaw)
 	var out []string
 	for _, ch := range keyChannels {
-		if keysAuto(ch) && !bytes.Equal(o[ch], n[ch]) {
+		if keysAuto(ch) && keyDigest(o[ch]) != keyDigest(n[ch]) {
 			out = append(out, ch)
 		}
 	}
@@ -187,15 +220,54 @@ var keysRestart = func(ch string) (string, error) {
 
 // keysAfterPoll — сайт прислал новый конфиг: перезапустить FreeTurn/qwdtt, если их ключи сменились
 // (MasterDNS применяет applySiteConfig, Amnezia — amStep).
+// Не применённые новые ключи повторяются (раз в 5 минут, из цикла опроса): иначе после неудачи канал
+// остался бы на старом ключе до нажатия кнопки — следующий опрос изменений уже не увидит.
+var (
+	keysPendMu sync.Mutex
+	keysPend   = map[string]bool{}
+	keysPendAt time.Time
+)
+
 func keysAfterPoll(changed []string) {
+	keysPendMu.Lock()
 	for _, ch := range changed {
-		if ch != "freeturn" && ch != "qwdtt" && ch != "xkeen" {
-			continue
+		if ch == "freeturn" || ch == "qwdtt" || ch == "xkeen" {
+			keysPend[ch] = true
 		}
-		if msg, err := keysRestart(ch); err != nil {
-			log.Printf("%s: new keys from subscription not applied: %v", ch, err)
-		} else if msg != "" {
+	}
+	keysPendAt = time.Time{}
+	keysPendMu.Unlock()
+	keysRetry()
+}
+
+func keysRetry() {
+	keysPendMu.Lock()
+	if len(keysPend) == 0 || time.Since(keysPendAt) < 5*time.Minute {
+		keysPendMu.Unlock()
+		return
+	}
+	keysPendAt = time.Now()
+	var chs []string
+	for ch := range keysPend {
+		chs = append(chs, ch)
+	}
+	keysPendMu.Unlock()
+	for _, ch := range chs {
+		msg, err := keysRestart(ch)
+		var fe errXKForeign
+		done := err == nil || errors.As(err, &fe) || !keysAuto(ch)
+		switch {
+		case errors.As(err, &fe):
+			log.Printf("%s: new key from subscription not applied: %v", ch, err)
+		case err != nil:
+			log.Printf("%s: new keys from subscription not applied, will retry: %v", ch, err)
+		case msg != "":
 			log.Printf("%s: new keys from subscription applied", ch)
+		}
+		if done {
+			keysPendMu.Lock()
+			delete(keysPend, ch)
+			keysPendMu.Unlock()
 		}
 	}
 }
@@ -203,11 +275,24 @@ func keysAfterPoll(changed []string) {
 // keysLoadFromSub — «Загрузить ключи из подписки» для каналов chs: свежий конфиг с сайта, ручные
 // ключи канала убираются, закреплённый блок (если автопроверка выключена) заменяется новым, клиент
 // перезапускается на новых ключах.
-func keysLoadFromSub(chs []string, replaceXK bool) (string, error) {
+func keysLoadFromSub(chs []string, replaceXK bool, xkConfirmed string) (string, error) {
 	if !isPaired() {
 		return "", errors.New("сначала привяжите роутер к подписке RedNetLine: «Настройки» → «Подписка»")
 	}
+	devMu.Lock()
+	dev.ETag = "" // конфиг целиком, а не 304
+	devMu.Unlock()
+	if _, err := pollConfigNoAuto(); err != nil {
+		return "", err // ручные ключи не тронуты
+	}
+	devMu.Lock()
+	m := rawBlocks(liveRaw)
+	devMu.Unlock()
+	// ручные ключи убираются только у каналов, которые в подписке есть
 	for _, ch := range chs {
+		if b, ok := m[ch]; !ok || string(b) == "null" {
+			continue
+		}
 		switch ch {
 		case "freeturn", "qwdtt":
 			if isManual(ch) {
@@ -220,15 +305,6 @@ func keysLoadFromSub(chs []string, replaceXK bool) (string, error) {
 			devMu.Unlock()
 		}
 	}
-	devMu.Lock()
-	dev.ETag = "" // конфиг целиком, а не 304
-	devMu.Unlock()
-	if _, err := pollConfigNoAuto(); err != nil {
-		return "", err
-	}
-	devMu.Lock()
-	m := rawBlocks(liveRaw)
-	devMu.Unlock()
 	keysMu.Lock()
 	k := keysLoad()
 	for _, ch := range chs {
@@ -253,7 +329,7 @@ func keysLoadFromSub(chs []string, replaceXK bool) (string, error) {
 		var msg string
 		var err error
 		if ch == "xkeen" {
-			msg, err = xkApplyKeys(replaceXK)
+			msg, err = xkApplyKeysAs(replaceXK, xkConfirmed)
 		} else {
 			msg, err = keysRestart(ch)
 		}
@@ -278,8 +354,10 @@ type keysInput struct {
 	Action string `json:"action"`
 	Ch     string `json:"ch"`
 	On     bool   `json:"on"`
-	// Confirm — пользователь согласился заменить другой ключ XKeen ключом из подписки
-	Confirm bool `json:"confirm"`
+	// Confirm — пользователь согласился заменить другой ключ XKeen ключом из подписки; ConfirmTag — какой
+	// (если к этому времени стоит другой — вопрос заново)
+	Confirm    bool   `json:"confirm"`
+	ConfirmTag string `json:"confirmTag"`
 }
 
 func handleKeys(in keysInput) (string, error) {
@@ -298,7 +376,7 @@ func handleKeys(in keysInput) (string, error) {
 		if len(chs) == 0 {
 			return "", errors.New("нет установленных модулей")
 		}
-		return keysLoadFromSub(chs, in.Confirm)
+		return keysLoadFromSub(chs, in.Confirm, in.ConfirmTag)
 	case "load":
 		if !known {
 			return "", errors.New("неизвестный канал")
@@ -306,7 +384,7 @@ func handleKeys(in keysInput) (string, error) {
 		if !keyInstalled(in.Ch) {
 			return "", fmt.Errorf("сначала установите %s", keyNames[in.Ch])
 		}
-		return keysLoadFromSub([]string{in.Ch}, in.Confirm)
+		return keysLoadFromSub([]string{in.Ch}, in.Confirm, in.ConfirmTag)
 	case "auto":
 		if !known {
 			return "", errors.New("неизвестный канал")
@@ -347,7 +425,7 @@ func keysStatus() resp {
 	keysMu.Unlock()
 	r := resp{}
 	for _, ch := range keyChannels {
-		x := resp{"auto": !k.Off[ch], "installed": keyInstalled(ch)}
+		x := resp{"auto": !k.Off[ch], "installed": keyInstalled(ch), "manual": isManual(ch)}
 		if ch == "xkeen" {
 			x["foreign"] = xkForeign()
 		}

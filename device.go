@@ -487,6 +487,7 @@ func unpairDevice() string {
 	saveDevice()
 	devState.cfg, devState.lastErr, devState.subNote, devState.mdnsNote = nil, "", "", ""
 	liveRaw = nil
+	os.Remove(keysPath()) // закреплённые ключи прежней подписки — не для следующей
 	devMu.Unlock()
 	os.Remove(siteCfgPath)
 	evMu.Lock()
@@ -498,19 +499,27 @@ func unpairDevice() string {
 // ---------- конфигурация ----------
 
 // pollConfig запрашивает конфиг и применяет его. Возвращает короткий итог для пользователя.
-func pollConfig() (string, error) { return pollConfigX(true) }
+func pollConfig() (string, error) {
+	msg, changed, err := pollConfigX()
+	keysAfterPoll(changed) // уже без pollMu: перезапуски клиентов не держат опрос сайта
+	return msg, err
+}
 
 // pollConfigNoAuto — то же без перезапуска FreeTurn/qwdtt на новых ключах (кнопка загрузки делает это сама).
-func pollConfigNoAuto() (string, error) { return pollConfigX(false) }
+func pollConfigNoAuto() (string, error) {
+	msg, _, err := pollConfigX()
+	return msg, err
+}
 
-func pollConfigX(restart bool) (string, error) {
+// pollConfigX — запрос конфига сайта; changed — каналы с автопроверкой, чьи ключи на сайте сменились.
+func pollConfigX() (msg string, changed []string, err error) {
 	pollMu.Lock()
 	defer pollMu.Unlock()
 	devMu.Lock()
 	tok, etag := dev.Token, dev.ETag
 	devMu.Unlock()
 	if tok == "" {
-		return "", errors.New("роутер не привязан")
+		return "", nil, errors.New("роутер не привязан")
 	}
 	code, b, h, err := siteCall("GET", "/api/device/config", tok, etag, nil)
 	now := time.Now().Format("02.01 15:04:05")
@@ -529,23 +538,23 @@ func pollConfigX(restart bool) (string, error) {
 				saveDevice()
 				devState.lastErr = ""
 				log.Print("device token revoked by site")
-				return "", errors.New(dev.Unpaired)
+				return "", nil, errors.New(dev.Unpaired)
 			case se.Status == 403:
 				devState.subNote = "Подписка неактивна — настройки с сайта не обновляются."
 				devState.lastErr = ""
-				return "", errors.New(devState.subNote)
+				return "", nil, errors.New(devState.subNote)
 			case se.RetryAfter > 0:
 				devState.nextPoll = time.Now().Add(se.RetryAfter)
 			}
 		}
 		devState.lastErr = err.Error()
-		return "", err
+		return "", nil, err
 	}
 	devMu.Lock()
 	devState.lastErr, devState.subNote = "", ""
 	devMu.Unlock()
 	if code == http.StatusNotModified {
-		return "Изменений на сайте нет.", nil
+		return "Изменений на сайте нет.", nil, nil
 	}
 	var c SiteConfig
 	if err := json.Unmarshal(b, &c); err != nil || c.Version != 1 {
@@ -553,14 +562,14 @@ func pollConfigX(restart bool) (string, error) {
 		devState.lastErr = "сайт прислал конфиг неизвестного формата"
 		devMu.Unlock()
 		queueEvent("config_error", "panel", "unknown config format")
-		return "", errors.New("сайт прислал конфиг неизвестного формата — обновите панель")
+		return "", nil, errors.New("сайт прислал конфиг неизвестного формата — обновите панель")
 	}
 	if err := writeSecret(siteCfgPath, b); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	eff, err := effectiveConfig(b) // каналы без автопроверки — на закреплённых ключах
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	devMu.Lock()
 	old := liveRaw
@@ -576,11 +585,7 @@ func pollConfigX(restart bool) (string, error) {
 	}
 	saveDevice()
 	devMu.Unlock()
-	msg := applySiteConfig(eff)
-	if restart {
-		keysAfterPoll(keysChanged(old, b))
-	}
-	return msg, nil
+	return applySiteConfig(eff), keysChanged(old, b), nil
 }
 
 // applySiteConfig применяет блоки конфига. FreeTurn и qwdtt пока только показываются:
@@ -729,6 +734,7 @@ func deviceLoop() {
 				devMu.Unlock()
 			}
 			sendEvents()
+			keysRetry()
 		}
 		select {
 		case <-time.After(30 * time.Second):

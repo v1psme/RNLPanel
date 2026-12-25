@@ -18,6 +18,9 @@ func tarGzPaths(out string, paths []string) error {
 	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
 	add := func(p string, fi os.FileInfo) error {
+		if m := fi.Mode(); !m.IsRegular() && !m.IsDir() && m&os.ModeSymlink == 0 {
+			return nil // сокеты, каналы, устройства — в копию для отката не нужны
+		}
 		link := ""
 		if fi.Mode()&os.ModeSymlink != 0 {
 			link, _ = os.Readlink(p)
@@ -41,7 +44,11 @@ func tarGzPaths(out string, paths []string) error {
 			return err
 		}
 		defer r.Close()
-		_, err = io.Copy(tw, r)
+		n, err := io.CopyN(tw, r, h.Size) // файл мог вырасти после stat — пишем объявленный размер
+		if err == io.EOF {
+			// а мог и уменьшиться (журнал обрезали): добить нулями, иначе архив не закроется
+			_, err = io.CopyN(tw, zeros{}, h.Size-n)
+		}
 		return err
 	}
 	for _, root := range paths {
@@ -68,4 +75,11 @@ func tarGzPaths(out string, paths []string) error {
 		os.Remove(out)
 	}
 	return err
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
 }

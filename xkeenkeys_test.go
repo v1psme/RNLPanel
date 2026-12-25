@@ -7,12 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestXKeenKeys(t *testing.T) {
 	d := t.TempDir()
-	oldConfs, oldBin, oldTest, oldRestart := xrayConfs, xkeenBin, xkwXrayTest, xkRestart
+	oldConfs, oldBin, oldTest, oldRestart, oldRun, oldWin := xrayConfs, xkeenBin, xkwXrayTest, xkRestart, xkRunning, xkWindow
+	xkRunning, xkWindow = func() bool { return true }, func(time.Time) error { return nil }
 	defer func() {
+		xkRunning, xkWindow = oldRun, oldWin
 		xrayConfs, xkeenBin, xkwXrayTest, xkRestart = oldConfs, oldBin, oldTest, oldRestart
 		devMu.Lock()
 		devState.cfg = nil
@@ -90,9 +93,25 @@ func TestXKeenKeys(t *testing.T) {
 	b, _ = os.ReadFile(p)
 	rb, _ := os.ReadFile(rp)
 	if strings.Contains(string(b), "WHITELIST") || !strings.Contains(string(b), "VLESS #1 CDN") || strings.Contains(string(b), "OLDW") ||
-		!strings.Contains(string(b), `"1.2.3.4"`) || strings.Contains(string(rb), "WHITELIST") || !strings.Contains(string(rb), `"outboundTag": "VLESS #1 CDN"`) ||
+		strings.Contains(string(b), `"1.2.3.4"`) || !strings.Contains(string(b), `"cdn.vkname.com"`) || strings.Contains(string(rb), "WHITELIST") || !strings.Contains(string(rb), `"outboundTag": "VLESS #1 CDN"`) ||
 		!strings.Contains(string(rb), `"outboundTag": "direct"`) {
 		t.Fatalf("%s\n%s", b, rb)
+	}
+	// подтверждали замену одного ключа, а стоит уже другой — вопрос заново
+	os.WriteFile(p, []byte(`{"outbounds":[{"tag":"MINE","protocol":"vless","settings":{"address":"9.9.9.9"}}]}`), 0644)
+	if _, err := xkApplyKeysAs(true, "WHITELIST #1"); !errors.As(err, &fe) || fe.Old != "MINE" {
+		t.Fatal(err)
+	}
+	// на прежний тег ссылается ещё что-то (dialerProxy) — ключ не ставится
+	os.WriteFile(p, []byte(`{"outbounds":[{"tag":"MINE","protocol":"vless","settings":{"address":"9.9.9.9"}},{"tag":"chain","protocol":"freedom","streamSettings":{"sockopt":{"dialerProxy":"MINE"}}}]}`), 0644)
+	if _, err := xkApplyKeysAs(true, "MINE"); err == nil || !strings.Contains(err.Error(), "ссылаются") {
+		t.Fatal(err)
+	}
+	// префиксный селектор балансировщика выбирал прежний ключ — отказ
+	os.WriteFile(p, []byte(`{"outbounds":[{"tag":"MINE-1","protocol":"vless","settings":{"address":"9.9.9.9"}}]}`), 0644)
+	os.WriteFile(rp, []byte(`{"routing":{"balancers":[{"tag":"b","selector":["MINE-"]}],"rules":[{"balancerTag":"b"}]}}`), 0644)
+	if _, err := xkApplyKeysAs(true, "MINE-1"); err == nil || !strings.Contains(err.Error(), "селектор") {
+		t.Fatal(err)
 	}
 	// xray не принял — оба файла как были
 	os.WriteFile(p, []byte(`{"outbounds":[{"tag":"W2","protocol":"vless","settings":{"address":"5.5.5.5"}}]}`), 0644)

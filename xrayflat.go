@@ -12,6 +12,23 @@ import (
 	"path/filepath"
 )
 
+// vlessFlatStrict — то же, но отказ, если серверов (vnext) или пользователей больше одного: плоский формат
+// хранит одного, остальные пропали бы молча.
+func vlessFlatStrict(o map[string]any) (bool, error) {
+	s, _ := o["settings"].(map[string]any)
+	vn, _ := s["vnext"].([]any)
+	if len(vn) > 1 {
+		return false, fmt.Errorf("у исходящего «%v» серверов vnext: %d — в плоский формат переводится только один", o["tag"], len(vn))
+	}
+	if len(vn) == 1 {
+		v, _ := vn[0].(map[string]any)
+		if us, _ := v["users"].([]any); len(us) > 1 {
+			return false, fmt.Errorf("у исходящего «%v» пользователей: %d — в плоский формат переводится только один", o["tag"], len(us))
+		}
+	}
+	return vlessFlat(o), nil
+}
+
 // vlessFlat — перевести один outbound в плоский формат; true — что-то поменялось.
 func vlessFlat(o map[string]any) bool {
 	if o["protocol"] != "vless" {
@@ -57,9 +74,15 @@ func flattenOutbounds(b []byte) ([]byte, bool, error) {
 	obs, _ := doc["outbounds"].([]any)
 	changed := false
 	for _, x := range obs {
-		if o, ok := x.(map[string]any); ok && vlessFlat(o) {
-			changed = true
+		o, ok := x.(map[string]any)
+		if !ok {
+			continue
 		}
+		c, err := vlessFlatStrict(o)
+		if err != nil {
+			return nil, false, err
+		}
+		changed = changed || c
 	}
 	if !changed {
 		return b, false, nil
@@ -104,6 +127,8 @@ func copyConfDir(src, dst string) error {
 // flattenForCore — перевести 04_outbounds.json в плоский формат: сначала на копии каталога, которую должны
 // принять и новое ядро, и работающее сейчас; потом — в рабочем каталоге (прежний файл — *.vnext-bak).
 func flattenForCore(newBin string) error {
+	xrayCfgMu.Lock()
+	defer xrayCfgMu.Unlock()
 	tmp := "/opt/tmp/rn-xray-flat"
 	defer os.RemoveAll(tmp)
 	if err := copyConfDir(xrayConfs, tmp); err != nil {
@@ -131,7 +156,7 @@ func flattenForCore(newBin string) error {
 	if err := os.WriteFile(p+".vnext-bak", cur, 0600); err != nil {
 		return err
 	}
-	if err := writeSecret(p, nb); err != nil {
+	if err := writeKeep(p, nb); err != nil {
 		return err
 	}
 	jobLog("04_outbounds.json переведён в плоский формат VLESS (прежний — 04_outbounds.json.vnext-bak)")

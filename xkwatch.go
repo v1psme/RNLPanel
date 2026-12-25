@@ -322,6 +322,11 @@ var xkwRecheck = 20 * time.Second
 // xkwSetEdge — заменить адрес первого vless outbound на новый, не трогая остальной файл (замена текста ровно
 // в одном месте, затем проверка разбором); xray -test, при ошибке — вернуть как было.
 func xkwSetEdge(outb []byte, old, nw string) error {
+	xrayCfgMu.Lock()
+	defer xrayCfgMu.Unlock()
+	if now, err := os.ReadFile(xkwOutb()); err == nil && !bytes.Equal(now, outb) {
+		return errors.New("04_outbounds.json изменился во время проверки — край не меняю, проверю в следующий раз")
+	}
 	re := regexp.MustCompile(`("address"\s*:\s*")` + regexp.QuoteMeta(old) + `"`)
 	if n := len(re.FindAllIndex(outb, -1)); n != 1 {
 		return fmt.Errorf("адрес %s встречается в конфиге %d раз", old, n)

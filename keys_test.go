@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestKeysPinning(t *testing.T) {
@@ -66,10 +68,50 @@ func TestKeysPinning(t *testing.T) {
 	devMu.Lock()
 	dev.Token = ""
 	devMu.Unlock()
-	if _, err := keysLoadFromSub([]string{"qwdtt"}, false); err == nil || !strings.Contains(err.Error(), "привяжите") {
+	if _, err := keysLoadFromSub([]string{"qwdtt"}, false, ""); err == nil || !strings.Contains(err.Error(), "привяжите") {
 		t.Fatal(err)
 	}
 	if _, err := handleKeys(keysInput{Action: "auto", Ch: "xx"}); err == nil {
 		t.Fatal("unknown channel accepted")
+	}
+}
+
+func TestKeysDigestAndRetry(t *testing.T) {
+	oldDir, oldRestart := rnDir, keysRestart
+	defer func() { rnDir, keysRestart = oldDir, oldRestart }()
+	rnDir = t.TempDir()
+	a := []byte(`{"version":1,"freeturn":{"enabled":true,"locations":[{"code":"m","online":true,"link":"L1"}]}}`)
+	b := []byte(`{"version":1,"freeturn":{"enabled":true,"locations":[{"code":"m","online":false,"link":"L1"}]}}`)
+	c := []byte(`{"version":1,"freeturn":{"enabled":true,"locations":[{"code":"m","online":false,"link":"L2"}]}}`)
+	if ch := keysChanged(a, b); len(ch) != 0 {
+		t.Fatal("online flap restarts:", ch)
+	}
+	if ch := keysChanged(b, c); !slices.Equal(ch, []string{"freeturn"}) {
+		t.Fatal(ch)
+	}
+	fails := 1
+	var calls int
+	keysRestart = func(ch string) (string, error) {
+		calls++
+		if fails > 0 {
+			fails--
+			return "", errors.New("low memory")
+		}
+		return "ok", nil
+	}
+	keysAfterPoll([]string{"freeturn"})
+	keysPendMu.Lock()
+	pend := keysPend["freeturn"]
+	keysPendAt = time.Time{} // как будто прошло 5 минут
+	keysPendMu.Unlock()
+	if !pend || calls != 1 {
+		t.Fatal("not pending after failure", calls)
+	}
+	keysRetry()
+	keysPendMu.Lock()
+	pend = keysPend["freeturn"]
+	keysPendMu.Unlock()
+	if pend || calls != 2 {
+		t.Fatal("not retried", calls)
 	}
 }
