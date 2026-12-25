@@ -119,6 +119,7 @@ type SiteConfig struct {
 			Link    string `json:"link"` // qwdtt://… с паролем — секрет
 		} `json:"nodes"`
 	} `json:"qwdtt"`
+	Xkeen   *xkSite `json:"xkeen"`   // ключ «Обход CDN» для XKeen (null — в тарифе нет LTE)
 	Amnezia *amSite `json:"amnezia"` // AmneziaWG для Keenetic (null — в тарифе нет)
 	// EventClients — какие client сайт принимает в событиях (нет поля — старый список без amnezia):
 	// незнакомый client отклоняет всю пачку, поэтому новые события шлются только после явного согласия сайта.

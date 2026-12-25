@@ -19,9 +19,9 @@ import (
 	"sync"
 )
 
-var keyChannels = []string{"masterdns", "freeturn", "qwdtt", "amnezia"}
+var keyChannels = []string{"masterdns", "freeturn", "qwdtt", "amnezia", "xkeen"}
 
-var keyNames = map[string]string{"masterdns": "MasterDNS", "freeturn": "FreeTurn", "qwdtt": "qwdtt", "amnezia": "Amnezia VPN"}
+var keyNames = map[string]string{"masterdns": "MasterDNS", "freeturn": "FreeTurn", "qwdtt": "qwdtt", "amnezia": "Amnezia VPN", "xkeen": "XKeen"}
 
 type keysState struct {
 	Off    map[string]bool            `json:"off,omitempty"`    // автопроверка выключена
@@ -136,6 +136,9 @@ func keyInstalled(ch string) bool {
 		return ftSpec.installed() != ""
 	case "qwdtt":
 		return qwSpec.installed() != ""
+	case "xkeen":
+		_, err := os.Stat(xkeenBin)
+		return err == nil
 	case "amnezia":
 		_, lvl := amFirmware()
 		return lvl != 0 // AmneziaWG — штатный Keenetic, нужна прошивка 4.2+
@@ -169,6 +172,8 @@ var keysRestart = func(ch string) (string, error) {
 		amSave()
 		amMu.Unlock()
 		amKick()
+	case "xkeen":
+		return xkApplyKeys()
 	case "masterdns":
 		devMu.Lock()
 		c := devState.cfg
@@ -184,7 +189,7 @@ var keysRestart = func(ch string) (string, error) {
 // (MasterDNS применяет applySiteConfig, Amnezia — amStep).
 func keysAfterPoll(changed []string) {
 	for _, ch := range changed {
-		if ch != "freeturn" && ch != "qwdtt" {
+		if ch != "freeturn" && ch != "qwdtt" && ch != "xkeen" {
 			continue
 		}
 		if msg, err := keysRestart(ch); err != nil {
@@ -249,7 +254,7 @@ func keysLoadFromSub(chs []string) (string, error) {
 		switch {
 		case err != nil:
 			out = append(out, name+": ключи загружены, но запуск не удался — "+err.Error())
-		case ch == "masterdns" && msg != "":
+		case (ch == "masterdns" || ch == "xkeen") && msg != "":
 			out = append(out, strings.TrimSpace(strings.TrimRight(strings.TrimSpace(msg), ".")))
 		default:
 			out = append(out, name+": ключи загружены")

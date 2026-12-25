@@ -9,7 +9,12 @@ import (
 
 func TestKeysPinning(t *testing.T) {
 	oldDir, oldRestart := rnDir, keysRestart
-	defer func() { rnDir, keysRestart = oldDir, oldRestart; devMu.Lock(); liveRaw, devState.cfg = nil, nil; devMu.Unlock() }()
+	defer func() {
+		rnDir, keysRestart = oldDir, oldRestart
+		devMu.Lock()
+		liveRaw, devState.cfg = nil, nil
+		devMu.Unlock()
+	}()
 	rnDir = t.TempDir()
 	var restarted []string
 	keysRestart = func(ch string) (string, error) { restarted = append(restarted, ch); return "", nil }

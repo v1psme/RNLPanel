@@ -1350,7 +1350,7 @@ $('b-amon').onclick=()=>act($('amm'),()=>api('/api/amnezia',{action:'on'}),'Вк
 $('b-amoff').onclick=()=>askThen('Выключить Amnezia VPN? Его подключение WireGuard будет удалено из Keenetic, политика перейдёт на следующий канал.',()=>act($('amm'),()=>api('/api/amnezia',{action:'off'}),'Выключаю…'),'Выключить',true);
 $('b-amcp').onclick=()=>act($('amm'),()=>api('/api/amnezia',{action:'createPolicy'}),'Создаю политику…');
 /* ключи из подписки: кнопка и автопроверка в каждом канале */
-['masterdns','freeturn','qwdtt','amnezia'].forEach(k=>{const c=document.querySelector(`[data-ch="${k}"]`);if(!c)return;
+['masterdns','freeturn','qwdtt','amnezia','xkeen'].forEach(k=>{const c=document.querySelector(`[data-ch="${k}"]`);if(!c)return;
   const d=document.createElement('div');d.className='keys';d.dataset.keys=k;
   d.innerHTML=`<button class="o" data-kload="${k}">Загрузить ключи из подписки</button><label class="chk"><input type="checkbox" data-kauto="${k}"> Проверять ключи автоматически</label><span class="hint" data-knote="${k}"></span><div class="msg" data-kmsg="${k}" style="flex-basis:100%"></div>`;
   c.appendChild(d);
