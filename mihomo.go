@@ -707,7 +707,7 @@ func mhInstall(ver string) (string, error) {
 	if cur != "" && strings.TrimPrefix(cur, "v") == strings.TrimPrefix(rel.Tag, "v") {
 		return "Mihomo " + cur + " уже установлен.", nil
 	}
-	if err := coreSpaceCheck("Mihomo", coreNeedMB("mihomo", a)); err != nil {
+	if err := coreRoom("mihomo", coreNeedMB("mihomo", a)); err != nil {
 		return "", err
 	}
 	sum, err := rel.sum(a)
@@ -1440,6 +1440,7 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 		Version string `json:"version"`
 		Core    string `json:"core"`
 		Size    int    `json:"size"`
+		InPlace bool   `json:"inPlace"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		jsonOut(w, 400, resp{"error": "неверный запрос"})
@@ -1452,12 +1453,23 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 		switch in.Action {
 		case "install", "update":
 			mu.Lock()
-			if in.Core == "singbox" || (in.Core == "" && sbActive()) {
+			core := in.Core
+			if core == "" {
+				core = map[bool]string{true: "singbox", false: "mihomo"}[sbActive()]
+			}
+			if in.InPlace {
+				msg, err = coreReinstall(core, in.Version)
+			} else if core == "singbox" {
 				msg, err = sbInstall(in.Version)
 			} else {
 				msg, err = mhInstall(in.Version)
 			}
 			mu.Unlock()
+			var nr errCoreNoRoom
+			if errors.As(err, &nr) {
+				jsonOut(w, 409, resp{"error": err.Error(), "inPlace": true, "free": nr.free, "need": nr.need})
+				return
+			}
 		case "replace":
 			mu.Lock()
 			msg, err = mhReplaceCore(in.Core)

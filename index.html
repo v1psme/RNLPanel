@@ -818,7 +818,7 @@ async function api(path,body){
   let r;try{r=await fetch(path,o)}catch(e){throw new Error(e.name==='TimeoutError'?'роутер не ответил вовремя':'нет связи с роутером')}
   if(r.status===401&&path!=='/login'){show(false);throw new Error('нужен вход')}
   const j=await r.json().catch(()=>({error:'нет ответа'}));
-  if(!r.ok)throw new Error(j.error||('ошибка '+r.status));
+  if(!r.ok){const e=new Error(j.error||('ошибка '+r.status));e.data=j;throw e}
   return j;
 }
 function toast(cls,t,btn,fn){const e=document.createElement('div');e.className='toast '+cls;e.setAttribute('role',cls==='err'?'alert':'status');
@@ -2092,7 +2092,7 @@ const coreSize={mihomo:'~60 МБ',singbox:'~60 МБ'},coreName={mihomo:'Mihomo',
 var mhWant=''; // var: читается в mhRender
 $('b-mhi').onclick=async()=>{
   const c=mhWant||mh.core||'mihomo',cur=mh.core||'mihomo',oi=(mh.cores||{})[cur]||{};
-  if(c===cur){mhAct('install','Установить '+coreName[c]+' ('+coreSize[c]+')? Ядро скачается с зеркала подписки или с GitHub с проверкой контрольной суммы.','Скачиваю и устанавливаю '+coreName[c]+'… (до пары минут)',{core:c});return}
+  if(c===cur){if(!await ask('Установить '+coreName[c]+' ('+coreSize[c]+')? Ядро скачается с зеркала подписки или с GitHub с проверкой контрольной суммы.'))return;mact(()=>coreUpd({action:'install',core:c}),'Скачиваю и устанавливаю '+coreName[c]+'… (до пары минут)');return}
   const free=mh.optFreeMB||0;
   if(oi.installed&&free&&free<CORE_NEED){
     if(!await ask('На /opt свободно '+free+' МБ — двум ядрам места не хватит (каждое ~60 МБ; так бывает, когда Entware во встроенной памяти роутера).\n\nЗаменить '+coreName[cur]+' на '+coreName[c]+'? '+coreName[cur]+' будет удалён, затем скачается '+coreName[c]+' и туннели переключатся на него. На время установки (1–2 минуты) туннели не работают. Если установка не удастся — '+coreName[cur]+' поставится обратно.'))return;
@@ -2107,10 +2107,17 @@ document.querySelectorAll('#mh-core a').forEach(a=>a.onclick=async()=>{
   if(!info.installed){mhWant=c;mhRender();return}
   if(!await ask('Переключить туннели и подписки на '+coreName[c]+'? Порты и Proxy-соединения Keenetic останутся прежними, политики не меняются. Туннели прервутся на несколько секунд.'))return;
   mact(()=>api('/api/mihomo',{action:'core',core:c}),'Переключаю ядро на '+coreName[c]+'…')});
+// установка/обновление ядра; не помещается рядом со старой версией (Entware во встроенной памяти) —
+// предложить обновить на месте: старая версия на время уходит в оперативную память, Proxy-соединения не трогаются
+const coreUpd=async(body)=>{try{return await api('/api/mihomo',body)}catch(e){
+  if(!(e.data&&e.data.inPlace))throw e;
+  const t=coreName[body.core||mh.core||'mihomo'];
+  if(!await ask('На /opt свободно '+e.data.free+' МБ, а новой версии '+t+' рядом со старой нужно ~'+e.data.need+' МБ (так бывает, когда Entware стоит во встроенной памяти роутера).\n\nОбновить на месте? '+t+' остановится, текущая версия на время перейдёт в оперативную память роутера, на её место встанет новая и запустится.\n\nСохранятся: туннели и подписки, Proxy-соединения Keenetic с их названиями, их места в политиках и маршрутизация DNS через них. Интернет через '+t+' пропадёт на 1–2 минуты. Если новая версия не встанет или не примет конфиг — вернётся прежняя.','Обновить на месте',true))throw new Error('Обновление отменено — '+t+' не изменён.');
+  return api('/api/mihomo',Object.assign({},body,{inPlace:true}))}};
 const mhPick=()=>openVer({title:'Обновления '+(mh.coreTitle||'Mihomo'),versions:mh.versions,cur:mh.version,
-  warn:'Перед заменой новая версия проверит ваш конфиг; если не примет — останется текущая. Туннели на несколько секунд прервутся.',
+  warn:'Перед заменой новая версия проверит ваш конфиг; если не примет — останется текущая. Туннели на несколько секунд прервутся. Если рядом со старой версией нет места (Entware во встроенной памяти) — панель предложит обновить на месте с сохранением всех настроек.',
   hint:'Версии — из зеркала подписки (без подписки — с GitHub), с проверкой контрольной суммы.',
-  onPick:ver=>mact(()=>api('/api/mihomo',{action:'update',version:ver,core:mh.core||'mihomo'}),'Устанавливаю '+(mh.coreTitle||'Mihomo')+' '+mnv(ver)+'…')});
+  onPick:ver=>mact(()=>coreUpd({action:'update',version:ver,core:mh.core||'mihomo'}),'Устанавливаю '+(mh.coreTitle||'Mihomo')+' '+mnv(ver)+'…')});
 $('b-mhu').onclick=mhPick; $('b-mhv').onclick=mhPick;
 $('b-mhstart').onclick=()=>mhAct('start','','Запускаю…');
 $('b-mhstop').onclick=()=>mhAct('stop','Остановить Mihomo? Все его туннели перестанут работать.','Останавливаю…');

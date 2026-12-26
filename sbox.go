@@ -560,7 +560,7 @@ func sbInstall(ver string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := coreSpaceCheck("SingBox", coreNeedMB("singbox", a)); err != nil {
+	if err := coreRoom("singbox", coreNeedMB("singbox", a)); err != nil {
 		return "", err
 	}
 	sum, err := rel.sum(a)
@@ -579,6 +579,15 @@ func sbInstall(ver string) (string, error) {
 	if nv == "" {
 		return "", errors.New("скачанный SingBox не запускается на этом роутере")
 	}
+	if _, err := os.Stat(mhDir() + "/singbox.json"); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		out, err := exec.CommandContext(ctx, tmp, "check", "-c", mhDir()+"/singbox.json", "-D", mhDir()).CombinedOutput()
+		cancel()
+		if err != nil {
+			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+			return "", fmt.Errorf("SingBox %s не принял ваш конфиг — оставлена текущая версия: %s", nv, lines[len(lines)-1])
+		}
+	}
 	was := pidOf("rn-singbox") != ""
 	if was {
 		sbService("stop")
@@ -587,9 +596,13 @@ func sbInstall(ver string) (string, error) {
 		return "", err
 	}
 	msg := "SingBox (awgm-box " + rel.Tag + ", sing-box " + nv + ") установлен (" + rel.Source + ")."
+	mhMu.Lock()
+	mhLoad()
+	active := sbActive()
+	mhMu.Unlock()
 	if was {
 		sbService("start")
-	} else if !sbActive() {
+	} else if !active {
 		sbService("status") // записать скрипт службы
 		msg += " Сейчас выбрано ядро Mihomo — переключиться на SingBox можно переключателем вверху."
 	}
