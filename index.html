@@ -553,7 +553,8 @@ select{width:100%;font:13px inherit;padding:8px 10px;border:1px solid var(--line
           <button id="b-mhstart" hidden>Запустить</button>
           <button class="o" id="b-mhstop" hidden>Остановить</button>
           <button id="b-mhre" hidden>Перезапустить</button>
-          <button class="d" id="b-mhdel" hidden>Удалить</button>
+          <button class="d" id="b-mhdel" hidden title="Удалить только программу ядра: Proxy-соединения, их места в политиках и DNS, туннели и подписки сохранятся">Удалить ядро</button>
+          <button class="d" id="b-mhdelall" hidden title="Удалить ядра, Proxy-соединения, туннели и подписки — всё, что панель настроила на этой вкладке">Удалить всё</button>
         </div>
       </div>
       <div class="tiles" id="mh-t"></div>
@@ -1969,7 +1970,7 @@ function mhRender(){
   const mvs=v.versions||[],newest=mvs[0]||target;
   $('b-mhi').hidden=!!inst; $('b-mhu').hidden=!(inst&&newest&&mnv(newest)!==mnv(v.version)); $('b-mhu').textContent='Обновить до '+mnv(newest);
   $('b-mhv').hidden=!(inst&&mvs.length>1);
-  $('b-mhstart').hidden=!inst||v.running; $('b-mhstop').hidden=!inst||!v.running; $('b-mhre').hidden=!inst||!v.running; $('b-mhdel').hidden=!inst;
+  $('b-mhstart').hidden=!inst||v.running; $('b-mhstop').hidden=!inst||!v.running; $('b-mhre').hidden=!inst||!v.running; $('b-mhdel').hidden=!inst;$('b-mhdelall').hidden=!inst&&!(v.items||[]).length;
   $('mh-t').innerHTML=tile(inst?(v.running?'Работает':'Остановлен'):'Не установлен','Состояние',inst?(v.running?'ok':'warn'):'bad')+
     tile(v.version||'—','Версия',newest&&mnv(newest)!==mnv(v.version)?'warn':'',newest?(mnv(newest)===mnv(v.version)?'обновлений нет':'доступно обновление '+mnv(newest)):'')+
     tile(v.rssMB?v.rssMB+' МБ':'—','Память')+tile(v.running?String(v.connections||0):'—','Соединений');
@@ -2086,7 +2087,7 @@ $('mh-urlcopy').onclick=async()=>{
     else{$('mh-url').focus();$('mh-url').select();msg($('mh-dm'),'err','Браузер не дал скопировать — адрес выделен в поле, нажмите Ctrl+C.')}}
   catch(err){msg($('mh-dm'),'err',err.message)}};
 $('mh-dlg').addEventListener('close',()=>{$('mh-links').value='';$('mh-url').value='';$('mh-hdr').value=''}); // ссылки — секреты, не держим в форме
-const mhAct=async(a,q,w,extra)=>{if(q&&!await ask(q))return;mact(()=>api('/api/mihomo',Object.assign({action:a},extra||{})),w)};
+const mhAct=async(a,q,w,extra,ok,danger)=>{if(q&&!await ask(q,ok,danger))return;mact(()=>api('/api/mihomo',Object.assign({action:a},extra||{})),w)};
 const coreSize={mihomo:'~60 МБ',singbox:'~60 МБ'},coreName={mihomo:'Mihomo',singbox:'SingBox (awgm-box)'},CORE_NEED=70;
 // выбор ядра в переключателе ничего не ставит: неустановленное ядро только показывается, ставит его кнопка «Установить»
 var mhWant=''; // var: читается в mhRender
@@ -2122,7 +2123,8 @@ $('b-mhu').onclick=mhPick; $('b-mhv').onclick=mhPick;
 $('b-mhstart').onclick=()=>mhAct('start','','Запускаю…');
 $('b-mhstop').onclick=()=>mhAct('stop','Остановить Mihomo? Все его туннели перестанут работать.','Останавливаю…');
 $('b-mhre').onclick=()=>mhAct('restart','','Перезапускаю…');
-$('b-mhdel').onclick=()=>mhAct('uninstall','Удалить Mihomo? Его Proxy-соединения в Keenetic будут удалены; туннели и подписки сохранятся и вернутся при повторной установке.','Удаляю…');
+$('b-mhdel').onclick=()=>{const t=coreName[mh.core||'mihomo'];mhAct('uninstall','Удалить ядро '+t+'?\n\nУдалится только программа ядра. Сохранятся: туннели и подписки, Proxy-соединения Keenetic с их названиями, их места в политиках и маршрутизация DNS. Пока ядра нет, эти соединения не подключены — устройства в политиках пойдут через следующий канал.\n\nПосле повторной установки '+t+' всё заработает как было. Подходит, чтобы освободить место или поставить ядро заново.','Удаляю ядро…',{core:mh.core||'mihomo'},'Удалить ядро',true)};
+$('b-mhdelall').onclick=()=>mhAct('uninstall','Удалить всё?\n\nУдалятся: ядра Mihomo и SingBox, все их Proxy-соединения в Keenetic — вместе с их местами в политиках и маршрутизацией DNS через них, — а также все туннели, подписки и их настройки.\n\nВернуть это нельзя: после повторной установки туннели и подписки придётся добавить заново, а соединения — снова расставить в политиках и DNS. Если нужно только переустановить или освободить место — выберите «Удалить ядро».','Удаляю всё…',{all:true},'Удалить всё',true);
 setInterval(()=>{if(!document.hidden&&!$('app').hidden&&view==='mh'&&!busy&&!$('mh-dlg').open)mhLoad()},5000);
 setInterval(()=>{if(!$('app').hidden&&view==='mh'&&!busy&&!$('mh-dlg').open&&(mh.speedJob||{}).running)mhLoad()},1500); // во время проверки скорости — чаще
 

@@ -600,7 +600,7 @@ func sbInstall(ver string) (string, error) {
 	mhLoad()
 	active := sbActive()
 	mhMu.Unlock()
-	if was {
+	if was || (active && len(mhSt.Items) > 0) {
 		sbService("start")
 	} else if !active {
 		sbService("status") // записать скрипт службы

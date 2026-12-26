@@ -786,7 +786,35 @@ func mhInstall(ver string) (string, error) {
 	return msg, nil
 }
 
-func mhUninstall(core string) (string, error) {
+// mhUninstall — «Удалить ядро» (all=false): убирается только программа ядра и её служба. Proxy-соединения
+// Keenetic остаются (без ядра они не подключены), а с ними их названия, места в политиках и маршрутизация
+// DNS; туннели и подписки сохраняются. После повторной установки всё работает как было.
+// «Удалить всё» (all=true): оба ядра, все их Proxy-соединения (вместе с местами в политиках и
+// DNS-маршрутами), туннели, подписки и файлы настроек вкладки.
+func mhUninstall(core string, all bool) (string, error) {
+	if all {
+		mhService("stop")
+		mihomoService("stop")
+		sbService("stop")
+		mhMu.Lock()
+		mhLoad()
+		n := 0
+		for _, it := range mhSt.Items {
+			if it.Proxy != "" {
+				n++
+			}
+			mhDropProxy(it)
+		}
+		for _, f := range []string{mhBin, mhSvc, sbBin, sbSvc} {
+			os.Remove(f)
+		}
+		os.RemoveAll(mhDir())
+		mhSt = mhState{}
+		mhLoaded = false
+		mhMu.Unlock()
+		log.Printf("proxy core: удалено всё — ядра, %d Proxy-соединений, туннели и подписки", n)
+		return fmt.Sprintf("Удалено всё: ядра Mihomo и SingBox, Proxy-соединения Keenetic (%d), туннели, подписки и их настройки.", n), nil
+	}
 	mhMu.Lock()
 	mhLoad()
 	active := firstNonEmpty(mhSt.Core, "mihomo")
@@ -800,17 +828,11 @@ func mhUninstall(core string) (string, error) {
 	}
 	if core == active {
 		mhService("stop")
-		mhMu.Lock()
-		for _, it := range mhSt.Items {
-			mhDropProxy(it)
-		}
-		mhSave()
-		mhMu.Unlock()
 	}
 	os.Remove(bin)
 	os.Remove(svc)
 	if core == active {
-		return title + " удалён, его Proxy-соединения Keenetic убраны. Туннели и подписки сохранены — вернутся при повторной установке.", nil
+		return title + " удалён. Proxy-соединения Keenetic, их места в политиках и маршрутизация DNS сохранены (пока ядра нет, они не подключены); туннели и подписки тоже — после установки " + title + " всё заработает как было.", nil
 	}
 	return title + " удалён (он не был выбранным ядром — туннели не затронуты).", nil
 }
@@ -1436,6 +1458,7 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		mhInput
 		Action  string `json:"action"`
+		All     bool   `json:"all"`
 		Name    string `json:"name"`
 		Version string `json:"version"`
 		Core    string `json:"core"`
@@ -1475,7 +1498,9 @@ func handleMihomo(w http.ResponseWriter, r *http.Request) {
 			msg, err = mhReplaceCore(in.Core)
 			mu.Unlock()
 		case "uninstall":
-			msg, err = mhUninstall(in.Core)
+			mu.Lock()
+			msg, err = mhUninstall(in.Core, in.All)
+			mu.Unlock()
 		case "core":
 			msg, err = mhSwitchCore(in.Core)
 		case "start", "stop", "restart":
