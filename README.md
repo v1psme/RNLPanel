@@ -40,6 +40,8 @@
 - адрес подписки в списке скрыт; в окне «Изменить» — кнопки «Показать адрес» и «Копировать»;
 - проверка задержки и **скорости** каждого сервера (128 КБ / 1 МБ / 4 МБ), всех по очереди с остановкой;
 - выбор версии ядра (откат), новая версия должна принять текущий конфиг;
+- **обновление на месте**, когда Entware стоит во встроенной памяти роутера и новая версия не помещается рядом со старой: панель спросит, старая версия на время уйдёт в оперативную память, новая встанет на её место; туннели, подписки, Proxy-соединения с их названиями, местами в политиках и маршрутизацией DNS сохраняются, при неудаче возвращается прежняя версия;
+- **«Удалить ядро»** — удаляется только программа ядра: туннели, подписки и Proxy-соединения (с местами в политиках и DNS) остаются, после повторной установки всё работает как было; **«Удалить всё»** — оба ядра, их Proxy-соединения вместе с местами в политиках и DNS-маршрутами, туннели, подписки и настройки вкладки (без возврата);
 - для SingBox ссылки и подписки разбирает панель (код разбора из [AWG Manager](https://github.com/hoaxisr/awg-manager), MIT); у Mihomo 1.19.35 клиент VLESS XHTTP зависает после нескольких соединений — для таких подписок выбирайте SingBox.
 
 **qwdtt и FreeTurn:** запуск/остановка, WireGuard создаётся и обновляется сам, настройки как в AWG Manager, автопереподключение при потере рукопожатия, **тест соединения** через сам WireGuard (пинг, адрес выхода, скорость). Для FreeTurn куки VK и ссылки на звонки вводятся в панели и **хранятся только на роутере** — в окне настроек пошаговая инструкция (Chrome), сессия проверяется у VK перед сохранением.
@@ -94,8 +96,8 @@ curl -4fsSL https://github.com/v1psme/RNLPanel/releases/latest/download/install.
 ## Сборка
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.12 -X main.repo=v1psme/RNLPanel" .
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.12" -o rn-asic ./cmd/rn-asic   # модуль ASIC
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.13 -X main.repo=v1psme/RNLPanel" .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=v0.7.13" -o rn-asic ./cmd/rn-asic   # модуль ASIC
 # MIPS (KN-1212 и т.п.): GOARCH=mipsle GOMIPS=softfloat
 go test ./...            # MIHOMO_BIN / SINGBOX_BIN — ещё и проверка конфига настоящим ядром
 ```
