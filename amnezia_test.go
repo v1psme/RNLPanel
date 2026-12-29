@@ -250,6 +250,14 @@ func TestAWGVersions(t *testing.T) {
 	if got := a.ascFor(3); got != want {
 		t.Fatalf("3.1:\n%q\n%q", got, want)
 	}
+	// RandomTrailers выключен на сервере — строки в конфиге нет
+	a, err = parseAWGConf(strings.Replace(testAWG31, "RandomTrailers = on\n", "", 1))
+	if err != nil || a.Level != 3 {
+		t.Fatalf("3.1 без RandomTrailers: %+v %v", a, err)
+	}
+	if got, w := a.ascFor(3), strings.TrimSuffix(want, " 1 0")+" 0 0"; got != w {
+		t.Fatalf("3.1 без RandomTrailers:\n%q\n%q", got, w)
+	}
 	for rel, lvl := range map[string]int{
 		"4.01.C.3.0-0": 0, "4.02.C.0.0-1": 1, "5.00.C.12.0-0": 1, "5.01.A.2.0-0": 1, "5.01.A.3.0-0": 2,
 		"5.01.C.10.0-0": 2, "5.02.A.10.0-0": 2, "5.02.A.11.0-0": 3, "5.02.B.1.0-3": 3, "5.02.C.2.0-1": 3, "junk": -1,

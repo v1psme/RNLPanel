@@ -281,8 +281,10 @@ func parseAWGConf(text string) (awgConf, error) {
 				case "off", "false", "no":
 					st = "0"
 				case "":
-					if !has && e.key == "disablecookies" {
-						st = "0" // в конфигах панели RedNetLine этого ключа нет — по умолчанию выключено
+					if !has {
+						// панель RedNetLine пишет RandomTrailers только когда он включён на сервере,
+						// DisableCookies не пишет вовсе: нет строки — выключено
+						st = "0"
 					}
 				}
 			}
