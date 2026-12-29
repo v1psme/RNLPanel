@@ -477,7 +477,30 @@ func amHasBackup(s *amSite) bool {
 
 // amPinFirst — канал первым в своих политиках. Пока пользователь сам не выбирал, своими считаются
 // политики, где канал уже стоит (например, подключение, созданное до панели).
-func amPinFirst(iface string) {
+// amPrevWGs — ручные подключения WireGuard к тому же серверу (тот же ключ сервера или тот же адрес
+// без порта): так выглядит прежнее подключение другой версии AmneziaWG, которое заменяет канал.
+func amPrevWGs(wgs []ndmWG, c awgConf) []string {
+	host := func(ep string) string {
+		if h, _, err := net.SplitHostPort(ep); err == nil {
+			return strings.ToLower(h)
+		}
+		return strings.ToLower(ep)
+	}
+	var out []string
+	for _, w := range wgs {
+		if strings.HasPrefix(w.Desc, wgDescPfx) {
+			continue
+		}
+		if slices.Contains(w.Peers, c.PublicKey) || (w.Endpoint != "" && c.Endpoint != "" && host(w.Endpoint) == host(c.Endpoint)) {
+			out = append(out, w.Name)
+		}
+	}
+	return out
+}
+
+// amPinFirst — держать канал первым в выбранных политиках. Пока политики не выбраны, берутся те, где
+// канал уже стоит, а если его там нет — те, где стоит прежнее ручное подключение к тому же серверу (prev).
+func amPinFirst(iface string, prev ...string) {
 	if iface == "" {
 		return
 	}
@@ -500,6 +523,16 @@ func amPinFirst(iface string) {
 		if len(am.Policies) > 0 {
 			log.Printf("amnezia: %s already in policies %v — keeping it first there", iface, am.Policies)
 			amSave()
+		} else {
+			for _, x := range pols {
+				if !x.Protected && slices.ContainsFunc(prev, func(o string) bool { return slices.Contains(x.Permits, o) }) {
+					am.Policies = append(am.Policies, x.Name)
+				}
+			}
+			if len(am.Policies) > 0 {
+				log.Printf("amnezia: %s takes the policies of the previous connection %v: %v", iface, prev, am.Policies)
+				amSave()
+			}
 		}
 	}
 	want := append([]string(nil), am.Policies...)
@@ -690,7 +723,7 @@ func amStep() {
 			mhClearWdMark(got)
 			log.Printf("amnezia: WireGuard %s ready", got)
 		}
-		amPinFirst(got)
+		amPinFirst(got, amPrevWGs(wgs, c)...)
 	}
 }
 
