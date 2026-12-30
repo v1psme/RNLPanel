@@ -1238,7 +1238,14 @@ $('lf').onsubmit=async e=>{e.preventDefault();
     await api('/login',{login:lg,id:c.id,hash:sha256(c.challenge+md5(lg+':'+c.realm+':'+$('lp').value))});$('lp').value='';show(true)}
   catch(er){msg($('lm'),'err',er.message)}};
 $('out').onclick=async()=>{await api('/api/logout',{}).catch(()=>{});show(false)};
-$('b-start').onclick=()=>act($('am'),()=>api('/api/action',{action:'start'}));
+$('b-start').onclick=async()=>{
+  if(!last.binary){
+    if(!await ask('MasterDNS ещё не установлен. Установить и сразу запустить? Программа скачается с зеркала подписки (без подписки — с GitHub) с проверкой контрольной суммы.','Установить и запустить'))return;
+    if(!await lowMemOK('MasterDNS'))return;
+    await install('masterdns',$('am'));
+    try{await refresh()}catch(e){}
+    if(!last.binary)return}
+  act($('am'),()=>api('/api/action',{action:'start'}))};
 $('b-stop').onclick=()=>act($('am'),()=>api('/api/action',{action:'stop'}),'Останавливаю…');
 $('b-restart').onclick=()=>act($('am'),()=>api('/api/action',{action:'restart'}));
 $('b-test').onclick=()=>act($('am'),()=>api('/api/test',{}),'Проверяю…');
@@ -1248,7 +1255,7 @@ async function xkOp(action,question){
   let version='';if(action.startsWith('core:')){version=action.slice(5);action='core'}
   act($('xkm'),async()=>{const j=await api('/api/xkeen',{action,version});xkWasRunning=true;$('xkjob').hidden=false;$('xkjob').open=true;$('xkjob')._stick=true;return j},'Запускаю…');
 }
-$('b-xki').onclick=()=>xkOp('install','Установить XKeen штатным способом (xkeen -i auto)? Скачаются XKeen и ядро xray, настроятся правила роутера. Это займёт несколько минут.');
+$('b-xki').onclick=async()=>{if(!await lowMemOK('XKeen'))return;xkOp('install','Установить XKeen штатным способом (xkeen -i auto)? Скачаются XKeen и ядро xray, настроятся правила роутера. Это займёт несколько минут.');}
 $('b-xku').onclick=()=>xkOp('update','Обновить XKeen? Сначала сохраню копию для отката. На время перезапуска (до 1–1,5 мин на слабых роутерах) интернет у устройств через XKeen пропадёт.');
 $('xk').addEventListener('click',e=>{const b=e.target.closest('button[data-x]');if(b)$(b.dataset.x).click()});
 // общее окно выбора версии (ядро xray, Mihomo)
@@ -1317,10 +1324,17 @@ async function install(what,el){
   }catch(e){msg(el,'err',e.message)}
   run=false;$('pg').hidden=true;busy=false;bs.forEach(b=>b.disabled=false);refresh();
 }
-$('b-inst').onclick=()=>install('masterdns');
+// роутеры с ~128 МБ памяти: несколько компонентов сразу их перегружают
+let memMB=0;
+async function lowMemOK(what){
+  if(!memMB){try{memMB=(await api('/api/resources')).memTotalMB||-1}catch(e){memMB=-1}}
+  if(memMB<=0||memMB>200)return true;
+  const on=[last.binary&&'MasterDNS',(last.xkeen||{}).installed&&'XKeen',((last.clients||{}).qwdtt||{}).installed&&'qwdtt',((last.clients||{}).freeturn||{}).installed&&'FreeTurn'].filter(x=>x&&x!==what);
+  return ask('На этом роутере всего '+memMB+' МБ памяти.'+(on.length?' Уже установлены: '+on.join(', ')+'.':'')+'\n\n'+what+' вместе с другими каналами может перегрузить роутер: он начнёт тормозить, панель и SSH — не отвечать. Оставляйте на таком роутере 1–2 канала.\n\nУстановить '+what+'?','Установить')}
+$('b-inst').onclick=async()=>{if(!last.binary&&!await lowMemOK('MasterDNS'))return;install('masterdns')};
 $('b-panel').onclick=()=>install('panel');
-$('b-ft').onclick=()=>install('freeturn',$('ftm'));
-$('b-qw').onclick=()=>install('qwdtt',$('qwm'));
+$('b-ft').onclick=async()=>{if(!((last.clients||{}).freeturn||{}).installed&&!await lowMemOK('FreeTurn'))return;install('freeturn',$('ftm'))};
+$('b-qw').onclick=async()=>{if(!((last.clients||{}).qwdtt||{}).installed&&!await lowMemOK('qwdtt'))return;install('qwdtt',$('qwm'))};
 let qwLast={},ftLast={};
 const linkTest=async(path,el,last,size)=>{el.hidden=false;el.innerHTML=row('Тест','<span class="spin"></span>проверяю задержку, адрес выхода и скорость через '+esc(last.iface||'WireGuard')+'… (до 40 с)');
   try{const r=await api(path,{action:'test',size});
