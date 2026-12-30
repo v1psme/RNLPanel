@@ -320,6 +320,7 @@ func keysLoadFromSub(chs []string, replaceXK bool, xkConfirmed string) (string, 
 	keysMu.Unlock()
 	keysRefresh()
 	var out []string
+	failed := false
 	for _, ch := range chs {
 		name := keyNames[ch]
 		if b, ok := m[ch]; !ok || string(b) == "null" {
@@ -340,12 +341,18 @@ func keysLoadFromSub(chs []string, replaceXK bool, xkConfirmed string) (string, 
 			continue
 		case err != nil:
 			out = append(out, name+": ключи загружены, но не применены — "+strings.TrimRight(err.Error(), "."))
+			failed = true
+			log.Printf("keys: %s loaded from subscription, not applied: %v", ch, err)
+			continue
 		case (ch == "masterdns" || ch == "xkeen") && msg != "":
 			out = append(out, strings.TrimSpace(strings.TrimRight(strings.TrimSpace(msg), ".")))
 		default:
 			out = append(out, name+": ключи загружены")
 		}
 		log.Printf("keys: %s loaded from subscription", ch)
+	}
+	if failed {
+		return "", errors.New(strings.Join(out, ". ") + ".")
 	}
 	return strings.Join(out, ". ") + ".", nil
 }

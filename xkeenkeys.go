@@ -129,6 +129,17 @@ var xrayCfgMu sync.Mutex
 // xkApplyKeysAs — то же; confirmed — тег ключа, замену которого подтвердил пользователь ("" — любой при
 // replace, для обратной совместимости API): если в XKeen к этому времени стоит другой, вопрос задаётся заново.
 func xkApplyKeysAs(replace bool, confirmed string) (string, error) {
+	return xkApplyKeysX(replace, confirmed, false)
+}
+
+// xkApplyInJob — ключ из подписки из команды установки XKeen (через init: иначе цикл инициализации
+// xkRestart → команда XKeen → установка → xkRestart).
+var xkApplyInJob func() (string, error)
+
+func init() { xkApplyInJob = func() (string, error) { return xkApplyKeysX(false, "", true) } }
+
+// xkApplyKeysX — inJob: вызов из команды XKeen (установка), её собственная блокировка уже взята.
+func xkApplyKeysX(replace bool, confirmed string, inJob bool) (string, error) {
 	devMu.Lock()
 	var x *xkSite
 	if devState.cfg != nil {
@@ -158,11 +169,13 @@ func xkApplyKeysAs(replace bool, confirmed string) (string, error) {
 		return "", errors.New("XKeen не установлен")
 	}
 	// не одновременно с командой XKeen, проверкой панели и сторожем: они тоже правят и перезапускают xray
-	if xkeenJob().Running || xkwBusy() {
-		return "", errors.New("сейчас идёт команда или проверка XKeen — ключ будет поставлен позже")
-	}
-	if err := xkWindow(time.Now()); err != nil {
-		return "", err
+	if !inJob {
+		if xkeenJob().Running || xkwBusy() {
+			return "", errors.New("сейчас идёт команда или проверка XKeen — ключ будет поставлен позже")
+		}
+		if err := xkWindow(time.Now()); err != nil {
+			return "", err
+		}
 	}
 	xrayCfgMu.Lock()
 	defer xrayCfgMu.Unlock()
@@ -170,6 +183,14 @@ func xkApplyKeysAs(replace bool, confirmed string) (string, error) {
 	cur, err := os.ReadFile(p)
 	if err != nil {
 		return "", errors.New("нет 04_outbounds.json — переустановите XKeen")
+	}
+	// свежая установка XKeen 2.2: вместо конфигов — заготовки с комментарием «Создайте файл по ссылке…»
+	if xrayTemplate(cur, "outbounds") {
+		changed, err := xkStarterConfigs(nob, tag)
+		if err != nil {
+			return "", err
+		}
+		return xkWriteTestRestart(changed, " (конфиг XKeen был заготовкой — записаны исходящие, маршрутизация и локальный SOCKS-вход)")
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(cur, &doc); err != nil {
@@ -261,6 +282,17 @@ func xkApplyKeysAs(replace bool, confirmed string) (string, error) {
 			changed[fp] = [2][]byte{fb, nf}
 		}
 	}
+	note := ""
+	if foreign && oldTag != "" {
+		note = " вместо «" + oldTag + "» (ссылки переведены на «" + tag + "»)"
+		log.Printf("xkeen: outbound %q replaced by subscription key %q", oldTag, tag)
+	}
+	return xkWriteTestRestart(changed, note)
+}
+
+// xkWriteTestRestart — записать файлы (с копией .prev), проверить xray -test (при отказе вернуть прежние),
+// перезапустить XKeen, если он запущен.
+func xkWriteTestRestart(changed map[string][2][]byte, note string) (string, error) {
 	restore := func() error {
 		var errs []string
 		for fp, v := range changed {
@@ -289,12 +321,7 @@ func xkApplyKeysAs(replace bool, confirmed string) (string, error) {
 		log.Printf("xkeen: subscription key rejected by xray: %v", err)
 		return "", errors.New("xray не принял ключ из подписки (" + err.Error() + ") — оставлен прежний")
 	}
-	note := ""
-	if foreign && oldTag != "" {
-		note = " вместо «" + oldTag + "» (ссылки переведены на «" + tag + "»)"
-		log.Printf("xkeen: outbound %q replaced by subscription key %q", oldTag, tag)
-	}
-	log.Printf("xkeen: CDN bypass key from subscription applied (%s)", tag)
+	log.Printf("xkeen: CDN bypass key from subscription applied%s", note)
 	if !xkRunning() {
 		return "XKeen: ключ обхода CDN из подписки записан" + note + ". XKeen не запущен — возьмёт его при запуске", nil
 	}
@@ -393,4 +420,94 @@ func renameOutboundTag(b []byte, old, nw string) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	return append(out, '\n'), hit, nil
+}
+
+// xrayTemplate — файл конфига xray — заготовка: не JSON из-за комментариев «//», а без них — объект,
+// в котором нет записей key (или пустой файл / пустой список).
+func xrayTemplate(b []byte, key string) bool {
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		var lines []string
+		for _, l := range strings.Split(string(b), "\n") {
+			if i := strings.Index(l, "//"); i >= 0 {
+				l = l[:i]
+			}
+			lines = append(lines, l)
+		}
+		st := strings.TrimSpace(strings.Join(lines, "\n"))
+		if st == "" {
+			return true
+		}
+		if strings.HasPrefix(st, "{") && !strings.HasSuffix(st, "}") {
+			st += "}" // «{ // комментарий }» — закрывающая скобка ушла вместе с комментарием
+		}
+		doc = nil
+		if json.Unmarshal([]byte(st), &doc) != nil {
+			return false
+		}
+	}
+	switch v := doc[key].(type) {
+	case nil:
+		return true
+	case []any:
+		return len(v) == 0
+	case map[string]any: // "routing": {"rules": []}
+		r, _ := v["rules"].([]any)
+		return len(r) == 0
+	}
+	return false
+}
+
+// xkStarterConfigs — рабочие конфиги вместо заготовок свежего XKeen: исходящие (ключ подписки,
+// direct, block), маршрутизация (весь трафик XKeen — в ключ) и локальный SOCKS-вход для проверок
+// панели. Файлы, в которых уже есть свои настройки, не трогаются (кроме 04 — он заготовка).
+func xkStarterConfigs(nob map[string]any, tag string) (map[string][2][]byte, error) {
+	out := map[string][2][]byte{}
+	put := func(name string, cur []byte, v any) error {
+		nb, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			return err
+		}
+		out[filepath.Join(xrayConfs, name)] = [2][]byte{cur, append(nb, '\n')}
+		return nil
+	}
+	p4 := xkwOutb()
+	cur4, _ := os.ReadFile(p4)
+	if err := put(filepath.Base(p4), cur4, map[string]any{"outbounds": []any{nob,
+		map[string]any{"tag": "direct", "protocol": "freedom"},
+		map[string]any{"tag": "block", "protocol": "blackhole"}}}); err != nil {
+		return nil, err
+	}
+	p5 := filepath.Join(xrayConfs, "05_routing.json")
+	cur5, err := os.ReadFile(p5)
+	if err != nil || xrayTemplate(cur5, "routing") {
+		if err := put("05_routing.json", cur5, map[string]any{"routing": map[string]any{
+			"domainStrategy": "AsIs",
+			"rules":          []any{map[string]any{"type": "field", "network": "tcp,udp", "outboundTag": tag}}}}); err != nil {
+			return nil, err
+		}
+	}
+	p3 := filepath.Join(xrayConfs, "03_inbounds.json")
+	if cur3, err := os.ReadFile(p3); err == nil {
+		var doc map[string]any
+		if json.Unmarshal(cur3, &doc) == nil {
+			ins, _ := doc["inbounds"].([]any)
+			has := false
+			for _, x := range ins {
+				if m, ok := x.(map[string]any); ok && (m["tag"] == "socks" || m["protocol"] == "socks") {
+					has = true
+				}
+			}
+			if !has {
+				doc["inbounds"] = append(ins, map[string]any{"tag": "socks", "listen": "127.0.0.1", "port": 1087,
+					"protocol": "socks", "settings": map[string]any{"udp": true}})
+				if err := put("03_inbounds.json", cur3, doc); err != nil {
+					return nil, err
+				}
+			}
+		} else {
+			log.Printf("xkeen: 03_inbounds.json не разобран — локальный SOCKS-вход не добавлен")
+		}
+	}
+	return out, nil
 }

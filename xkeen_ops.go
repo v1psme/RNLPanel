@@ -186,6 +186,15 @@ func runXKeenAction(action, ver string) (string, error) {
 			jobLog("перезапуск XKeen, чтобы он взял метку политики")
 			runLogged(8*time.Minute, xkeenBin, "-restart")
 		}
+		// XKeen 2.2 оставляет вместо исходящих и маршрутизации заготовки — без ключа выхода нет.
+		// Роутер привязан к подписке и в ней есть обход CDN — ключ ставится сразу (с SOCKS-входом для проверки).
+		if b, err := os.ReadFile(xkwOutb()); err == nil && xrayTemplate(b, "outbounds") {
+			if m, err := xkApplyInJob(); err != nil {
+				jobLog("ключ из подписки: %v", err)
+			} else {
+				jobLog("%s", m)
+			}
+		}
 		msg, err := verifyXKeen("XKeen " + ver + " установлен")
 		const fleet = " Это ещё не рабочий узел парка: политика xkeen, соединение для Policy0, ключи и сторожа настраиваются отдельно (new_router.sh)."
 		if err != nil {
