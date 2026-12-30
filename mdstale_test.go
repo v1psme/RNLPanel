@@ -21,3 +21,12 @@ func TestMasterDNSStaleErrors(t *testing.T) {
 		t.Fatal("reactivated")
 	}
 }
+
+func TestQwLimit(t *testing.T) {
+	if !qwLimit("x\n[READY]\n...\nerr: Достигнут лимит устройств\n") {
+		t.Fatal("limit not seen")
+	}
+	if qwLimit("Достигнут лимит устройств\n2026/12/30 [PANEL-RESTART] перезапуск\n") || qwLimit("Достигнут лимит устройств\n[READY]\n") {
+		t.Fatal("old limit counted")
+	}
+}

@@ -424,6 +424,18 @@ func qwAutoRestart() {
 	qwMu.Lock()
 	s := qw
 	qwMu.Unlock()
+	// лимит устройств: место освободят в личном кабинете (или сайт при новой привязке) — пробуем снова
+	// раз в 10 минут, даже если автопереподключение выключено
+	if s.Enabled && time.Since(s.restarted) >= 10*time.Minute && time.Since(s.started) >= 2*time.Minute && qwLimit(tailFile(qwLog, 64<<10)) {
+		log.Printf("qwdtt: device limit on the server — retrying")
+		qwMarkLog()
+		qwMu.Lock()
+		qw.restarted, qw.started = time.Now(), time.Now()
+		qwMu.Unlock()
+		qwService("restart")
+		go qwApplyConf(true)
+		return
+	}
 	if !s.Enabled || !s.AutoRestart || time.Since(s.restarted) < 5*time.Minute || time.Since(s.started) < 2*time.Minute {
 		return
 	}
@@ -472,6 +484,21 @@ func qwMarkLog() {
 // qwAuthFails — сколько отказов авторизации TURN (401) в журнале после последнего поднятого потока.
 // Клиент пишет «TURN Allocate: Allocate error response (error 401: Unauthorized)»; «Ошибка авторизации
 // TURN» — только первые отказы на каждых кредах.
+// qwLimit — сервер qwdtt отказал: лимит устройств подписки занят (обычно — прежним роутером после замены).
+// Считается только после последнего успешного подключения или перезапуска панелью.
+func qwLimit(text string) bool {
+	for _, mark := range []string{"[READY]", "[PANEL-RESTART]"} {
+		if i := strings.LastIndex(text, mark); i >= 0 {
+			text = text[i:]
+		}
+	}
+	t := strings.ToLower(text)
+	return strings.Contains(t, "лимит устройств") || strings.Contains(t, "device limit")
+}
+
+const qwLimitMsg = "Сервер qwdtt не пускает этот роутер: достигнут лимит устройств подписки — место занимает прежнее устройство (например, заменённый роутер). " +
+	"Отвяжите старое устройство в личном кабинете RedNetLine — панель переподключит qwdtt сама в течение 10 минут."
+
 func qwAuthFails(text string) int {
 	for _, mark := range []string{"[READY]", "[PANEL-RESTART]"} {
 		if i := strings.LastIndex(text, mark); i >= 0 {
@@ -544,7 +571,11 @@ func qwRunStatus() resp {
 	qwLoad()
 	s := qw
 	qwMu.Unlock()
-	r := resp{"enabled": s.Enabled, "running": pidOf("rn-qwdtt") != "", "crash": map[bool]string{true: qwCrashLoop()}[s.Enabled], "node": s.Node, "name": s.Name, "peer": s.Peer,
+	limit := ""
+	if s.Enabled && qwLimit(tailFile(qwLog, 64<<10)) {
+		limit = qwLimitMsg
+	}
+	r := resp{"enabled": s.Enabled, "running": pidOf("rn-qwdtt") != "", "crash": map[bool]string{true: qwCrashLoop()}[s.Enabled], "limit": limit, "node": s.Node, "name": s.Name, "peer": s.Peer,
 		"workers": s.Workers, "iface": s.Iface, "err": s.Err, "port": qwPort, "deviceId": firstNonEmpty(s.DeviceOver, qwDeviceID()),
 		"settings": resp{"peer": s.PeerOver, "passSet": s.PassOver != "", "captcha": firstNonEmpty(s.Captcha, "auto"),
 			"autoRestart": s.AutoRestart, "restartH": s.RestartH, "obfs": firstNonEmpty(s.Obfs, "audio"), "deviceId": s.DeviceOver,
