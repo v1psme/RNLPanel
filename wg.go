@@ -158,6 +158,23 @@ func ensureWGx(name, desc string, c WGConf, o wgOpt) (string, error) {
 			cur = &list[i]
 		}
 	}
+	if cur == nil {
+		// интерфейс панели, перенесённый со старого роутера (или потерянный панелью): то же описание,
+		// либо тот же адрес и та же точка входа — обновить его, а не создавать второй (Keenetic не даст
+		// два интерфейса с одним адресом: «network … conflicts with interface …»)
+		addr, _, _ := strings.Cut(c.Address, "/")
+		for i := range list {
+			w := &list[i]
+			if !strings.HasPrefix(w.Desc, wgDescPfx) {
+				continue
+			}
+			if w.Desc == desc || (addr != "" && w.Address == addr && o.Endpoint != "" && w.Endpoint == o.Endpoint) {
+				log.Printf("wireguard: %s («%s») is taken over for «%s»", w.Name, w.Desc, desc)
+				cur, name = w, w.Name
+				break
+			}
+		}
+	}
 	isNew := cur == nil
 	if isNew {
 		used := map[string]bool{}

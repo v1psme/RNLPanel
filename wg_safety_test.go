@@ -60,3 +60,35 @@ func TestEnsureWGNeverTakesExistingIface(t *testing.T) {
 		t.Fatalf("commands sent: %v", wrote)
 	}
 }
+
+// 47.1: интерфейс qwdtt перенесён со старого роутера, а состояние панели пустое — он обновляется
+// (новый ключ), второй с тем же адресом не создаётся.
+func TestEnsureWGTakesOverMigrated(t *testing.T) {
+	old := ndm
+	defer func() { ndm = old }()
+	c, _ := parseWGConf(testWGConf)
+	addr, _, _ := strings.Cut(c.Address, "/")
+	rc := "interface Wireguard1\n    description \"RN qwdtt RedNet-amster\"\n    ip address " + addr + " 255.255.255.255\n    wireguard peer AAA=\n        endpoint 127.0.0.1:9102\n    !\n!\n"
+	var wrote []string
+	ndm = func(cmd string) (string, error) {
+		switch {
+		case cmd == "show running-config":
+			return rc, nil
+		case strings.HasPrefix(cmd, "show interface "):
+			return "               id: Wireguard1\n      description: RN qwdtt RedNet-amster\n", nil
+		}
+		wrote = append(wrote, cmd)
+		return "", nil
+	}
+	for _, desc := range []string{"RN qwdtt RedNet-amster", "RN qwdtt amster-renamed"} { // по описанию; по адресу и точке входа
+		wrote = nil
+		got, err := ensureWG("", desc, c, 9102)
+		if err != nil || got != "Wireguard1" {
+			t.Fatalf("%s: got %q %v", desc, got, err)
+		}
+		j := strings.Join(wrote, "\n")
+		if strings.Contains(j, "Wireguard0") || strings.Contains(j, "Wireguard2") || !strings.Contains(j, "interface Wireguard1 wireguard private-key") {
+			t.Fatalf("%s: commands %v", desc, wrote)
+		}
+	}
+}
