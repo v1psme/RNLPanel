@@ -989,13 +989,14 @@ async function refresh(){
   const p=s.proxy||{},w=s.watch||{};
   let x='';
   if(p.name){
-    x+=row('Соединение', esc(p.name)+' «'+esc(p.desc)+'» · '+(p.up?dot('g')+'включено':dot('r')+'выключено'+(w.downByUs?' (туннель не работает)':'')));
+    x+=row('Соединение', esc(p.name)+' «'+esc(p.desc)+'» · '+(p.up?dot('g')+'включено':dot('r')+'выключено'+(w.downByUs?' (туннель не работает)':(up?' — туннель работает, но трафик через соединение не идёт <a href="#" id="b-pxup">Включить</a>':''))));
     x+=row('В политиках', p.policies&&p.policies.length?esc(p.policies.join(', ')):'<span class="warn">ни в одной — добавьте в веб-интерфейсе роутера</span>');
     if(s.settings&&s.settings.watchdog&&w.checked)x+=row('Проверка', (w.healthy?dot('g')+'канал работает':dot('r')+'нет выхода ('+w.fails+' подряд)')+' · '+esc(w.checked));
     if(w.lastEvent)x+=row('Событие', esc(w.lastEvent));
   }else x+=row('Соединение', 'не создано');
   $('px').innerHTML=x;
   $('b-pxc').hidden=!!p.name; $('b-pxd').hidden=!p.name;
+  const pu=$('b-pxup');if(pu)pu.onclick=e=>{e.preventDefault();act($('am'),()=>api('/api/proxy',{action:'up'}),'Включаю…')};
 
   /* FreeTurn / qwdtt */
   const f=d.freeturn,q=d.qwdtt;

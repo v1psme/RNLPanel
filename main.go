@@ -480,6 +480,28 @@ var (
 
 var coverageRe = regexp.MustCompile(`Configured: (\d+) .*Distinct Qualified Endpoints: (\d+)`)
 
+// lastHealthy — индекс строки после последнего признака работы туннеля: резолвер в сводке ACTIVE,
+// резолвер снова принят, проверка MTU прошла. 0 — таких строк нет.
+func lastHealthy(l []string) int {
+	for i := len(l) - 1; i >= 0; i-- {
+		x := l[i]
+		if strings.Contains(x, " ACTIVE (") || strings.Contains(x, "Resolver Reactivated") ||
+			(strings.Contains(x, "Total valid resolvers after MTU testing:") && !strings.Contains(x, "testing: 0 ")) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// reactivated — «1 of 2» после «DNS Resolver Reactivated» → «2 of 2».
+func reactivated(v string) string {
+	var n, m int
+	if _, err := fmt.Sscanf(v, "%d of %d", &n, &m); err != nil || n >= m {
+		return v
+	}
+	return fmt.Sprintf("%d of %d", n+1, m)
+}
+
 func mtuResult(pid string) (valid, mtu string) {
 	if pid == "" {
 		return "", ""
@@ -513,6 +535,8 @@ func mtuResult(pid string) (valid, mtu string) {
 			mtuSt.valid = m[2] + " of " + m[1]
 		} else if strings.Contains(l, "Selected Synced") {
 			mtuSt.mtu = strings.ReplaceAll(after(l, "]"), "Selected Synced ", "")
+		} else if strings.Contains(l, "Resolver Reactivated") {
+			mtuSt.valid = reactivated(strings.TrimSpace(mtuSt.valid))
 		}
 	}
 	return mtuSt.valid, mtuSt.mtu
@@ -593,6 +617,7 @@ func status() resp {
 	key := cfgGet(t, "ENCRYPTION_KEY")
 	pid := pidOf("masterdns-clien")
 	l := logTail(300)
+	l = l[lastHealthy(l):] // ошибки до последнего признака работы туннеля — уже прошлое (первый запуск и т.п.)
 	var errs []string
 	for _, x := range l {
 		if strings.Contains(x, "[ERROR]") || strings.Contains(x, "Rejected") {
@@ -602,7 +627,7 @@ func status() resp {
 	if len(errs) > 3 {
 		errs = errs[len(errs)-3:]
 	}
-	if h := burstHint(l); h != "" {
+	if h := burstHint(l); h != "" && len(errs) > 0 {
 		errs = append(errs, strings.TrimSpace(h))
 	}
 	valid, mtu := mtuResult(pid)
@@ -1089,6 +1114,16 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			msg, err = createProxy()
 		case "delete":
 			msg, err = deleteProxy()
+		case "up":
+			p := findProxy()
+			if p.Name == "" {
+				err = errors.New("соединение MasterDNS не найдено")
+			} else if _, err = ndm("interface " + p.Name + " up"); err == nil {
+				ndm("system configuration save")
+				os.Remove(wdMarker)
+				log.Printf("masterdns: %s включено по кнопке", p.Name)
+				msg = p.Name + " включено."
+			}
 		default:
 			err = errors.New("неизвестное действие")
 		}
