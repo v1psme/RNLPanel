@@ -497,7 +497,7 @@ func qwLimit(text string) bool {
 }
 
 const qwLimitMsg = "Сервер qwdtt не пускает этот роутер: достигнут лимит устройств подписки — место занимает прежнее устройство (например, заменённый роутер). " +
-	"Отвяжите старое устройство в личном кабинете RedNetLine — панель переподключит qwdtt сама в течение 10 минут."
+	"Нажмите «Сбросить устройства qwdtt» или отвяжите старое устройство в личном кабинете RedNetLine — панель переподключит qwdtt сама в течение 10 минут."
 
 func qwAuthFails(text string) int {
 	for _, mark := range []string{"[READY]", "[PANEL-RESTART]"} {
@@ -735,6 +735,8 @@ func handleQWRun(in qwInput) (any, error) {
 		return qwRestart()
 	case "remove":
 		return qwRemove()
+	case "reset-devices":
+		return qwResetDevices()
 	}
 	return "", fmt.Errorf("неизвестное действие")
 }
@@ -755,4 +757,52 @@ func lowMemory() error {
 		return fmt.Errorf("у роутера свободно только %d МБ памяти — запуск может его перегрузить. Перезагрузите роутер или остановите лишнее и повторите", m)
 	}
 	return nil
+}
+
+// qwResetDevices — освободить места устройств qwdtt подписки на сервере (сайт удаляет и тут же заново
+// создаёт пользователя узла с тем же паролем и ссылкой), затем переподключить клиент.
+var qwSiteReset = func() (int, []byte, error) {
+	devMu.Lock()
+	tok := dev.Token
+	devMu.Unlock()
+	if tok == "" {
+		return 0, nil, errors.New("роутер не привязан к подписке RedNetLine — отвяжите старое устройство в личном кабинете")
+	}
+	code, b, _, err := siteCall("POST", "/api/device/qwdtt/reset-devices", tok, "", map[string]any{})
+	return code, b, err
+}
+
+func qwResetDevices() (string, error) {
+	code, b, err := qwSiteReset()
+	if err != nil {
+		return "", err
+	}
+	var j struct {
+		Reset   int    `json:"reset"`
+		Message string `json:"message"`
+		Error   string `json:"error"`
+	}
+	json.Unmarshal(b, &j)
+	if code != 200 {
+		m := map[string]string{"no_qwdtt": "в подписке нет qwdtt", "qwdtt_disabled": "qwdtt выключен в подписке",
+			"subscription_inactive": "подписка не активна", "rate_limited": "сбрасывать можно не чаще 3 раз в час — попробуйте через 10 минут",
+			"node_error": "сервер qwdtt не ответил — попробуйте через минуту"}[j.Error]
+		return "", errors.New("сброс устройств qwdtt: " + firstNonEmpty(m, j.Message, j.Error, fmt.Sprintf("ответ сайта %d", code)))
+	}
+	log.Printf("qwdtt: devices reset on the server (%d)", j.Reset)
+	qwMu.Lock()
+	qwLoad()
+	en := qw.Enabled
+	if en {
+		qw.restarted, qw.started = time.Now(), time.Now()
+	}
+	qwMu.Unlock()
+	msg := "Устройства qwdtt подписки сброшены на сервере."
+	if en {
+		qwMarkLog()
+		qwService("restart")
+		go qwApplyConf(true)
+		msg += " qwdtt переподключается."
+	}
+	return msg, nil
 }

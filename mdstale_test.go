@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // 47.1: ошибки первого запуска не показываются, когда позже резолверы приняты.
 func TestMasterDNSStaleErrors(t *testing.T) {
@@ -28,5 +31,18 @@ func TestQwLimit(t *testing.T) {
 	}
 	if qwLimit("Достигнут лимит устройств\n2026/12/30 [PANEL-RESTART] перезапуск\n") || qwLimit("Достигнут лимит устройств\n[READY]\n") {
 		t.Fatal("old limit counted")
+	}
+}
+
+func TestQwResetDevices(t *testing.T) {
+	old := qwSiteReset
+	defer func() { qwSiteReset = old }()
+	qwSiteReset = func() (int, []byte, error) { return 429, []byte(`{"error":"rate_limited","message":"x"}`), nil }
+	if _, err := qwResetDevices(); err == nil || !strings.Contains(err.Error(), "3 раз в час") {
+		t.Fatalf("429: %v", err)
+	}
+	qwSiteReset = func() (int, []byte, error) { return 418, []byte(`{"error":"teapot","message":"чайник"}`), nil }
+	if _, err := qwResetDevices(); err == nil || !strings.Contains(err.Error(), "чайник") {
+		t.Fatalf("other: %v", err)
 	}
 }

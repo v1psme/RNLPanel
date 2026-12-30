@@ -1064,9 +1064,10 @@ async function refresh(){
     g+=row('ID устройства',esc(r.deviceId||''));
     if(r.err)g+=row('Ошибка','<span style="color:var(--bad)">'+esc(r.err)+'</span>');
     if(r.crash)g+=row('Сбой','<span style="color:var(--bad)">'+esc(r.crash)+'</span>');
-    if(r.limit)g+=row('Лимит устройств','<span style="color:var(--bad)">'+esc(r.limit)+'</span>');
+    if(r.limit)g+=row('Лимит устройств','<span style="color:var(--bad)">'+esc(r.limit)+'</span> <a href="#" id="b-qwreset">Сбросить устройства qwdtt</a>');
     if(r.sourceErr)g+=row('Ссылка','<span class="warn">'+esc(r.sourceErr)+'</span>');
     $('qw-rg').innerHTML=g;
+    {const b=$('b-qwreset');if(b)b.onclick=async e=>{e.preventDefault();if(!await ask('Сбросить устройства qwdtt этой подписки? Сервер забудет все роутеры, подключавшиеся по ней (например, заменённый), и этот роутер займёт место. Если старый роутер ещё работает, он потеряет qwdtt.','Сбросить',true))return;act($('qwm'),()=>api('/api/qwdtt-run',{action:'reset-devices'}),'Сбрасываю устройства…')}}
     const sel=$('qw-node'),nodes=(q&&q.nodes)||[];
     const opts='<option value="">'+(nodes.length?'нода: автоматически':'нода из ручной ссылки')+'</option>'+nodes.map(n=>'<option value="'+esc(n.code)+'"'+(n.blocked?' disabled':'')+'>'+esc(n.name||n.code)+(n.blocked?' (заблокирована)':'')+'</option>').join('');
     if(sel.dataset.o!==opts){sel.innerHTML=opts;sel.dataset.o=opts;sel.value=r.node||''}
